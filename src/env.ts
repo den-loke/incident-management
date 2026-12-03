@@ -13,7 +13,7 @@ export interface Env {
   ASSETS?: Fetcher;
 
   // --- Secrets / vars (per-deployment) ---
-  DEPLOYMENT_ENV?: string; // explicit Wrangler environment; only "test" permits scaling
+  DEPLOYMENT_ENV?: string; // explicit Wrangler environment; only "test" permits scaling or practice API
   TIME_SCALE?: string; // response-timer divisor >= 1; ignored outside test, default 1
   SLACK_TEAM_ID: string; // the one workspace this install serves
   SLACK_BOT_TOKEN: string; // outbound Web API
@@ -65,9 +65,9 @@ export interface Env {
   // to every new incident channel (in addition to the Home-tab opt-in list).
   TEAM_STAKEHOLDERS_USERGROUP?: string;
 
-  // --- MCP connector (see ROADMAP "MCP connector"). Read-only analytics over
-  // MCP-over-HTTP at POST /mcp. Bearer token; unset = connector disabled. ---
-  MCP_TOKEN?: string;
+  // --- Practice API (test env only; see src/practice/api.ts). Fails closed
+  // unless DEPLOYMENT_ENV is exactly "test" AND PRACTICE_API_TOKEN is set. ---
+  PRACTICE_API_TOKEN?: string;
 
   // --- Partner status-page monitor (see ROADMAP "Alert routing" killer case). ---
   // JSON array of watched partners: [{"id","name","url"}] where url is a

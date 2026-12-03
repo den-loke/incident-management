@@ -1,7 +1,14 @@
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { scaledDurationMs } from "../src/timeScale";
 
 describe("test-only duration scaling", () => {
+  it("keeps shared test bindings unscaled while enabling the practice API environment", () => {
+    expect(env.DEPLOYMENT_ENV).toBe("test");
+    expect(env.TIME_SCALE).toBe("");
+    expect(scaledDurationMs(env, 900_000)).toBe(900_000);
+  });
+
   it.each(["1", "2", "2.5", "60"])("divides durations by %s in test", (scale) => {
     expect(scaledDurationMs({ DEPLOYMENT_ENV: "test", TIME_SCALE: scale }, 900_000))
       .toBe(900_000 / Number(scale));

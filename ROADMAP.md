@@ -34,6 +34,13 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   status page. Statuspage.io remains the external mirror if/when its sink is built.
 
 ## Shipped
+- ✅ **Practice API for agent-driven practice runs (test env only)** — #81.
+  `/api/practice/incidents/*` (`src/practice/api.ts`) lets an agent declare,
+  inspect, update, talk in the channel and resolve (real two-person handshake)
+  as one of four fixed personas (`incident_commander`, `engineer`, `support`,
+  `customer_success`), each audited as `practice:<persona>`. Fails closed unless
+  `DEPLOYMENT_ENV=test` and `PRACTICE_API_TOKEN` are both set; production never
+  gets the token. Setup in `docs/DEPLOY.md`.
 - ✅ **Cmd+K command palette (navigation + quick actions)** — a dependency-free
   ⌘K / Ctrl+K overlay (`web/src/components/CommandPalette.tsx`) matching the
   zero-dep hash router. Two tiers: **navigation** (every left-nav page from the
@@ -337,8 +344,8 @@ Detail on the real gaps:
   MCP-over-HTTP at **`POST /mcp`** (`src/mcp/server.ts`) — a minimal, self-contained
   JSON-RPC 2.0 handler for the core MCP methods (`initialize` / `tools/list` /
   `tools/call`, plus `ping` + `notifications/initialized`), no SDK dependency
-  (single-tenant, opinionated). Bearer-token auth via `MCP_TOKEN` (unset = disabled).
-  Four **read-only analytics** tools, thin wrappers over the existing reporting layer:
+  (single-tenant, opinionated). Per-agent bearer tokens are managed on the web MCP agents page (Engineering members only), stored as SHA-256 hashes, immediately revocable, and only valid while their creator is on the Engineering team.
+  Read-only analytics tools plus the narrowly scoped `raise_incident` action; no MCP resolve/close tools are exposed.
   `get_report` (metrics over a period), `get_insights` (severity/path/monthly-trend +
   MTTR breakdowns), `list_follow_ups` (cross-incident action items), `list_incidents`
   (history with severity/path filters). This is where an LLM adds the most value —

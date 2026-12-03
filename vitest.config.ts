@@ -29,7 +29,7 @@ export default defineWorkersConfig(async () => {
               // which would silently turn the auth-gating assertions green.
               AUTH_MODE: "",
               // Keep existing tests on real durations even if local vars enable compression.
-              DEPLOYMENT_ENV: "",
+              // DEPLOYMENT_ENV is set to "test" below for practice API coverage.
               TIME_SCALE: "",
               // On-call alert HMAC secret so endpoint tests can forge a valid
               // X-Signature header (POST /api/alerts). See docs/SPEC_ONCALL.md §4.
@@ -42,8 +42,10 @@ export default defineWorkersConfig(async () => {
               ONCALL_TWILIO_AUTH_TOKEN: "e2e-twilio-token",
               // A linked Engineering usergroup so /api/teams has one configured team.
               TEAM_ENGINEERING_USERGROUP: "S_ENG_E2E",
-              // MCP connector bearer token so /mcp tests can authenticate.
-              MCP_TOKEN: "e2e-mcp-token",
+              // Practice API (test-env only): marker + bearer token so the
+              // /api/practice/* tests run the real gate.
+              DEPLOYMENT_ENV: "test",
+              PRACTICE_API_TOKEN: "e2e-practice-token",
             },
           },
         },

@@ -34,3 +34,9 @@ AUTH_MODE=
 # With AUTH_MODE=bypass the Incident DO uses in-process fake Slack + OpenAI
 # clients; the internal status page is still written to the local D1.
 # =====================================================================
+
+# Practice API (agent-driven practice incidents; see docs/DEPLOY.md). Only runs
+# when DEPLOYMENT_ENV=test (set in wrangler.jsonc per env) AND this is set.
+# Never set it on production.
+# DEPLOYMENT_ENV=test
+# PRACTICE_API_TOKEN=

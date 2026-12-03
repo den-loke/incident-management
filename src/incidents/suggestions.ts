@@ -66,6 +66,15 @@ export async function recordSuggestion(
   );
 }
 
+function parsePayload(raw: string | null): { requestedBy?: string } | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as { requestedBy?: string };
+  } catch {
+    return null;
+  }
+}
+
 async function findPending(
   db: D1Db,
   channel: string,
@@ -100,6 +109,16 @@ export async function applyReaction(
   const db = new D1Db(env.DB);
   const sug = await findPending(db, channel, ts);
   if (!sug) return { result: "ignored", reason: "not_a_suggestion" };
+
+  // The requester's own ✅ on a confirm-resolve must not consume the
+  // suggestion: confirmResolve would refuse it (two-person rule), and the
+  // suggestion would then be "decided" so the real confirmer's ✅ did nothing.
+  if (accept && sug.kind === "confirm_resolve") {
+    const requestedBy = parsePayload(sug.payload)?.requestedBy;
+    if (requestedBy && requestedBy === userId) {
+      return { result: "ignored", reason: "self_reaction" };
+    }
+  }
 
   // Atomically claim the decision: first accept/reject wins. The WHERE status =
   // 'pending' guard means a racing second reaction updates zero rows.

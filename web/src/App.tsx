@@ -16,6 +16,7 @@ import {
   MaintenancePage,
   AuditPage,
   DecisionGuidePage,
+  McpAgentsPage,
 } from "@/pages/sectionPages";
 import type { StatusResponse } from "@/types";
 
@@ -46,6 +47,8 @@ function Routed({ data, onChange }: { data: StatusResponse; onChange: () => void
       return <TeamsPage />;
     case "/audit":
       return <AuditPage data={data} />;
+    case "/mcp-agents":
+      return <McpAgentsPage />;
     case "/decision-guide":
       return <DecisionGuidePage />;
     case "/":

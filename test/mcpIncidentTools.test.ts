@@ -1,8 +1,19 @@
 import { env, SELF } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createAgentToken } from "../src/mcp/agentTokens";
+import { __setUsergroupClient } from "../src/teams/service";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../src/incidents/read";
 
-const TOKEN = "e2e-mcp-token"; // matches vitest.config.ts binding
+const CREATOR = "U_MCP_READ_CREATOR";
+let TOKEN = "";
+beforeAll(async () => {
+  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+  TOKEN = (await createAgentToken(env as any, "read-test-agent", CREATOR)).token;
+});
+afterAll(async () => {
+  __setUsergroupClient(null);
+  await env.DB.prepare("DELETE FROM mcp_agent_tokens WHERE created_by = ?").bind(CREATOR).run();
+});
 
 async function seedIncident(id: string) {
   // Declared at 00:00, identified 00:10, resolved 00:40 → durations derivable.
