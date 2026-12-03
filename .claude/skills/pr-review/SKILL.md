@@ -80,7 +80,7 @@ From `NORTH_STAR.md`. Flag these as **blocking**:
 - Tests are deterministic and offline: Slack/OpenAI/Twilio/Jira via the
   injected fakes (`src/clients/fake*.ts`), DO alarms advanced in-test, no
   wall-clock waits, no real network.
-- Shared D1 (`isolatedStorage: false`): each test file uses **unique ids**,
+- Shared D1 (tests in a file share one database): each test file uses **unique ids**,
   `INSERT OR IGNORE`, and cleans up only its own rows. Flag tests that wipe
   whole tables or rely on run order.
 - Webhook tests forge correctly signed requests using the secrets in

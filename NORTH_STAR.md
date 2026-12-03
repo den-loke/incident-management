@@ -135,7 +135,7 @@ shape". Rough value order:
    double-collect against the shared D1, so keep worktrees out of the repo root or
    excluded in `vitest.config.ts`).
 3. Match existing conventions: unique per-file test ids + `INSERT OR IGNORE` +
-   scoped cleanup (shared D1, `isolatedStorage:false`); injected-override fakes for
+   scoped cleanup (tests in a file share one D1); injected-override fakes for
    Slack/OpenAI; migrations are idempotent + version-tracked.
 4. Green gate before PR: `npm --prefix web run build` + `npx tsc --noEmit` +
    `npx vitest run`.

@@ -195,7 +195,7 @@ Not in the day-one essentials, but the design accounts for it.
 ## 9. End-to-end testing — deterministic fake incident
 
 The strongest argument for the Cloudflare choice: a DO owns its own clock via
-Alarms, and the Workers test runner (`vitest-pool-workers` / Miniflare) lets us
+Alarms, and the Workers test runner (`@cloudflare/vitest-plugin` / Miniflare) lets us
 **advance DO alarms manually** — so we drive a full incident to resolution with
 **no waiting**.
 

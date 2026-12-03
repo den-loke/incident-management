@@ -14,7 +14,7 @@ development). The ordered feature list is [`ROADMAP.md`](ROADMAP.md).
 npm ci && npm --prefix web ci
 npm run web:build   # vitest needs ./public from the web build
 npm run typecheck   # worker + scripts
-npm run test        # vitest (vitest-pool-workers) — deterministic, no network
+npm run test        # vitest (@cloudflare/vitest-plugin) — deterministic, no network
 ```
 
 CI (`.github/workflows/ci.yml`) runs exactly this gate on every PR and on `main`.

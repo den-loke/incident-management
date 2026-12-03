@@ -258,7 +258,7 @@ for `durable_objects`/`assets`/`migrations`).
 
 ---
 
-## 8. Testing (vitest-pool-workers, shared D1)
+## 8. Testing (@cloudflare/vitest-plugin, shared D1 per file)
 Per the established discipline: **unique per-file ids**, `INSERT OR IGNORE`, scoped
 `DELETE ... WHERE id=` cleanup (no blanket deletes). Drive cron/sweep logic **in-isolate**
 via the service functions (waitUntil D1 writes under `SELF` aren't reliably visible).
