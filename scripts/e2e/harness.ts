@@ -56,12 +56,13 @@ export async function botMessages(ctx: Ctx, channel: string, oldest?: string): P
 }
 
 /**
- * Declare a drill incident by a real Slack message ("declare [E2E] …") in the
+ * Declare a drill incident by a real Slack message ("@bot declare [E2E] …") in the
  * E2E channel, then find it from the pointer the bot posts back.
  */
 export async function declareViaSlack(ctx: Ctx, title: string, by: Persona = "manager"): Promise<{ id: string; channel: string }> {
   const name = `[E2E] ${ctx.runId} ${title}`;
-  const ts = await ctx.actors[by].post(ctx.cfg.channelId, `declare ${name}`);
+  // An explicit @-mention: a plain "declare …" only gets a confirm prompt (#200).
+  const ts = await ctx.actors[by].post(ctx.cfg.channelId, mention(ctx, `declare ${name}`));
   const pointer = await waitFor("declare pointer in the E2E channel", async () => {
     const msgs = await botMessages(ctx, ctx.cfg.channelId, ts);
     return msgs.find((m) => (m.text ?? "").includes(ctx.runId) && /INC-\d+/.test(m.text ?? ""));

@@ -19,6 +19,8 @@ export interface SlackClient {
   postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string>;
   /** Post a message only one user in the channel can see (chat.postEphemeral). */
   postEphemeral(channel: string, user: string, text: string): Promise<void>;
+  /** An ephemeral Block Kit message (e.g. a confirm button only the sender sees). */
+  postEphemeralBlocks(channel: string, user: string, text: string, blocks: unknown[]): Promise<void>;
   /** Edit an existing message in place (chat.update) — used to keep the pinned
    * incident dashboard current without posting a new message each time. */
   updateMessage(channel: string, ts: string, text: string, blocks: unknown[]): Promise<void>;
@@ -84,6 +86,10 @@ export class WebApiSlackClient implements SlackClient {
 
   async postEphemeral(channel: string, user: string, text: string): Promise<void> {
     await this.call("chat.postEphemeral", { channel, user, text });
+  }
+
+  async postEphemeralBlocks(channel: string, user: string, text: string, blocks: unknown[]): Promise<void> {
+    await this.call("chat.postEphemeral", { channel, user, text, blocks });
   }
 
   async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {

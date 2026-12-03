@@ -64,7 +64,7 @@ async function sign(rawBody: string, timestamp: string): Promise<string> {
   return `v0=${hex}`;
 }
 
-function msgEvent(event: { channel: string; user: string; text: string }) {
+function msgEvent(event: { channel: string; user: string; text: string; type?: string }) {
   return {
     type: "event_callback",
     team_id: TEAM_ID,
@@ -121,7 +121,8 @@ describe("E2E: Slack signature (HTTP) + full incident lifecycle", () => {
       msgEvent({
         channel: "C_ORIGIN",
         user: "U_alice",
-        text: "declare Checkout 500s spiking",
+        text: "<@U_BOT> declare Checkout 500s spiking",
+        type: "app_mention",
       }),
       env,
     );

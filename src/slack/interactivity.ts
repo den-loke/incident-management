@@ -10,7 +10,14 @@ import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
-import { CONFIRM_RESOLVE_ACTION, confirmResolve, explainConfirmRefusal } from "../incidents/jointResolve";
+import { CONFIRM_RESOLVE_ACTION, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
+import { declareIncident, buildDeclareSlack } from "../incidents/commands";
+import {
+  CONFIRM_DECLARE_ACTION,
+  CONFIRM_RESOLVE_REQUEST_ACTION,
+  DISMISS_TRIGGER_ACTION,
+  closePrompt,
+} from "./confirmTriggers";
 import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX, explainRecoveredAlert } from "../oncall/notifier";
 import { ackAlert, isRecoveredUnpromoted, promoteAlertToIncident } from "../oncall/escalation";
 import { getAlert } from "../oncall/alerts";
@@ -32,6 +39,7 @@ interface BlockActionsPayload {
   user?: { id?: string };
   channel?: { id?: string };
   trigger_id?: string;
+  response_url?: string;
   actions?: { action_id?: string; value?: string }[];
   // Present on view_submission payloads; read by submitDeclareModal.
   view?: unknown;
@@ -174,6 +182,24 @@ async function applyBlockActions(
     return;
   }
 
+  // Confirm / dismiss for a plain "declare …" or "resolve …" message (#200).
+  // Declare has no incident channel yet, so it's handled before the gate.
+  if (action.action_id === DISMISS_TRIGGER_ACTION) {
+    await closePrompt(payload.response_url);
+    return;
+  }
+  if (action.action_id === CONFIRM_DECLARE_ACTION) {
+    const name = (action.value ?? "").trim() || "Unnamed incident";
+    const { incidentId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
+      declaredBy: userId,
+      sourceChannel: payload.channel?.id,
+      dedupe: true,
+    });
+    await closePrompt(payload.response_url);
+    if (!duplicate) await auditSlack(env, userId, "incident.declare", { type: "incident", id: incidentId }, { via: "message" });
+    return;
+  }
+
   const channelId = payload.channel?.id;
   if (!channelId) return;
 
@@ -194,6 +220,18 @@ async function applyBlockActions(
       outcome: outcome.kind,
       previous: outcome.kind === "takeover" ? outcome.previous : null,
     });
+    return;
+  }
+
+  if (action.action_id === CONFIRM_RESOLVE_REQUEST_ACTION) {
+    const req = await requestResolve(env, row.incident_id, channelId, userId, action.value?.trim() || undefined);
+    await closePrompt(payload.response_url);
+    if (req) {
+      await auditSlack(env, userId, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });
+    } else {
+      const { resolvedNotice } = await import("../incidents/openGuard");
+      await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, resolvedNotice(row.incident_id))).catch(() => {});
+    }
     return;
   }
 

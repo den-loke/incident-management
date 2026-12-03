@@ -18,7 +18,7 @@ let n = 0;
 const title = (base: string) => `${base} ${Date.now()}-${++n}`;
 
 function declareMsg(text: string, user: string, channel = "C_SOURCE") {
-  return routeSlackEvent({ type: "event_callback", event: { type: "message", text, user, channel } } as any, env as any);
+  return routeSlackEvent({ type: "event_callback", event: { type: "app_mention", text: `<@U_BOT> ${text}`, user, channel } } as any, env as any);
 }
 
 async function incidentCount(name: string): Promise<number> {

@@ -36,15 +36,15 @@ export function buildRouterSlack(env: Env): SlackClient {
 /**
  * Routes verified Slack events to the right Incident Durable Object.
  *
- *  - A DECLARE trigger (an app_mention or message whose text starts with
- *    `declare` / `/incident declare`) mints a NEW incident: a fresh DO named by
- *    a generated id, which creates its own Slack channel and arms its alarm.
- *    The channel->DO mapping is then recorded in D1 so later events in that
- *    channel find the same DO.
- *  - A RESOLVE trigger (a message whose text starts with `resolve` /
- *    `/incident resolve`) IN a mapped incident channel resolves that channel's
- *    incident: the DO posts a final update, marks status `resolved`, and stops
- *    its alarm loop. Any trailing text becomes the resolution note.
+ *  - A DECLARE trigger mints a NEW incident: a fresh DO named by a generated
+ *    id, which creates its own Slack channel and arms its alarm. The
+ *    channel->DO mapping is then recorded in D1 so later events in that channel
+ *    find the same DO. Only an explicit "@bot declare …" acts at once; a plain
+ *    message starting with `declare` gets an ephemeral confirm button first,
+ *    so chat like "declare victory" can't open an incident by accident (#200).
+ *  - A plain message starting with `resolve` IN a mapped incident channel gets
+ *    an ephemeral confirm button; the click REQUESTS resolution (joint
+ *    sign-off). An @-mention ("@bot resolve …") goes through the intent path.
  *  - Any other message event is routed to the DO that owns its channel (looked
  *    up in `incident_channels`); unmapped channels are ignored, except that an
  *    @-mention there gets a short "not an incident channel" reply (#148).
@@ -108,6 +108,7 @@ export interface RouteResult {
     | "routed"
     | "resolved"
     | "resolve-requested"
+    | "confirm-prompted"
     | "mention-actioned"
     | "answered"
     | "home-published"
@@ -129,6 +130,11 @@ function parseDeclare(text: string): string {
 function parseResolve(text: string): string | undefined {
   const note = text.replace(RESOLVE_RE, "").trim();
   return note || undefined;
+}
+
+/** Drop a leading `<@BOT>` so "@bot declare …" parses like "declare …". */
+function stripMentionPrefix(text: string): string {
+  return text.replace(/^\s*<@[A-Z0-9_]+(?:\|[^>]*)?>[\s:,]*/i, "");
 }
 
 /** True for a message we should treat as a declare trigger. */
@@ -170,8 +176,19 @@ export async function routeSlackEvent(
 
   const db = new D1Db(env.DB);
 
-  if (isDeclareTrigger(event)) {
-    const name = parseDeclare(event.text ?? "");
+  // A plain "declare …" message only asks (#200); the click declares.
+  if (event.type === "message" && isDeclareTrigger(event)) {
+    if (!event.channel || !event.user) return { action: "ignored" };
+    const { declarePrompt } = await import("./slack/confirmTriggers");
+    const p = declarePrompt(parseDeclare(event.text ?? ""));
+    await buildRouterSlack(env).postEphemeralBlocks(event.channel, event.user, p.text, p.blocks).catch(() => {});
+    return { action: "confirm-prompted", channelId: event.channel };
+  }
+
+  // "@bot declare …" is explicit: declare at once, wherever it's said.
+  const mentionText = event.type === "app_mention" ? stripMentionPrefix(event.text ?? "") : "";
+  if (event.type === "app_mention" && DECLARE_RE.test(mentionText)) {
+    const name = parseDeclare(mentionText);
     const { incidentId, channelId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
       declaredBy: event.user,
       sourceChannel: event.channel,
@@ -266,7 +283,17 @@ export async function routeSlackEvent(
   // A resolve trigger in the incident's own channel REQUESTS resolution: it
   // posts a Confirm button; a different person confirms to actually resolve
   // (joint sign-off). See jointResolve.ts.
-  if (isResolveTrigger(event)) {
+  // A plain "resolve …" message only asks (#200); the click requests resolve.
+  if (event.type === "message" && isResolveTrigger(event)) {
+    const { isIncidentResolved } = await import("./incidents/openGuard");
+    if (!(await isIncidentResolved(env, row.incident_id)) && event.user) {
+      const { resolvePrompt } = await import("./slack/confirmTriggers");
+      const p = resolvePrompt(row.incident_id, parseResolve(event.text ?? ""));
+      await buildRouterSlack(env).postEphemeralBlocks(event.channel, event.user, p.text, p.blocks).catch(() => {});
+      return { action: "confirm-prompted", incidentId: row.incident_id, channelId: event.channel };
+    }
+  }
+  if (event.type === "message" && isResolveTrigger(event)) {
     const req = await requestResolve(
       env,
       row.incident_id,
@@ -331,7 +358,7 @@ export async function openIncidentsAnswer(env: Env, db: D1Db): Promise<string> {
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const all = base ? ` All incidents: <${base}/incidents|Incidents>.` : "";
   if (open.length === 0) {
-    return `No incidents are open right now. To start one, post \`declare <what's wrong>\`.${all}`;
+    return `No incidents are open right now. To start one, run \`/incident declare <what's wrong>\` or mention me with \`declare <what's wrong>\`.${all}`;
   }
   const SHOWN = 10;
   const lines = open.slice(0, SHOWN).map((r) => {
@@ -377,7 +404,7 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
     // not a refusal: the open incidents, like the web Status page (#188).
     reply = `${who} ${await openIncidentsAnswer(env, db)}`;
   } else {
-    reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one by posting \`declare <what's wrong>\`.`;
+    reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one with \`/incident declare <what's wrong>\`.`;
   }
   await buildRouterSlack(env).postMessage(channel, reply).catch(() => {});
   return { action: "answered", incidentId: target ? incidentId : undefined, channelId: channel, intent: "outside-incident" };
