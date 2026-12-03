@@ -4,6 +4,7 @@ import { ingestAlert } from "../src/oncall/alerts";
 import { escalateNew, sweepEscalations, ackAlert } from "../src/oncall/escalation";
 import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import type { Env } from "../src/env";
 
 const KEY = "test_esc_disk";
 const RESP = ["U_esc_a", "U_esc_b", "U_esc_c"];
@@ -74,6 +75,27 @@ describe("on-call escalation ladder", () => {
   afterEach(async () => {
     __setNotifierSlackClient(undefined);
     await clean();
+  });
+
+  it.each([
+    ["test", undefined, 10_000],
+    ["test", "10", 10_000],
+    ["test", "2", 2_000],
+    ["production", "10", 600_000],
+    [undefined, "10", 600_000],
+  ] as const)("uses the exact ack-timeout boundary in %s with timeout %s", async (deployment, timeout, duration) => {
+    const timerEnv = {
+      ...env, DEPLOYMENT_ENV: deployment, TIME_SCALE: "60", ONCALL_ACK_TIMEOUT_MIN: timeout,
+    } as Env;
+    const alert = await newAlert();
+    await escalateNew(timerEnv, alert);
+    const row = await env.DB.prepare("SELECT fired_at FROM oncall_escalations WHERE alert_id = ?")
+      .bind(alert.id).first<{ fired_at: string }>();
+    const firedAt = new Date(row!.fired_at).getTime();
+    expect((await sweepEscalations(timerEnv, new Date(firedAt + duration - 1))).escalated).toBe(0);
+    expect(await levels(alert.id)).toEqual([0]);
+    expect((await sweepEscalations(timerEnv, new Date(firedAt + duration))).escalated).toBe(1);
+    expect(await levels(alert.id)).toEqual([0, 1]);
   });
 
   it("escalateNew fires level 0 to the primary on-call", async () => {

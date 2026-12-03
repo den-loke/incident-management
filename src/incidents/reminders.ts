@@ -12,6 +12,7 @@
 // and require a full threshold window since the last nudge too.
 
 import type { Env } from "../env";
+import { scaledDurationMs } from "../timeScale";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -36,8 +37,8 @@ export const REMINDER_THRESHOLD_MIN: Record<IncidentSeverity, number> = {
   sev3: 60,
 };
 
-function thresholdMs(severity: IncidentSeverity): number {
-  return (REMINDER_THRESHOLD_MIN[severity] ?? 60) * 60_000;
+function thresholdMs(env: Env, severity: IncidentSeverity): number {
+  return scaledDurationMs(env, (REMINDER_THRESHOLD_MIN[severity] ?? 60) * 60_000);
 }
 
 interface OpenIncidentRow {
@@ -81,7 +82,7 @@ export async function sweepStakeholderReminders(
 
   for (const inc of rows) {
     if (!inc.channel) continue; // nowhere to post (web-declared, no Slack channel)
-    const threshold = thresholdMs(inc.severity);
+    const threshold = thresholdMs(env, inc.severity);
     // Clock since last activity: last update, else creation.
     const sinceUpdate = nowMs - new Date(inc.last_updated_at ?? inc.created_at).getTime();
     if (sinceUpdate < threshold) continue; // still fresh

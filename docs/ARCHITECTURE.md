@@ -237,6 +237,24 @@ test, not the backbone.
 | `TEAM_STAKEHOLDERS_USERGROUP` | Slack usergroup id linked as the Stakeholders team; its members are auto-invited to every new incident channel (unioned with the Home-tab opt-in list); unset = only opt-ins invited | ⬜ optional |
 | `MCP_TOKEN` | Bearer token for the read-only MCP analytics connector at `POST /mcp`; unset = connector disabled | ⬜ optional |
 | `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod | ⬜ (E2E only) |
+| `DEPLOYMENT_ENV` | Explicit Wrangler deployment identity (`test` or `production`); only exact `test` permits time compression | ⬜ (unset = no compression) |
+| `TIME_SCALE` | Test-only response-timer divisor, default 1; configured as `60` in `env.test` only | ⬜ (test only) |
+
+**Test time compression:** `src/timeScale.ts` divides the incident DO update-alarm
+interval, SEV1/2/3 stale-update thresholds and repeat-reminder cooldowns, and the
+configured on-call acknowledgement timeout by `TIME_SCALE`. Only
+`DEPLOYMENT_ENV=test` enables it; missing/unknown/non-test environments force
+scale 1 even if `TIME_SCALE=60`. Missing, non-finite or values below 1 also use 1.
+This guard is independent of `AUTH_MODE`, URLs and request parameters.
+
+At scale 60, the update alarm is due after ~15 seconds, SEV1/2 reminders become
+eligible after 15 seconds, SEV3 after 60 seconds, and the default 10-minute on-call
+ack timeout after 10 seconds. Reminder/escalation delivery is still driven by the
+unchanged once-per-minute cron: the next sweep can add roughly another minute,
+plus scheduler jitter. No sub-minute scheduler is added. Real timestamps, rotation
+and maintenance calendars, partner polling and unrelated timeouts are unchanged.
+Reminder text and escalation-path displays retain their configured (unscaled)
+policy durations; elapsed ages and stored timestamps remain real wall-clock time.
 
 ---
 

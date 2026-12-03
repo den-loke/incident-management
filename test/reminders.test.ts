@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/incidents/reminders";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import type { Env } from "../src/env";
 
 function iso(minsAgo: number, from = Date.now()): string {
   return new Date(from - minsAgo * 60_000).toISOString();
@@ -70,6 +71,30 @@ describe("stakeholder-waiting reminders", () => {
   afterEach(async () => {
     __setReminderSlackClient(undefined);
     await wipe();
+  });
+
+  it.each([
+    ["test", "sev1", 15_000],
+    ["test", "sev2", 15_000],
+    ["test", "sev3", 60_000],
+    ["production", "sev1", 900_000],
+    ["production", "sev3", 3_600_000],
+    [undefined, "sev1", 900_000],
+  ] as const)("uses exact stale and repeat-reminder boundaries in %s for %s", async (deployment, severity, threshold) => {
+    const timerEnv = { ...env, DEPLOYMENT_ENV: deployment, TIME_SCALE: "60" } as Env;
+    await seed({ id: "INC-SCALE", severity, lastUpdatedMinsAgo: 0 });
+    const start = new Date().toISOString();
+    const startMs = new Date(start).getTime();
+    await env.DB.prepare("UPDATE incidents SET created_at = ?, last_updated_at = ? WHERE id = 'INC-SCALE'")
+      .bind(start, start).run();
+
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold - 1))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold))).reminded).toBe(1);
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 2 * threshold - 1))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 2 * threshold))).reminded).toBe(1);
+    const row = await env.DB.prepare("SELECT last_reminded_at FROM incidents WHERE id = 'INC-SCALE'")
+      .first<{ last_reminded_at: string }>();
+    expect(row?.last_reminded_at).toBe(new Date(startMs + 2 * threshold).toISOString());
   });
 
   it("nudges a SEV1 quiet for >15 min, tagging the Customer Support Lead", async () => {

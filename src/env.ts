@@ -13,6 +13,8 @@ export interface Env {
   ASSETS?: Fetcher;
 
   // --- Secrets / vars (per-deployment) ---
+  DEPLOYMENT_ENV?: string; // explicit Wrangler environment; only "test" permits scaling
+  TIME_SCALE?: string; // response-timer divisor >= 1; ignored outside test, default 1
   SLACK_TEAM_ID: string; // the one workspace this install serves
   SLACK_BOT_TOKEN: string; // outbound Web API
   SLACK_SIGNING_SECRET: string; // verify inbound Events API signatures
