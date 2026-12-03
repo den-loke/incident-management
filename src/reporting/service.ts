@@ -56,18 +56,18 @@ export async function buildReport(
   to: string,
 ): Promise<Report> {
   const opened = await db.all<IncidentRow>(
-    "SELECT id, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ?",
+    "SELECT id, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ? AND is_drill = 0",
     [from, to],
   );
   const resolvedInWindow = await db.all<IncidentRow>(
-    "SELECT id, created_at, resolved_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ?",
+    "SELECT id, created_at, resolved_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ? AND is_drill = 0",
     [from, to],
   );
   const openNowRow = await db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM incidents WHERE status != 'resolved'",
+    "SELECT COUNT(*) AS n FROM incidents WHERE status != 'resolved' AND is_drill = 0",
   );
   const backlogRow = await db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM postmortem_action_items WHERE done = 0",
+    "SELECT COUNT(*) AS n FROM postmortem_action_items ai JOIN postmortems pm ON pm.id = ai.postmortem_id JOIN incidents i ON i.id = pm.incident_id WHERE ai.done = 0 AND i.is_drill = 0",
   );
 
   // MTTR: created -> resolved, over incidents resolved in the window.
