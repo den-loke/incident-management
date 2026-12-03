@@ -32,9 +32,11 @@ offline. This harness is the opposite: it uses real Slack and the real worker.
 | `slash-update` | `/incident update` and `/incident status` from the incident channel |
 | `ask-the-bot` | A stakeholder @mentions the bot and gets a status answer |
 | `severity-flip` | Severity SEV3 → SEV1 by @mention, and the pinned dashboard follows |
-| `oncall-alert` | Signed alert: created, deduplicated, resolved on recovery (routed external, so nobody is paged) |
+| `oncall-alert` | Signed alert: created with an external notice in the E2E channel, deduplicated, resolved on recovery (routed external, so nobody is paged) |
 | `zendesk-to-incident` | Signed Zendesk webhook → alert → Support clicks Create incident → ticket solved resolves the alert |
 | `mcp-raise` | Engineer mints an MCP agent token, the agent raises an incident, the token is revoked and stops working |
+| `partner-outage` | A partner status page reports a major outage (simulated with `POST /api/practice/partners/status`, same path as the cron poll): one external notice, Support clicks Create incident, the incident opens on the external path at SEV2, recovery closes the alert |
+| `maintenance` | Manager schedules a short window; the 1-minute cron activates it, then completes it (about 3 minutes) |
 
 ## Running it
 

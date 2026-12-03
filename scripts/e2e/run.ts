@@ -17,8 +17,10 @@ import { oncallAlert } from "./scenarios/oncallAlert.ts";
 import { severityFlip } from "./scenarios/severityFlip.ts";
 import { zendeskToIncident } from "./scenarios/zendeskToIncident.ts";
 import { mcpRaise } from "./scenarios/mcpRaise.ts";
+import { partnerOutage } from "./scenarios/partnerOutage.ts";
+import { maintenance } from "./scenarios/maintenance.ts";
 
-export const SCENARIOS: Scenario[] = [sev1Lifecycle, slashUpdate, askTheBot, severityFlip, oncallAlert, zendeskToIncident, mcpRaise];
+export const SCENARIOS: Scenario[] = [sev1Lifecycle, slashUpdate, askTheBot, severityFlip, oncallAlert, zendeskToIncident, mcpRaise, partnerOutage, maintenance];
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);

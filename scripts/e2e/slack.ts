@@ -8,6 +8,7 @@ export interface SlackMessage {
   bot_id?: string;
   thread_ts?: string;
   reactions?: { name: string; users: string[] }[];
+  blocks?: { type: string; elements?: { action_id?: string; value?: string }[] }[];
 }
 
 export async function slackCall<T>(token: string, method: string, params: Record<string, unknown>): Promise<T> {

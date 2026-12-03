@@ -55,11 +55,6 @@ export function parseFeeds(env: Env): PartnerFeed[] {
   }
 }
 
-/** One partner's dedup key — one open alert per partner at a time. */
-function dedupKey(feed: PartnerFeed): string {
-  return `partner:${feed.id}`;
-}
-
 /**
  * Poll one partner feed and reconcile its alert:
  *  - indicator not "none"/absent → firing external alert (create or dedup).
@@ -82,8 +77,21 @@ export async function pollPartner(
   } catch {
     return "error";
   }
+  return reconcilePartner(env, feed, indicator, description);
+}
 
-  const key = dedupKey(feed);
+/**
+ * Reconcile one partner's alert from an already-read Statuspage indicator.
+ * Split from pollPartner so the practice API can drive the same path on the
+ * test env without a reachable status page.
+ */
+export async function reconcilePartner(
+  env: Env,
+  feed: Pick<PartnerFeed, "id" | "name">,
+  indicator: string,
+  description = "",
+): Promise<"firing" | "recovered" | "ok"> {
+  const key = `partner:${feed.id}`;
   if (indicator !== "none") {
     // Partner has an issue → external-routed alert (comms, not paging).
     const severity =

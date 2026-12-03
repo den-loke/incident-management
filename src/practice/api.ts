@@ -26,6 +26,7 @@ import { listIncidentMessages, recordIncidentMessage } from "../incidents/messag
 import { confirmResolve, getResolutionRequest, requestResolve } from "../incidents/jointResolve";
 import { recordAudit } from "../audit/log";
 import { markDrill, purgeDrills } from "../incidents/drills";
+import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -136,6 +137,8 @@ async function incidentChannel(env: Env, incidentId: string): Promise<string | n
 
 const PREFIX = "/api/practice/incidents";
 const PURGE_PATH = "/api/practice/drills/purge";
+const PARTNER_PATH = "/api/practice/partners/status";
+const PARTNER_INDICATORS = ["none", "minor", "major", "critical"];
 
 /**
  * Handle a request under /api/practice/. Returns null when the path is not a
@@ -143,7 +146,8 @@ const PURGE_PATH = "/api/practice/drills/purge";
  */
 export async function handlePracticeRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
   const isPurge = url.pathname === PURGE_PATH;
-  if (!isPurge && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
+  const isPartner = url.pathname === PARTNER_PATH;
+  if (!isPurge && !isPartner && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
 
   const gate = practiceGate(env, request.headers);
   if (!gate.ok) return json({ error: gate.error }, gate.status);
@@ -163,6 +167,35 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
       detail: { ...result },
     });
     return json(result);
+  }
+
+  // POST /api/practice/partners/status — feed the partner monitor a Statuspage
+  // indicator for a practice partner, through the same reconcile path the cron
+  // poll uses (alert → external route → comms notice; "none" recovers it). Ids
+  // must start with "e2e-" so a practice call can never touch a real partner's
+  // alert. Audited as practice:partner.
+  if (isPartner) {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readBody(request);
+    const id = text(body?.id);
+    const name = text(body?.name);
+    const indicator = text(body?.indicator).toLowerCase();
+    if (!/^e2e-[a-z0-9-]{1,60}$/.test(id)) return json({ error: "id must match e2e-[a-z0-9-]+" }, 400);
+    if (!name || name.length > MAX_NAME) return json({ error: "name must be between 1 and 200 characters" }, 400);
+    if (!PARTNER_INDICATORS.includes(indicator)) {
+      return json({ error: `indicator must be one of ${PARTNER_INDICATORS.join(", ")}` }, 400);
+    }
+    const description = text(body?.description).slice(0, MAX_NAME);
+    const result = await reconcilePartner(env, { id, name }, indicator, description);
+    await recordAudit(env, {
+      actor: "practice:partner",
+      action: "partner.status",
+      target_type: "alert",
+      target_id: `partner:${id}`,
+      source: "system",
+      detail: { indicator, result },
+    });
+    return json({ result });
   }
 
   // POST /api/practice/incidents — declare.

@@ -66,7 +66,10 @@
         "ONCALL_ROTATION_DAYS": "7",
         "ONCALL_ACK_TIMEOUT_MIN": "10",
         "TEAM_ENGINEERING_USERGROUP": "S0BUWT6C8G2",
-        "TEAM_SUPPORT_USERGROUP": "S0BUYREJH41"
+        "TEAM_SUPPORT_USERGROUP": "S0BUYREJH41",
+        // Where alert pages and external (partner) notices go on test: the E2E
+        // channel, so the harness can see them. Unset, they are silently dropped.
+        "ONCALL_FALLBACK_CHANNEL": "C0BTVS0DT6K"
         // TEAM_STAKEHOLDERS_USERGROUP unset: the free-plan workspace deactivated
         // the group (no_such_subteam). Stakeholders come from the Home-tab opt-in list.
       },
