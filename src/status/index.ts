@@ -1,7 +1,6 @@
 import type { Db, StatusSink } from "./sink";
 import { InternalStatusSink } from "./internalSink";
 import { MultiSink } from "./multiSink";
-import { StatuspageSink } from "./statuspageSink";
 
 export interface StatusSinkEnv {
   STATUSPAGE_API_KEY?: string;
@@ -9,18 +8,13 @@ export interface StatusSinkEnv {
 }
 
 /**
- * Always include the internal D1 sink (source of truth). Additionally mirror to
- * Statuspage ONLY when a token (and page id) are configured.
+ * The engine's sink: the internal D1 sink (source of truth). Statuspage is NOT
+ * in the automatic fan-out: customer-facing updates need a human 👍 first
+ * (NORTH_STAR invariant 6), so they go through statuspageGate.ts instead.
  * See docs/ARCHITECTURE.md §6.
  */
-export function buildStatusSink(db: Db, env: StatusSinkEnv): StatusSink {
-  const sinks: StatusSink[] = [new InternalStatusSink(db)];
-
-  if (env.STATUSPAGE_API_KEY && env.STATUSPAGE_PAGE_ID) {
-    sinks.push(new StatuspageSink(env.STATUSPAGE_API_KEY, env.STATUSPAGE_PAGE_ID));
-  }
-
-  return new MultiSink(sinks);
+export function buildStatusSink(db: Db, _env: StatusSinkEnv): StatusSink {
+  return new MultiSink([new InternalStatusSink(db)]);
 }
 
 export * from "./types";

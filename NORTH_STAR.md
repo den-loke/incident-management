@@ -121,8 +121,7 @@ shape". Rough value order:
   `escalation_events` + `path`; web On-call **Escalations** list + read-only
   **Escalation path** diagram).
 - Parked / likely out of scope: **Catalog** (multi-tenant tooling; our fixed component
-  list covers it). Still deferred, own effort: real StatuspageSink + ≥severity Statuspage
-  prompt, the remaining emoji ✅/❌ producers (confirm-resolve and post-mortem publish are wired), status-page fixture/preview route,
+  list covers it). Still deferred, own effort: the remaining emoji ✅/❌ producers (confirm-resolve and post-mortem publish are wired), status-page fixture/preview route,
   Recall.ai, per-env custom domains, dedicated push app.
 
 ## How to work (the loop)

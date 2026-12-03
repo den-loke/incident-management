@@ -718,6 +718,20 @@ export default {
       return json(report);
     }
 
+    // --- Cmd+K "Ask" (session-gated): a question answered via the MCP read
+    // tools, capped at ASK_DAILY_CAP questions a day. POST /api/ask {question} ---
+    if (request.method === "POST" && url.pathname === "/api/ask") {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const body = await readJson(request);
+      const question = typeof body?.question === "string" ? body.question : "";
+      const { askQuestion } = await import("./ask/service");
+      const out = await askQuestion(env, question, `web:${session.user_id}`);
+      if (out.ok) return json(out);
+      const status = out.error === "daily_limit_reached" ? 429 : out.error === "not_configured" ? 503 : out.error === "model_failed" ? 502 : 400;
+      return json(out, status);
+    }
+
     // --- Audit log (session-gated). GET /api/audit?target=<id>&limit=<n> ---
     if (request.method === "GET" && url.pathname === "/api/audit") {
       const session = await getSession(request, env);
