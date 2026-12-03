@@ -96,3 +96,45 @@ export async function sendAlert(cfg: E2EConfig, alert: Record<string, unknown>):
     body,
   });
 }
+
+/**
+ * A dashboard session cookie for a persona, signed with the app's signing secret
+ * (the same secret and format the worker uses after Sign in with Slack). Lets the
+ * harness call session-gated web APIs as that persona without a browser login.
+ */
+export function sessionCookie(cfg: E2EConfig, userId: string, teamId: string): string {
+  const b64url = (b: Buffer) => b.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const session = { user_id: userId, team_id: teamId, name: `e2e-${userId}`, exp: Math.floor(Date.now() / 1000) + 600 };
+  const payload = b64url(Buffer.from(JSON.stringify(session)));
+  const sig = b64url(createHmac("sha256", cfg.signingSecret).update(payload).digest());
+  return `incident_session=${payload}.${sig}`;
+}
+
+/** Call a session-gated web API as a persona. */
+export async function webApi(cfg: E2EConfig, cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(`${cfg.baseUrl}${path}`, {
+    method,
+    headers: { "content-type": "application/json", cookie },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+export async function sendZendesk(cfg: E2EConfig, webhook: Record<string, unknown>): Promise<Response> {
+  const secret = process.env.ZENDESK_WEBHOOK_SECRET;
+  if (!secret) throw new Error("ZENDESK_WEBHOOK_SECRET is not set");
+  const body = JSON.stringify(webhook);
+  const sig = createHmac("sha256", secret).update(body).digest("hex");
+  return fetch(`${cfg.baseUrl}/api/alerts/zendesk`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-signature": `sha256=${sig}` },
+    body,
+  });
+}
+
+export async function mcpCall(cfg: E2EConfig, token: string, method: string, params: Record<string, unknown> = {}): Promise<Response> {
+  return fetch(`${cfg.baseUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+}

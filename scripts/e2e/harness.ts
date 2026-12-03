@@ -25,6 +25,7 @@ export interface Ctx {
   runId: string;
   actors: Record<Persona, SlackActor>;
   botUserId: string;
+  teamId: string;
   step<T>(name: string, fn: () => Promise<T>): Promise<T>;
   trackIncident(id: string, channel: string | null): void;
 }
@@ -81,12 +82,13 @@ export async function makeCtx(cfg: E2EConfig, runId: string, result: ScenarioRes
     engineer: await new SlackActor("engineer", cfg.personaTokens.engineer).init(),
     support: await new SlackActor("support", cfg.personaTokens.support).init(),
   };
-  const bot = await slackCall<{ user_id: string }>(cfg.botToken, "auth.test", {});
+  const bot = await slackCall<{ user_id: string; team_id: string }>(cfg.botToken, "auth.test", {});
   return {
     cfg,
     runId,
     actors,
     botUserId: bot.user_id,
+    teamId: bot.team_id,
     trackIncident(id, channel) {
       if (!result.incidents.some((i) => i.id === id)) result.incidents.push({ id, channel });
     },

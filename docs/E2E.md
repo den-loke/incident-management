@@ -13,6 +13,10 @@ offline. This harness is the opposite: it uses real Slack and the real worker.
   the harness sends them as `block_actions` and slash-command requests signed
   with the app's signing secret, exactly as Slack would. Buttons that open a
   modal can't be tested this way, because there's no real `trigger_id`.
+- **Web APIs** that need a dashboard session (on-call, MCP agents) are called
+  with a session cookie signed by the same signing secret the worker uses after
+  Sign in with Slack. The harness can do this only because it holds the test
+  app's signing secret.
 - **Assertions** read incident state from the test-only practice API
   (`GET /api/practice/incidents/:id`) and the channel history.
 - **Every incident is a drill**: names start with `[E2E] <runId>`, so they stay
@@ -27,7 +31,10 @@ offline. This harness is the opposite: it uses real Slack and the real worker.
 | `sev1-lifecycle` | Declare by message, both leads claimed, severity via @mention, update via @mention, resolve request, requester's own confirm refused, other person confirms |
 | `slash-update` | `/incident update` and `/incident status` from the incident channel |
 | `ask-the-bot` | A stakeholder @mentions the bot and gets a status answer |
+| `severity-flip` | Severity SEV3 → SEV1 by @mention, and the pinned dashboard follows |
 | `oncall-alert` | Signed alert: created, deduplicated, resolved on recovery (routed external, so nobody is paged) |
+| `zendesk-to-incident` | Signed Zendesk webhook → alert → Support clicks Create incident → ticket solved resolves the alert |
+| `mcp-raise` | Engineer mints an MCP agent token, the agent raises an incident, the token is revoked and stops working |
 
 ## Running it
 
@@ -39,7 +46,8 @@ export SLACK_PERSONA_SUPPORT_TOKEN=xoxp-…
 export SLACK_APP_BOT_TOKEN=xoxb-…             # only used to look up the bot's user id
 export SLACK_SIGNING_SECRET=…                 # the test app's signing secret
 export PRACTICE_API_TOKEN=…                   # or PRACTICE_API_TOKEN_FILE=/path
-export ONCALL_ALERT_SECRET=…                  # optional; oncall-alert is skipped without it
+export ONCALL_ALERT_SECRET=…                  # optional; oncall-alert fails without it
+export ZENDESK_WEBHOOK_SECRET=…               # optional; zendesk-to-incident fails without it
 # optional: E2E_BASE_URL (defaults to the test worker), E2E_REPORT_DIR
 
 npm run e2e                                  # all scenarios
