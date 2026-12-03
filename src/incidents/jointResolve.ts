@@ -12,6 +12,7 @@ import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
+import { neutralizeBroadcasts } from "../slack/escape";
 
 export interface ResolutionRequest {
   incident_id: string;
@@ -46,7 +47,7 @@ export async function getResolutionRequest(
 
 /** Build the Slack confirm-resolve button panel. */
 export function confirmResolveBlocks(requestedBy: string, note?: string | null): unknown[] {
-  const detail = note ? `\n> ${note}` : "";
+  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
   return [
     {
       type: "section",

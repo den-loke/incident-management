@@ -27,6 +27,7 @@ import {
   type IncidentStatus,
   type RoutingPath,
 } from "../status/types";
+import { escapeMrkdwn } from "../slack/escape";
 import {
   CONTROL_UPDATE_ACTION,
   CONTROL_STATUS_ACTION,
@@ -75,7 +76,7 @@ export function dashboardText(s: DashboardState): string {
   const roles = rolesForPath(s.routingPath)
     .map((r) => `${ROLE_LABEL[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`)
     .join(" · ");
-  return `${s.incidentId} — ${s.name} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${roles}`;
+  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${roles}`;
 }
 
 /** Render the unified dashboard card. Buttons reuse existing action_ids so the
