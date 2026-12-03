@@ -110,8 +110,12 @@ From `NORTH_STAR.md`. Flag these as **blocking**:
   (missing test, missing docs, risky pattern), **nit** (at most three).
 - Point to the file and line, say what goes wrong and in what scenario, and
   suggest the fix.
-- Comment only. Do not approve, request changes, push to the PR branch, merge
-  or close.
+- Review as a comment only (never an approving or "request changes" review),
+  and never push to someone else's PR branch or close it.
+- Whether to merge after the review is decided by the automation that runs the
+  review, not by this file. State clearly in the verdict whether there are
+  blocking findings and whether the green gate passed, so that decision can be
+  made from the review alone.
 
 ## Evolving these standards
 
