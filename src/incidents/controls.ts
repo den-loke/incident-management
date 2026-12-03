@@ -242,7 +242,10 @@ export async function handleControlAction(
       return true;
     case CONTROL_RESOLVE_ACTION:
       // Request resolution directly (joint sign-off: a different person confirms).
-      await requestResolve(env, incidentId, channelId, userId, undefined);
+      if (!(await requestResolve(env, incidentId, channelId, userId, undefined))) {
+        await tellResolved(env, incidentId, userId);
+        return true;
+      }
       await auditSlack(env, userId, "incident.resolve.request", { type: "incident", id: incidentId });
       return true;
     default:
@@ -287,7 +290,10 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
     case UPDATE_MODAL_CALLBACK: {
       const body = val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value?.trim() ?? "";
       if (body) {
-        await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`);
+        if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) {
+          await tellResolved(env, incidentId, userId);
+          return true;
+        }
         await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status: null });
       }
       return true;
@@ -299,7 +305,10 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const note = val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value?.trim();
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
         const body = note || `Status set to *${status}* by <@${userId}>.`;
-        await postIncidentUpdate(env, incidentId, body, status);
+        if (!(await postIncidentUpdate(env, incidentId, body, status))) {
+          await tellResolved(env, incidentId, userId);
+          return true;
+        }
         await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status });
       }
       return true;
@@ -330,7 +339,10 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
     case SEVERITY_MODAL_CALLBACK: {
       const sev = val(sub, SEV_SELECT_BLOCK, SEV_SELECT_ACTION)?.selected_option?.value;
       if ((INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")) {
-        await setSeverity(env, incidentId, sev as IncidentSeverity, userId);
+        if ((await setSeverity(env, incidentId, sev as IncidentSeverity, userId)) === "resolved") {
+          await tellResolved(env, incidentId, userId);
+          return true;
+        }
         await auditSlack(env, userId, "incident.severity.set", { type: "incident", id: incidentId }, { severity: sev });
       }
       return true;
@@ -338,6 +350,17 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
     default:
       return false;
   }
+}
+
+/** Tell the person (only them) that their change hit a resolved incident. */
+async function tellResolved(env: Env, incidentId: string, userId: string): Promise<void> {
+  const chan = await new D1Db(env.DB).get<{ channel: string }>(
+    "SELECT channel FROM incident_channels WHERE incident_id = ?",
+    [incidentId],
+  );
+  if (!chan?.channel) return;
+  const { resolvedNotice } = await import("./openGuard");
+  await buildSlack(env).postEphemeral(chan.channel, userId, resolvedNotice(incidentId)).catch(() => {});
 }
 
 // keep RESOLVE_NOTE_* referenced for potential future note modal without lint noise

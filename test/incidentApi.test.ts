@@ -137,4 +137,24 @@ describe("incident management API", () => {
     expect(inc?.status).toBe("resolved");
     expect((inc as any)?.resolved_at).not.toBeNull();
   });
+
+  it("refuses updates, severity changes and resolve requests on a resolved incident (409)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (await post("/api/incidents", cookie, { name: "Done" })).json()) as { incidentId: string };
+    await post(`/api/incidents/${incidentId}/resolve`, cookie, {});
+    expect((await confirmResolve(env as any, incidentId, "web:U_OTHER")).ok).toBe(true);
+
+    const upd = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "still broken", status: "investigating" });
+    expect(upd.status).toBe(409);
+    const sev = await SELF.fetch(`https://example.com/api/incidents/${incidentId}/severity`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ severity: "sev1" }),
+    });
+    expect(sev.status).toBe(409);
+    expect((await post(`/api/incidents/${incidentId}/resolve`, cookie, {})).status).toBe(409);
+
+    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string }>();
+    expect(inc?.status).toBe("resolved");
+  });
 });

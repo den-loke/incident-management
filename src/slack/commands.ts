@@ -22,6 +22,7 @@
 // entry points share one modal and one view_submission handler on
 // /slack/interactivity. See docs/ARCHITECTURE.md §4.
 
+import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
@@ -192,6 +193,7 @@ async function handleUpdate(
   if (!text) return ephemeral("Usage: `/incident update <what changed>`");
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   ctx.waitUntil(
     (async () => {
       await postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`);
@@ -223,6 +225,7 @@ async function handleStatus(
   }
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   const body = note || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
     (async () => {
@@ -242,6 +245,7 @@ async function handleResolve(
 ): Promise<Response> {
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   ctx.waitUntil(
     (async () => {
       await requestResolve(env, incidentId, payload.channel_id, payload.user_id, note || undefined);

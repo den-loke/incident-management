@@ -170,6 +170,7 @@ export function IncidentCard({
                     : null
                 }
                 onDone={onChange}
+                names={names}
               />
             </div>
           )}

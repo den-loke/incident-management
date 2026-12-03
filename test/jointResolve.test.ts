@@ -11,7 +11,7 @@ import {
   getResolutionRequest,
 } from "../src/incidents/jointResolve";
 import { __setPostmortemSummarizer } from "../src/postmortem/service";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
@@ -139,5 +139,45 @@ describe("joint sign-off resolve", () => {
       reason: "same_person",
     });
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("concurrent confirms resolve exactly once", async () => {
+    const id = await declare();
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    const outcomes = await Promise.all([
+      confirmResolve(env as any, id, "U_SUP"),
+      confirmResolve(env as any, id, "U_MGR"),
+      confirmResolve(env as any, id, "web:U_SUP"),
+    ]);
+    expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
+    const resolvedRows = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ? AND status = 'resolved'",
+    ).bind(id).first<{ n: number }>();
+    expect(resolvedRows!.n).toBe(1);
+  });
+
+  it("a resolved incident takes no new resolve request or update", async () => {
+    const id = await declare();
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U_ENG");
+    expect((await confirmResolve(env as any, id, "U_SUP")).ok).toBe(true);
+
+    expect(await requestResolve(env as any, id, ch, "U_ENG", "again")).toBeNull();
+    expect(await getResolutionRequest(env as any, id)).toBeNull();
+
+    expect(await postIncidentUpdate(env as any, id, "still broken", "investigating")).toBe(false);
+    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first<{ status: string }>();
+    expect(inc?.status).toBe("resolved");
+  });
+
+  it("a web request is shown as a mention of the person, not web:U…", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare();
+    await requestResolve(env as any, id, await channelOf(id), "web:U0CPTK92RAL");
+    const posted = JSON.stringify(slack.posted);
+    expect(posted).toContain("<@U0CPTK92RAL>");
+    expect(posted).not.toContain("web:U0CPTK92RAL");
   });
 });

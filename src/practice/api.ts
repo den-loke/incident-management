@@ -264,7 +264,9 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
       status = body.status as IncidentStatus;
     }
     // Timeline entries have no author column, so the persona is shown inline.
-    await postIncidentUpdate(env, incidentId, `[${actor}] ${update}`, status);
+    if (!(await postIncidentUpdate(env, incidentId, `[${actor}] ${update}`, status))) {
+      return json({ error: "resolved" }, 409);
+    }
     await recordAudit(env, {
       actor,
       action: "incident.update.post",
@@ -307,6 +309,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     const channel = await incidentChannel(env, incidentId);
     // The confirm card renders the note as Slack mrkdwn, so escape it here.
     const req = await requestResolve(env, incidentId, channel ?? "", actor, note ? slackEscape(note) : undefined);
+    if (!req) return json({ error: "resolved" }, 409);
     await recordAudit(env, {
       actor,
       action: "incident.resolve.request",

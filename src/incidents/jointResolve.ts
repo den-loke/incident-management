@@ -13,6 +13,7 @@ import { FakeSlackClient } from "../clients/fakeSlack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
 import { neutralizeBroadcasts } from "../slack/escape";
+import { isIncidentResolved } from "./openGuard";
 
 export interface ResolutionRequest {
   incident_id: string;
@@ -53,7 +54,7 @@ export function confirmResolveBlocks(requestedBy: string, note?: string | null):
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Resolve requested* by <@${requestedBy}>.${detail}\nA different person (ideally the Customer Support Lead) should confirm.`,
+        text: `*Resolve requested* by ${mentionOf(requestedBy)}.${detail}\nA different person (ideally the Customer Support Lead) should confirm.`,
       },
     },
     {
@@ -73,7 +74,8 @@ export function confirmResolveBlocks(requestedBy: string, note?: string | null):
 
 /**
  * Request resolution. Records the pending request (idempotent per incident) and
- * posts the Confirm button to the channel. Returns the request.
+ * posts the Confirm button to the channel. Returns the request, or null when
+ * the incident is already resolved (nothing is recorded or posted).
  */
 export async function requestResolve(
   env: Env,
@@ -81,7 +83,8 @@ export async function requestResolve(
   channelId: string,
   requestedBy: string,
   note?: string,
-): Promise<ResolutionRequest> {
+): Promise<ResolutionRequest | null> {
+  if (await isIncidentResolved(env, incidentId)) return null;
   const db = new D1Db(env.DB);
   await db.run(
     `INSERT INTO incident_resolution_requests (incident_id, requested_by, note)
@@ -97,7 +100,7 @@ export async function requestResolve(
     const slack = buildSlack(env);
     const ts = await slack.postBlocks(
       channelId,
-      `Resolve requested by <@${requestedBy}>. A different person should confirm: click Confirm resolve or react ✅.`,
+      `Resolve requested by ${mentionOf(requestedBy)}. A different person should confirm: click Confirm resolve or react ✅.`,
       confirmResolveBlocks(requestedBy, note),
     );
     // Track the message so a ✅ reaction confirms (emoji path alongside the button).
@@ -114,7 +117,7 @@ export async function requestResolve(
   } catch {
     /* non-fatal — the Block Kit button still works if reaction seeding fails */
   }
-  return (await getResolutionRequest(env, incidentId))!;
+  return getResolutionRequest(env, incidentId);
 }
 
 export type ConfirmOutcome =
@@ -138,11 +141,15 @@ export async function confirmResolve(
     return { ok: false, reason: "same_person" };
   }
 
-  const db = new D1Db(env.DB);
-  await db.run(
-    "UPDATE incident_resolution_requests SET confirmed_by = ?, confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE incident_id = ?",
-    [confirmedBy, incidentId],
-  );
+  // Claim the request atomically: of several confirms arriving together (two
+  // people clicking, a click plus a ✅), exactly one wins and resolves; the rest
+  // find nothing left to confirm.
+  const claimed = await env.DB.prepare(
+    "UPDATE incident_resolution_requests SET confirmed_by = ?, confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?",
+  )
+    .bind(confirmedBy, incidentId, req.requested_at)
+    .run();
+  if (!claimed.meta?.changes) return { ok: false, reason: "no_request" };
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
   await resolveIncident(env, incidentId, req.note ?? undefined);

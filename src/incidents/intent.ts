@@ -177,7 +177,9 @@ export function buildIntentClassifier(env: Env): IntentClassifier {
 /** What applyIntent did, so the router can report / the bot can confirm. */
 export type IntentOutcome =
   | { applied: "update" | "status" | "severity" | "escalate" | "summarize" | "resolve" }
-  | { applied: "unknown" };
+  | { applied: "unknown" }
+  /** Refused: the incident is resolved, and the asker was told so (ephemeral). */
+  | { applied: "refused_resolved" };
 
 /**
  * Dispatch a classified intent through the SHARED command functions — the same
@@ -194,23 +196,29 @@ export async function applyIntent(
 ): Promise<IntentOutcome> {
   // Lazy imports avoid a module cycle (commands.ts → … → intent.ts).
   const { postIncidentUpdate } = await import("./commands");
+  const refuse = async (): Promise<IntentOutcome> => {
+    const { resolvedNotice } = await import("./openGuard");
+    const { buildRouterSlack } = await import("../router");
+    await buildRouterSlack(env).postEphemeral(channelId, userId, resolvedNotice(incidentId)).catch(() => {});
+    return { applied: "refused_resolved" };
+  };
 
   switch (intent.action) {
     case "update": {
       const body = intent.text?.trim() || `Update requested by <@${userId}>.`;
-      await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`);
+      if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) return refuse();
       return { applied: "update" };
     }
     case "status": {
       if (!intent.status) return { applied: "unknown" };
       const note = intent.text?.trim() || `Status set to *${intent.status}* by <@${userId}>.`;
-      await postIncidentUpdate(env, incidentId, note, intent.status);
+      if (!(await postIncidentUpdate(env, incidentId, note, intent.status))) return refuse();
       return { applied: "status" };
     }
     case "severity": {
       if (!intent.severity) return { applied: "unknown" };
       const { setSeverity } = await import("./severity");
-      await setSeverity(env, incidentId, intent.severity, userId);
+      if ((await setSeverity(env, incidentId, intent.severity, userId)) === "resolved") return refuse();
       return { applied: "severity" };
     }
     case "escalate": {
@@ -229,7 +237,7 @@ export async function applyIntent(
     }
     case "resolve": {
       const { requestResolve } = await import("./jointResolve");
-      await requestResolve(env, incidentId, channelId, userId, intent.text || undefined);
+      if (!(await requestResolve(env, incidentId, channelId, userId, intent.text || undefined))) return refuse();
       return { applied: "resolve" };
     }
     default:
