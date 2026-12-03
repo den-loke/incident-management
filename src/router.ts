@@ -190,7 +190,14 @@ export async function routeSlackEvent(
     // A question labelled `summarize` ("what's the status and who's leading?")
     // is still a question: answer the asker rather than post an unaddressed
     // channel summary (#171). Mutating intents keep their command meaning.
-    if (intent.action === "unknown" || (intent.action === "summarize" && isQuestion(event.text ?? ""))) {
+    // A summary of a RESOLVED incident is a read too: answer the asker from the
+    // record instead of appending a "summary" update, which would restamp the
+    // resolve time and skew MTTR (#156).
+    const readOnlySummary =
+      intent.action === "summarize" &&
+      (isQuestion(event.text ?? "") ||
+        (await (await import("./incidents/openGuard")).isIncidentResolved(env, row.incident_id)));
+    if (intent.action === "unknown" || readOnlySummary) {
       // Not a mutating command — treat it as a QUESTION and answer it in natural
       // language, grounded in the incident's real state (status, severity, roles,
       // timeline, durations, on-call). This is the agentic path: the bot is an
@@ -239,10 +246,12 @@ export async function routeSlackEvent(
       parseResolve(event.text ?? ""),
     );
     if (!req) {
-      const { resolvedNotice } = await import("./incidents/openGuard");
-      if (event.user) {
-        await buildRouterSlack(env).postEphemeral(event.channel, event.user, resolvedNotice(row.incident_id)).catch(() => {});
-      }
+      const { resolvedReply } = await import("./incidents/openGuard");
+      // A visible reply, not an ephemeral: responders who keep typing into a
+      // closed incident's channel need to see it's closed (#157).
+      await buildRouterSlack(env)
+        .postMessage(event.channel, resolvedReply(row.incident_id, event.user))
+        .catch(() => {});
       return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
     }
     await auditSlack(env, event.user, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });

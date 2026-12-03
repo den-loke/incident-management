@@ -86,8 +86,15 @@ export class InternalStatusSink implements StatusSink {
     //    preserves an earlier stamp; only writes when currently null).
     //  - resolved_at / closed_at: set on resolve, cleared if a resolved incident
     //    is re-opened to an earlier status.
+    //    An update on an ALREADY resolved incident keeps the original resolve
+    //    time: only the transition to resolved stamps it, so a late note can't
+    //    stretch time-to-resolve or MTTR (#156).
     const isResolved = status === "resolved";
-    const resolvedAt = isResolved ? update.created_at : null;
+    let resolvedAt: string | null = isResolved ? update.created_at : null;
+    if (isResolved) {
+      const prior = await this.getIncident(incidentId);
+      if (prior?.status === "resolved" && prior.resolved_at) resolvedAt = prior.resolved_at;
+    }
     const identifiedNow =
       STATUS_RANK[status] >= STATUS_RANK.identified ? update.created_at : null;
     await this.db.run(
