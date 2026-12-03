@@ -101,9 +101,10 @@ shape". Rough value order:
   as the Engineering roster: "(Engineering roster)" header, "Rotation & overrides"
   subheading, "Support is always-on — no rotation" note; label/clarity change, no logic —
   no support-rotation concept existed to remove).
-- **MCP connector (analytics + incident raising)** — **✅ DONE** (`src/mcp/server.ts`:
+- **MCP connector (analytics + live response)** — **✅ DONE** (`src/mcp/server.ts`:
   MCP-over-HTTP at `POST /mcp`, individually managed, revocable hashed agent tokens;
-  `raise_incident` records the authenticated agent in the audit log alongside read-only
+  `raise_incident`, `post_update`, `set_status` and `set_severity` record the
+  authenticated agent in the audit log alongside read-only
   reporting tools. No MCP resolve/close tools are exposed; no SDK dependency).
 - **Practice API (test env only)** — **✅ DONE** (`src/practice/api.ts`:
   `/api/practice/incidents/*` declare / inspect / update / channel message /

@@ -353,7 +353,7 @@ Detail on the real gaps:
   JSON-RPC 2.0 handler for the core MCP methods (`initialize` / `tools/list` /
   `tools/call`, plus `ping` + `notifications/initialized`), no SDK dependency
   (single-tenant, opinionated). Per-agent bearer tokens are managed on the web MCP agents page (Engineering members only), stored as SHA-256 hashes, immediately revocable, and only valid while their creator is on the Engineering team.
-  Read-only analytics tools plus the narrowly scoped `raise_incident` action; no MCP resolve/close tools are exposed.
+  Read-only analytics tools plus narrowly scoped live-response actions: `raise_incident`, `post_update`, `set_status` (investigating/identified/monitoring only) and `set_severity`, each audited with the agent as actor (`mcp:<agent>`) and refused on resolved incidents. No MCP resolve/close tools are exposed: resolve stays a human joint sign-off.
   `get_report` (metrics over a period), `get_insights` (severity/path/monthly-trend +
   MTTR breakdowns), `list_follow_ups` (cross-incident action items), `list_incidents`
   (history with severity/path filters). This is where an LLM adds the most value —
