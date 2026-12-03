@@ -178,6 +178,7 @@ export function IncidentCard({
               <IncidentActions
                 incidentId={incident.id}
                 severity={incident.severity}
+                routingPath={incident.routing_path}
                 pending={
                   incident.pending_resolution
                     ? { requested_by: incident.pending_resolution.requested_by, note: incident.pending_resolution.note }

@@ -10,7 +10,7 @@ describe("decision flow", () => {
   it("buildDecisionFlow returns the three severities (fixed order) + routing/escalation/comms", () => {
     const f = buildDecisionFlow();
     expect(f.severity.map((s) => s.severity)).toEqual(["sev1", "sev2", "sev3"]);
-    expect(f.routing.map((r) => r.path)).toEqual(["internal", "external"]);
+    expect(f.routing.map((r) => r.path)).toEqual(["internal", "external", "support"]);
     expect(f.escalation_triggers.length).toBeGreaterThan(0);
     expect(f.external_comms_threshold.length).toBeGreaterThan(0);
     // Every severity carries a headline + includes.

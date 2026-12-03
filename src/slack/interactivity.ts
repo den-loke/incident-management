@@ -6,6 +6,8 @@
 
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
+import { ROUTE_ACTION_PREFIX, setRoutingPath } from "../incidents/routing";
+import { isRoutingPath } from "../status/types";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
@@ -217,6 +219,17 @@ async function applyBlockActions(
     } else {
       const { resolvedNotice } = await import("../incidents/openGuard");
       await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, resolvedNotice(row.incident_id))).catch(() => {});
+    }
+    return;
+  }
+
+  // Dashboard route switch: Internal ↔ Support only (#202).
+  if (action.action_id.startsWith(ROUTE_ACTION_PREFIX)) {
+    const to = action.value ?? action.action_id.slice(ROUTE_ACTION_PREFIX.length);
+    if (!isRoutingPath(to)) return;
+    const outcome = await setRoutingPath(env, row.incident_id, to, userId);
+    if (outcome === "changed") {
+      await auditSlack(env, userId, "incident.route.set", { type: "incident", id: row.incident_id }, { routing_path: to, via: "button" });
     }
     return;
   }

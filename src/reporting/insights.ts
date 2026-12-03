@@ -44,7 +44,7 @@ interface IncidentRow {
 }
 
 const SEVERITIES: IncidentSeverity[] = ["sev1", "sev2", "sev3"];
-const PATHS: RoutingPath[] = ["internal", "external"];
+const PATHS: RoutingPath[] = ["internal", "external", "support"];
 
 function secondsBetween(a: string, b: string): number {
   return (new Date(b).getTime() - new Date(a).getTime()) / 1000;

@@ -72,6 +72,17 @@ export function linkIncidentJira(incidentId: string, key: string): Promise<void>
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/jira/link`, { key });
 }
 
+export function setRoutingPath(incidentId: string, routing_path: string): Promise<void> {
+  return fetch(`/api/incidents/${encodeURIComponent(incidentId)}/routing`, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ routing_path }),
+  }).then((r) => {
+    if (!r.ok) throw new Error(`request failed (${r.status})`);
+  });
+}
+
 export function setSeverity(incidentId: string, severity: string): Promise<void> {
   return fetch(`/api/incidents/${encodeURIComponent(incidentId)}/severity`, {
     method: "PUT",

@@ -12,10 +12,10 @@ import { INCIDENT_ROLES, ROLE_LABEL, type IncidentRole } from "./types";
 import type { RoutingPath } from "../status/types";
 
 // Which roles apply per routing path (hard-coded — see ROADMAP routing paths).
-// internal = full response (both roles). external (upstream/partner) = we mostly
-// communicate, so only the Customer Support Lead applies — no Engineering Lead.
+// internal = full response (both roles). external (upstream/partner) and
+// support (minor, no Engineering, #202) = only the Customer Support Lead.
 export function rolesForPath(path: RoutingPath): readonly IncidentRole[] {
-  return path === "external" ? (["customer_support_lead"] as const) : INCIDENT_ROLES;
+  return path === "internal" ? INCIDENT_ROLES : (["customer_support_lead"] as const);
 }
 
 // Test/bypass seam mirroring the DO's client injection.
@@ -111,8 +111,9 @@ export type ClaimOutcome =
   | { kind: "not_applicable" };
 
 /** Ephemeral reply to a claim the routing path doesn't use. Exported for tests. */
-export function notApplicableText(role: IncidentRole): string {
-  return `This is an external incident, so it has no ${ROLE_LABEL[role]}. Only the Customer Support Lead can be claimed.`;
+export function notApplicableText(role: IncidentRole, path: RoutingPath = "external"): string {
+  const what = path === "support" ? "a Support-only incident" : "an external incident";
+  return `This is ${what}, so it has no ${ROLE_LABEL[role]}. Only the Customer Support Lead can be claimed.`;
 }
 
 /** Channel line for a takeover. Exported for tests. */
@@ -143,7 +144,7 @@ export async function claimRole(
   );
   if (!rolesForPath(path?.routing_path ?? "internal").includes(role)) {
     try {
-      await buildSlack(env).postEphemeral(channelId, slackUserId, notApplicableText(role));
+      await buildSlack(env).postEphemeral(channelId, slackUserId, notApplicableText(role, path?.routing_path ?? "external"));
     } catch {
       /* non-fatal */
     }

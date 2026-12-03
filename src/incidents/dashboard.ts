@@ -22,7 +22,9 @@ import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { rolesForPath } from "../roles/service";
 import { CLAIM_ACTION_PREFIX } from "../roles/service";
+import { ROUTE_ACTION_PREFIX } from "./routing";
 import {
+  ROUTING_PATH_LABEL,
   SEVERITY_LABEL,
   type IncidentSeverity,
   type IncidentStatus,
@@ -103,6 +105,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
         { type: "mrkdwn", text: `*Status*\n${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}` },
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
         { type: "mrkdwn", text: `*Regions*\n${regionsLabel(s.regions ?? [])}` },
+        { type: "mrkdwn", text: `*Route*\n${ROUTING_PATH_LABEL[s.routingPath]}` },
       ],
     },
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
@@ -136,6 +139,10 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
         btn("Escalate", CONTROL_ESCALATE_ACTION),
         btn("Change severity", CONTROL_SEVERITY_ACTION),
         btn("Request resolve", CONTROL_RESOLVE_ACTION, "danger"),
+        // Internal ↔ Support only (#202): the other route is one click away.
+        s.routingPath === "internal"
+          ? { ...btn("Support only (no Engineering)", `${ROUTE_ACTION_PREFIX}support`), value: "support" }
+          : { ...btn("Needs Engineering", `${ROUTE_ACTION_PREFIX}internal`), value: "internal" },
       ],
     });
   }

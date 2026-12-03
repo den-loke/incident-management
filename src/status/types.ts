@@ -46,11 +46,14 @@ export function isIncidentSeverity(v: unknown): v is IncidentSeverity {
 //   internal = our own systems, full response (both roles, on-call engaged).
 //   external = an upstream/partner issue we mostly COMMUNICATE (Support Lead only,
 //              no Engineering Lead, no on-call page).
-export const ROUTING_PATHS = ["internal", "external"] as const;
+//   support  = ours, but minor and needs no Engineering: tracked and reported,
+//              Support Lead only, no on-call page (#202).
+export const ROUTING_PATHS = ["internal", "external", "support"] as const;
 export type RoutingPath = (typeof ROUTING_PATHS)[number];
 export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
   internal: "Internal (our systems)",
   external: "External (upstream / partner)",
+  support: "Support only (no Engineering)",
 };
 export function isRoutingPath(v: unknown): v is RoutingPath {
   return typeof v === "string" && (ROUTING_PATHS as readonly string[]).includes(v);

@@ -53,7 +53,7 @@ describe("insights", () => {
     expect(ins.by_severity.find((b) => b.key === "sev2")?.mttr_seconds).toBeNull();
 
     const path = Object.fromEntries(ins.by_routing_path.map((b) => [b.key, b.count]));
-    expect(path).toEqual({ internal: 3, external: 1 });
+    expect(path).toEqual({ internal: 3, external: 1, support: 0 });
 
     // Monthly trend: Aug (1 opened resolved that month, 2 opened) + Sep.
     const aug = ins.by_month.find((m) => m.month === "2026-08");

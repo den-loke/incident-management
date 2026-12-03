@@ -100,6 +100,7 @@ function History() {
             <option value="">All paths</option>
             <option value="internal">Internal</option>
             <option value="external">External</option>
+            <option value="support">Support only</option>
           </Select>
         </div>
       </div>

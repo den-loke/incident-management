@@ -81,6 +81,7 @@ export function DeclareIncidentDialog({
         <Select value={routingPath} onChange={(e) => setRoutingPath(e.target.value)}>
           <option value="internal">Internal (our systems)</option>
           <option value="external">External (upstream / partner)</option>
+          <option value="support">Support only (minor, no Engineering)</option>
         </Select>
         <Field label="Affected regions" hint="Leave on “All regions” if you’re not sure. You can change it later.">
           <RegionPicker value={regions} onChange={setRegions} disabled={busy} />
@@ -119,12 +120,14 @@ export function DeclareIncidentButton({ onDone }: { onDone: () => void }) {
 export function IncidentActions({
   incidentId,
   severity,
+  routingPath,
   pending,
   onDone,
   names,
 }: {
   incidentId: string;
   severity: string;
+  routingPath?: string;
   pending: { requested_by: string; note: string | null } | null;
   onDone: () => void;
   names?: Record<string, string>;
@@ -140,6 +143,19 @@ export function IncidentActions({
     setErr(null);
     try {
       await api.setSeverity(incidentId, next);
+      onDone();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeRoute(next: string) {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setRoutingPath(incidentId, next);
       onDone();
     } catch (e) {
       setErr(String((e as Error).message));
@@ -196,6 +212,19 @@ export function IncidentActions({
           <option value="sev2">SEV2 · Partial</option>
           <option value="sev3">SEV3 · Minor</option>
         </Select>
+        {routingPath ? (
+          <Select
+            className="h-8 w-auto"
+            aria-label="Route"
+            value={routingPath}
+            disabled={busy}
+            onChange={(e) => changeRoute(e.target.value)}
+          >
+            <option value="internal">Internal (full response)</option>
+            <option value="support">Support only (no Engineering)</option>
+            <option value="external">External (partner)</option>
+          </Select>
+        ) : null}
         <Button variant="outline" size="sm" onClick={() => setMode("update")}>
           Post update
         </Button>

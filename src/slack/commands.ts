@@ -33,6 +33,7 @@ import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
 import { escapeMrkdwn } from "./escape";
+import { isRoutingPath, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -84,6 +85,7 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
   "• `/incident escalate <@user> [message]` — page someone for more hands on this incident",
+  "• `/incident route <support|internal|external>` — Support only (no Engineering), full response, or partner issue",
   "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
 
@@ -147,6 +149,8 @@ export async function handleSlackCommand(
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
+    case "route":
+      return handleRoute(payload, arg, env);
     case "request":
     case "suggest":
       return handleFeatureRequest(payload, arg, env);
@@ -256,6 +260,25 @@ async function handleStatus(
     })(),
   );
   return ephemeral(`Status → *${status}*.`);
+}
+
+/** `/incident route <support|internal|external>` — change who's involved (#202). */
+async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
+  const want = arg.toLowerCase().split(/\s+/)[0] ?? "";
+  const to = want === "support-only" || want === "minor" ? "support" : want;
+  if (!isRoutingPath(to)) {
+    return ephemeral("Usage: `/incident route <support|internal|external>`. Support = no Engineering; internal = full response; external = partner issue.");
+  }
+  const incidentId = await incidentForChannel(env, payload.channel_id);
+  if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  const { setRoutingPath } = await import("../incidents/routing");
+  const outcome = await setRoutingPath(env, incidentId, to, payload.user_id);
+  if (outcome === "resolved") return ephemeral(resolvedNotice(incidentId));
+  if (outcome === "changed") {
+    await auditSlack(env, payload.user_id, "incident.route.set", { type: "incident", id: incidentId }, { routing_path: to, via: "slash" });
+    return ephemeral(`Route → *${ROUTING_PATH_LABEL[to]}*.`);
+  }
+  return ephemeral(`${incidentId} is already ${ROUTING_PATH_LABEL[to]}.`);
 }
 
 /** `/incident resolve [note]` — request resolution (joint sign-off). */

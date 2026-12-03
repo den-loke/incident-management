@@ -385,6 +385,7 @@ export function IncidentDetailPage({
                     <IncidentActions
                       incidentId={incident.id}
                       severity={incident.severity}
+                      routingPath={incident.routing_path}
                       pending={
                         incident.pending_resolution
                           ? {

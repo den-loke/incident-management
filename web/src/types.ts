@@ -20,10 +20,11 @@ export const SEVERITY_LABEL: Record<IncidentSeverity, string> = {
   sev3: "SEV3",
 };
 
-export type RoutingPath = "internal" | "external";
+export type RoutingPath = "internal" | "external" | "support";
 export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
   internal: "Internal",
   external: "External",
+  support: "Support only",
 };
 
 // --- Response teams (GET /api/teams) — linked Slack user groups, or the
@@ -108,7 +109,7 @@ export const ROLE_LABEL: Record<IncidentRole, string> = {
  * rolesForPath in src/roles/service.ts: external (upstream/partner) incidents
  * only have a Customer Support Lead, as the Slack card shows (#160). */
 export function rolesForPath(path: RoutingPath): IncidentRole[] {
-  return path === "external" ? ["customer_support_lead"] : ["engineering_lead", "customer_support_lead"];
+  return path === "internal" ? ["engineering_lead", "customer_support_lead"] : ["customer_support_lead"];
 }
 
 export interface RoleAssignment {
