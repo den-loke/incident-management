@@ -63,18 +63,21 @@ export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string
         result.channels_failed++;
       }
     }
-    await db.run(
-      "DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)",
-      [id],
-    );
-    await db.run("DELETE FROM postmortems WHERE incident_id = ?", [id]);
-    // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
-    // row and history; only the link to the drill goes, or the FK blocks the delete.
-    await db.run("UPDATE oncall_alerts SET incident_id = NULL WHERE incident_id = ?", [id]);
-    for (const table of CHILD_TABLES) {
-      await db.run(`DELETE FROM ${table} WHERE incident_id = ?`, [id]);
-    }
-    await db.run("DELETE FROM incidents WHERE id = ? AND is_drill = 1", [id]);
+    // One batch = one transaction: a purge that fails part-way (e.g. a late row
+    // written by post-resolve background work) rolls back instead of leaving a
+    // half-deleted incident behind. The caller can simply retry.
+    const stmts = [
+      env.DB.prepare(
+        "DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)",
+      ).bind(id),
+      env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id),
+      // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
+      // row and history; only the link to the drill goes, or the FK blocks the delete.
+      env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL WHERE incident_id = ?").bind(id),
+      ...CHILD_TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE incident_id = ?`).bind(id)),
+      env.DB.prepare("DELETE FROM incidents WHERE id = ? AND is_drill = 1").bind(id),
+    ];
+    await env.DB.batch(stmts);
     result.incidents++;
   }
   return result;
