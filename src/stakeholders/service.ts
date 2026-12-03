@@ -457,11 +457,14 @@ export async function submitDeclareModal(
   );
 
   if (name) {
-    const { incidentId } = await declareIncident(env, name, undefined, severity, routingPath, {
+    const { incidentId, duplicate } = await declareIncident(env, name, undefined, severity, routingPath, {
       declaredBy: payload.user?.id,
       regions,
+      dedupe: true,
     });
-    await auditSlack(env, payload.user?.id, "incident.declare", { type: "incident", id: incidentId }, {
+    // A repeat of a just-declared title joins the declarer to that incident
+    // instead of opening a second one (#147); nothing new to audit.
+    if (!duplicate) await auditSlack(env, payload.user?.id, "incident.declare", { type: "incident", id: incidentId }, {
       severity: severity ?? null,
       routing_path: routingPath ?? null,
       regions,

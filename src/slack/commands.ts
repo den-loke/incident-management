@@ -177,10 +177,19 @@ function handleDeclare(
   }
   ctx.waitUntil(
     (async () => {
-      const { incidentId, channelId } = await declareIncident(env, title, undefined, undefined, undefined, {
+      const { incidentId, channelId, duplicate } = await declareIncident(env, title, undefined, undefined, undefined, {
         declaredBy: payload.user_id,
         sourceChannel: payload.channel_id || undefined,
+        dedupe: true,
       });
+      if (duplicate) {
+        // Nothing new was opened (#147). The source channel got the pointer;
+        // when declared from the incident channel itself, say it there.
+        if (!payload.channel_id || payload.channel_id === channelId) {
+          await buildSlack(env).postMessage(channelId, `<@${payload.user_id}> ${duplicate.notice}`).catch(() => {});
+        }
+        return;
+      }
       await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash" });
       await buildSlack(env)
         .postMessage(channelId, `Incident declared by <@${payload.user_id}>.`)

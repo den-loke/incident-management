@@ -6,7 +6,7 @@
 import { parseRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
-import { nextIncidentNumber, formatIncidentId } from "../counter";
+import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
@@ -50,6 +50,12 @@ export interface DeclareOrigin {
   sourceChannel?: string;
   /** Affected regions ([] or omitted = all regions). */
   regions?: RegionId[];
+  /**
+   * Fold a repeat of a recent open incident's title into that incident instead
+   * of opening a second one (#147). Set by the human and agent paths; alerts
+   * and the practice API keep their own rules.
+   */
+  dedupe?: boolean;
 }
 
 /** Strip a `web:` actor prefix and reject anything that isn't a Slack user id. */
@@ -61,6 +67,11 @@ function slackUserId(actor: string | undefined): string | undefined {
 export interface DeclareResult {
   incidentId: string;
   channelId: string;
+  /**
+   * Set when nothing new was opened: an open incident with the same title was
+   * declared moments earlier, and incidentId/channelId point at it (#147).
+   */
+  duplicate?: { declaredAgoMs: number; notice: string };
 }
 
 /**
@@ -78,9 +89,22 @@ export async function declareIncident(
 ): Promise<DeclareResult> {
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.
-  const incidentId = formatIncidentId(
-    await nextIncidentNumber(env.INCIDENT_COUNTER),
-  );
+  // With dedupe it is also where two declares of the same title meet: the
+  // second gets the first one's number back instead of a new one.
+  let incidentId: string;
+  if (origin.dedupe) {
+    let claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name);
+    if (claim.duplicate) {
+      const existing = formatIncidentId(claim.value);
+      const folded = await foldIntoExisting(env, existing, name, claim.at ?? Date.now(), origin);
+      if (folded) return folded;
+      // The earlier one is already resolved: this is a new incident.
+      claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name, { force: true });
+    }
+    incidentId = formatIncidentId(claim.value);
+  } else {
+    incidentId = formatIncidentId(await nextIncidentNumber(env.INCIDENT_COUNTER));
+  }
   const stub = stubForIncident(env, incidentId);
 
   const res = await stub.fetch(
@@ -156,6 +180,82 @@ export async function declareIncident(
   }
 
   return { incidentId, channelId };
+}
+
+/** "3 seconds ago", "2 minutes ago". */
+export function agoText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} second${s === 1 ? "" : "s"} ago`;
+  const m = Math.round(s / 60);
+  return `${m} minute${m === 1 ? "" : "s"} ago`;
+}
+
+/**
+ * A second declare of a title that was declared moments ago: point the
+ * declarer at the incident that already exists instead of opening another
+ * channel (#147). Returns undefined when that incident is resolved, so the
+ * caller opens a new one. When the first declare is still being set up (both
+ * people pressed declare together), waits briefly for its channel.
+ */
+async function foldIntoExisting(
+  env: Env,
+  incidentId: string,
+  name: string,
+  declaredAt: number,
+  origin: DeclareOrigin,
+): Promise<DeclareResult | undefined> {
+  const db = new D1Db(env.DB);
+  let channelId: string | undefined;
+  for (let i = 0; i < 20; i++) {
+    const inc = await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+    if (inc?.status === "resolved") return undefined;
+    const row = await db.get<{ channel: string }>(
+      "SELECT channel FROM incident_channels WHERE incident_id = ?",
+      [incidentId],
+    );
+    if (row?.channel) {
+      channelId = row.channel;
+      break;
+    }
+    // The incident row is written within moments of the first declare, and its
+    // channel a few seconds later. No row after that means it was purged (a
+    // practice cleanup), so open a new incident; a row with no channel yet is
+    // still being set up, so keep waiting for it.
+    if (!inc && Date.now() - declaredAt > 2_000) return undefined;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (!channelId) return undefined;
+
+  const ago = agoText(Date.now() - declaredAt);
+  const where = `<#${channelId}>`;
+  const notice =
+    `*${incidentId}* with this title was declared ${ago}, so I didn't open a second incident. ` +
+    `Follow along in ${where}. To declare a separate incident, use a different title.`;
+
+  const declarer = slackUserId(origin.declaredBy);
+  let slack: SlackClient | undefined;
+  try {
+    slack = await buildDeclareSlack(env);
+  } catch {
+    /* non-fatal */
+  }
+  if (slack) {
+    if (declarer) {
+      await slack.inviteToChannel(channelId, [declarer]).catch(() => {});
+    }
+    if (origin.sourceChannel && origin.sourceChannel !== channelId) {
+      const who = declarer ? `<@${declarer}> ` : "";
+      await slack
+        .postMessage(origin.sourceChannel, `:information_source: ${who}${notice}`)
+        .catch(() => {});
+    }
+    // Tell the people already in the incident that someone else saw it too.
+    const who = declarer ? `<@${declarer}>` : "Someone";
+    await slack
+      .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.`)
+      .catch(() => {});
+  }
+  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice } };
 }
 
 /**

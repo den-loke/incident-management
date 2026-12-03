@@ -113,6 +113,8 @@ export interface RouteResult {
   incidentId?: string;
   channelId?: string;
   intent?: string;
+  /** A declare that folded into an incident with the same title instead of opening one (#147). */
+  duplicate?: boolean;
 }
 
 /** Parse a declare trigger's text into an incident name. */
@@ -168,10 +170,14 @@ export async function routeSlackEvent(
 
   if (isDeclareTrigger(event)) {
     const name = parseDeclare(event.text ?? "");
-    const { incidentId, channelId } = await declareIncident(env, name, undefined, undefined, undefined, {
+    const { incidentId, channelId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
       declaredBy: event.user,
       sourceChannel: event.channel,
+      dedupe: true,
     });
+    // A repeat of a just-declared title opened nothing (#147); the pointer it
+    // posted names the existing incident.
+    if (duplicate) return { action: "declared", incidentId, channelId, duplicate: true };
     await auditSlack(env, event.user, "incident.declare", { type: "incident", id: incidentId }, { via: "message" });
     return { action: "declared", incidentId, channelId };
   }
