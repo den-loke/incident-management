@@ -81,6 +81,13 @@ interface PostUpdateCommand {
   cmd: "postUpdate";
   body: string;
   status?: IncidentStatus;
+  /** Refuse (no timeline, Slack or status change) if the incident is resolved. */
+  requireOpen?: boolean;
+}
+/** Severity change that must not land on a resolved incident (agent path). */
+interface SetSeverityIfOpenCommand {
+  cmd: "setSeverityIfOpen";
+  severity: IncidentSeverity;
 }
 interface ResolveCommand {
   cmd: "resolve";
@@ -98,6 +105,7 @@ type Command =
   | DeclareCommand
   | PostUpdateCommand
   | ResolveCommand
+  | SetSeverityIfOpenCommand
   | MessageCommand
   | SummarizeCommand;
 
@@ -195,10 +203,34 @@ export class Incident implements DurableObject {
     switch (command.cmd) {
       case "declare":
         return json(await this.declare(command));
-      case "postUpdate":
-        return json(await this.postUpdate(command.body, command.status));
-      case "resolve":
-        return json(await this.resolve(command.body));
+      case "postUpdate": {
+        if (!command.requireOpen) return json(await this.postUpdate(command.body, command.status));
+        // Open-only check and the write run as one exclusive section, and resolve
+        // is exclusive too, so a resolve can never land between check and write.
+        const { body, status } = command;
+        return json(
+          await this.exclusive(async () => {
+            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
+            return this.postUpdate(body, status);
+          }),
+        );
+      }
+      case "setSeverityIfOpen": {
+        const { severity } = command;
+        return json(
+          await this.exclusive(async () => {
+            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
+            const incidentId = await this.requireIncidentId();
+            const { setSeverity } = await import("./incidents/severity");
+            const found = await setSeverity(this.env, incidentId, severity);
+            return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
+          }),
+        );
+      }
+      case "resolve": {
+        const { body } = command;
+        return json(await this.exclusive(() => this.resolve(body)));
+      }
       case "message":
         // Inbound human channel activity — capture it into the unified transcript
         // (migration 0020) so the report + detail page have the full conversation.
@@ -298,6 +330,35 @@ export class Incident implements DurableObject {
     } catch {
       /* non-fatal */
     }
+  }
+
+  /**
+   * In-memory mutex for this incident. Resolve and the open-only agent writes
+   * run through it, so a resolve can't interleave between an agent's open-only
+   * check and its write (the DO is single-threaded; interleaving only happens
+   * at awaits, which this chain serializes). Not blockConcurrencyWhile: that
+   * also gates unrelated events and outbound callbacks, and times out.
+   */
+  private lockTail: Promise<unknown> = Promise.resolve();
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lockTail.then(fn, fn);
+    this.lockTail = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Whether this incident is resolved, per D1 (the source of truth) or DO
+   * storage. Only meaningful inside exclusive(), where resolve can't interleave.
+   */
+  private async isResolved(): Promise<boolean> {
+    if ((await this.state.storage.get<IncidentStatus>(KEY.status)) === "resolved") return true;
+    const incidentId = await this.state.storage.get<string>(KEY.incidentId);
+    if (!incidentId) return false;
+    const row = await new D1Db(this.env.DB).get<{ status: string }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    return row?.status === "resolved";
   }
 
   /** Resolve the incident, post a final update, and stop the alarm loop. */

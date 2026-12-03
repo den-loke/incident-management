@@ -1,5 +1,7 @@
 import { env, SELF } from "cloudflare:test";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { D1Db } from "../src/status/d1";
+import { resolveIncident } from "../src/incidents/commands";
 import { createAgentToken, revokeAgentToken } from "../src/mcp/agentTokens";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
@@ -231,4 +233,63 @@ describe("MCP live-response tools", () => {
       }
     },
   );
+});
+
+// Regression for the preflight/mutation race: a human resolves AFTER the tool's
+// open-only preflight read but BEFORE its mutation. The binding check must run at
+// the mutation (serialized with resolve in the incident DO), not in the preflight.
+describe("MCP live-response tools: resolve between preflight and mutation", () => {
+  const PREFLIGHT = "SELECT status FROM incidents WHERE id = ?";
+
+  /** Make the tool's preflight read return "open", then resolve before it continues. */
+  function resolveAfterPreflight(id: string) {
+    const original = D1Db.prototype.get;
+    let fired = false;
+    return vi.spyOn(D1Db.prototype, "get").mockImplementation(async function (this: D1Db, sql: string, params: unknown[] = []) {
+      const row = await original.call(this, sql, params);
+      if (!fired && sql === PREFLIGHT && params[0] === id) {
+        fired = true;
+        // Restore first so the resolve path itself uses the real reads.
+        vi.mocked(D1Db.prototype.get).mockRestore();
+        await resolveIncident(env as any, id, "Resolved by a human");
+      }
+      return row as any;
+    });
+  }
+
+  it.each(mutations)("$name is refused with no side effects when resolve lands after preflight", async ({ name, args }) => {
+    const id = await raise();
+    const spy = resolveAfterPreflight(id);
+    const r = await call(name, { incident_id: id, ...args });
+    spy.mockRestore();
+
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain("resolved");
+    const inc = await env.DB.prepare("SELECT status, severity, resolved_at FROM incidents WHERE id = ?")
+      .bind(id).first<{ status: string; severity: string; resolved_at: string | null }>();
+    expect(inc!.status).toBe("resolved");
+    expect(inc!.resolved_at).not.toBeNull();
+    expect(inc!.severity).toBe("sev3");
+    // Nothing after the resolution: no late timeline entry, Slack post or success audit.
+    const updates = (await env.DB.prepare("SELECT body, status FROM incident_updates WHERE incident_id = ? ORDER BY rowid").bind(id).all<{ body: string; status: string }>()).results;
+    expect(updates[updates.length - 1].status).toBe("resolved");
+    expect(updates.some((u) => u.body.includes("(agent)") || u.body.startsWith("Severity set"))).toBe(false);
+    expect(slack.posted.some((m) => m.text.includes("(agent)"))).toBe(false);
+    const audits = (await env.DB.prepare("SELECT action FROM audit_log WHERE target_id = ? AND actor = ?").bind(id, `mcp:${AGENT}`).all<{ action: string }>()).results;
+    expect(audits.map((a) => a.action)).toEqual(["incident.declare"]);
+  });
+
+  it("concurrent agent status change and human resolve always end resolved", async () => {
+    for (let i = 0; i < 3; i++) {
+      const id = await raise();
+      await Promise.all([
+        call("set_status", { incident_id: id, status: "monitoring" }),
+        resolveIncident(env as any, id, "Resolved by a human"),
+      ]);
+      const inc = await env.DB.prepare("SELECT status, resolved_at FROM incidents WHERE id = ?")
+        .bind(id).first<{ status: string; resolved_at: string | null }>();
+      expect(inc).toMatchObject({ status: "resolved" });
+      expect(inc!.resolved_at).not.toBeNull();
+    }
+  });
 });
