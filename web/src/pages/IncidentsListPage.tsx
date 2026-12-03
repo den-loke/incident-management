@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { IncidentBadge } from "@/components/StatusBadge";
 import { fmt } from "@/components/incidentUi";
 import { Link } from "@/lib/router";
+import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import type { Incident, StatusResponse } from "@/types";
 import { SEVERITY_LABEL, ROUTING_PATH_LABEL } from "@/types";
@@ -14,7 +15,7 @@ function Row({ inc }: { inc: Incident }) {
       <div className="min-w-0">
         <div className="truncate text-sm font-medium">{inc.name}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">
-          Opened {fmt(inc.created_at)}
+          {regionsLabel(inc.regions)} · Opened {fmt(inc.created_at)}
           {inc.resolved_at ? ` · Resolved ${fmt(inc.resolved_at)}` : ""}
         </div>
       </div>

@@ -4,6 +4,7 @@
 // that needs ONE incident's detail without loading the whole status payload.
 // Read-only, pure over the Db port.
 
+import { readRegions, regionsLabel } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
@@ -14,6 +15,9 @@ import { deriveDurationsSeconds } from "./durations";
 export interface IncidentDetail extends Incident {
   updates: IncidentUpdate[];
   channel: string | null;
+  /** Affected regions; [] = all regions. */
+  regions: string[];
+  regions_label: string;
   /** Derived durations in seconds (null when the endpoint isn't reached yet). */
   durations: {
     total_seconds: number | null;
@@ -40,6 +44,9 @@ export async function getIncidentDetail(
   );
   return {
     ...incident,
+    // Stored as JSON; [] = all regions.
+    regions: readRegions((incident as { regions?: string }).regions),
+    regions_label: regionsLabel(readRegions((incident as { regions?: string }).regions)),
     updates,
     channel: chan?.channel ?? null,
     durations: deriveDurationsSeconds(incident),

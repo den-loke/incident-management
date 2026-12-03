@@ -3,6 +3,7 @@
 // web API) to the Incident Durable Object, so declare/update/resolve behave
 // identically regardless of surface. See docs/ARCHITECTURE.md §2.
 
+import { parseRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { nextIncidentNumber, formatIncidentId } from "../counter";
@@ -47,6 +48,8 @@ export interface DeclareOrigin {
   declaredBy?: string;
   /** Channel the declare was typed in. Gets a one-line pointer to the new incident channel. */
   sourceChannel?: string;
+  /** Affected regions ([] or omitted = all regions). */
+  regions?: RegionId[];
 }
 
 /** Strip a `web:` actor prefix and reject anything that isn't a Slack user id. */
@@ -89,6 +92,11 @@ export async function declareIncident(
     "INSERT INTO incident_channels (channel, incident_id, do_id) VALUES (?, ?, ?)",
     [channelId, incidentId, incidentId],
   );
+  // Affected regions, before the dashboard is posted so the card shows them.
+  const regions = parseRegions(origin.regions);
+  if (regions.length > 0) {
+    await new D1Db(env.DB).run("UPDATE incidents SET regions = ? WHERE id = ?", [JSON.stringify(regions), incidentId]);
+  }
   // "[E2E] …" / "[DRILL] …" names are practice runs: keep them out of analytics.
   if (isDrillName(name)) await markDrill(env, incidentId);
 
@@ -205,6 +213,18 @@ export async function setSeverityIfOpen(
 ): Promise<"ok" | "resolved" | "not_found"> {
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity }));
+  const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
+  return out.ok ? "ok" : (out.reason ?? "not_found");
+}
+
+/** Set affected regions only while the incident is open, serialized with resolve in its DO. */
+export async function setRegionsIfOpen(
+  env: Env,
+  incidentId: string,
+  regions: RegionId[],
+): Promise<"ok" | "resolved" | "not_found"> {
+  const stub = stubForIncident(env, incidentId);
+  const res = await stub.fetch(commandRequest({ cmd: "setRegionsIfOpen", regions }));
   const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
   return out.ok ? "ok" : (out.reason ?? "not_found");
 }

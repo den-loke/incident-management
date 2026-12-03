@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { isRegionId, parseRegions, setIncidentRegions } from "./regions";
 import type { Env } from "./env";
 import { verifySlackRequest } from "./slack/verify";
 import { routeSlackEvent } from "./router";
@@ -553,8 +554,16 @@ export default {
         title,
         body: typeof body?.body === "string" ? body.body : undefined,
         components,
+        regions: parseRegions(body?.regions),
         starts_at: startsAt,
         ends_at: endsAt,
+      });
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "maintenance.schedule",
+        target_type: "maintenance",
+        target_id: w.id,
+        detail: { title, components: w.components, regions: w.regions, starts_at: startsAt, ends_at: endsAt },
       });
       return json(w, 201);
     }
@@ -579,19 +588,44 @@ export default {
       const note = typeof body?.body === "string" ? body.body : undefined;
       const severity = isIncidentSeverity(body?.severity) ? body.severity : undefined;
       const routingPath = isRoutingPath(body?.routing_path) ? body.routing_path : undefined;
+      const regions = parseRegions(body?.regions);
       const result = await declareIncident(env, name, note, severity, routingPath, {
         declaredBy: session.user_id,
+        regions,
       });
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.declare",
         target_type: "incident",
         target_id: result.incidentId,
-        detail: { name, severity: severity ?? null, routing_path: routingPath ?? null },
+        detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions },
       });
       return json(result, 201);
     }
 
+    // PUT /api/incidents/:id/regions {regions: ["au", …]} — [] = all regions.
+    const regionsMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/regions$/);
+    if (request.method === "PUT" && regionsMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const body = await readJson(request);
+      if (!Array.isArray(body?.regions) || !(body.regions as unknown[]).every((r) => isRegionId(r))) {
+        return json({ error: "invalid_regions" }, 400);
+      }
+      const id = decodeURIComponent(regionsMatch[1]);
+      const regions = parseRegions(body.regions);
+      const ok = await setIncidentRegions(env, id, regions, session.user_id);
+      if (ok) {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "incident.regions.set",
+          target_type: "incident",
+          target_id: id,
+          detail: { regions },
+        });
+      }
+      return ok ? json({ ok: true, regions }) : json({ error: "not_found" }, 404);
+    }
     const severityMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/severity$/);
     if (request.method === "PUT" && severityMatch) {
       const session = await getSession(request, env);

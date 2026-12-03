@@ -7,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/form";
 import * as api from "@/lib/api";
-import type { Component, MaintenanceWindow } from "@/types";
+import type { Component, MaintenanceWindow, RegionId } from "@/types";
+import { RegionPicker, regionsLabel } from "@/components/Regions";
 import { MAINTENANCE_LABEL } from "@/types";
 
 function fmt(iso: string): string {
@@ -29,6 +30,7 @@ function ScheduleDialog({ onDone, components: all }: { onDone: () => void; compo
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
+  const [regions, setRegions] = useState<RegionId[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -42,6 +44,7 @@ function ScheduleDialog({ onDone, components: all }: { onDone: () => void; compo
         title: title.trim(),
         body: body.trim() || undefined,
         components: picked,
+        regions,
         starts_at: new Date(startsAt).toISOString(),
         ends_at: new Date(endsAt).toISOString(),
       });
@@ -51,6 +54,7 @@ function ScheduleDialog({ onDone, components: all }: { onDone: () => void; compo
       setStartsAt("");
       setEndsAt("");
       setPicked([]);
+      setRegions([]);
       onDone();
     } catch (e) {
       setErr(String((e as Error).message));
@@ -75,6 +79,9 @@ function ScheduleDialog({ onDone, components: all }: { onDone: () => void; compo
           </Field>
           <Field label="Details (optional)" hint="What’s happening and what people might notice.">
             <Textarea value={body} onChange={(e) => setBody(e.target.value)} />
+          </Field>
+          <Field label="Affected regions" hint="Most work only touches one region. Leave on “All regions” if it affects every one.">
+            <RegionPicker value={regions} onChange={setRegions} disabled={busy} />
           </Field>
           <div className="space-y-1.5">
             <span className="text-sm font-medium">Affected components</span>
@@ -171,7 +178,7 @@ export function MaintenanceSection({
                       <span className="truncate text-sm font-medium">{w.title}</span>
                       <Badge variant={w.status === "active" ? "default" : "outline"}>{MAINTENANCE_LABEL[w.status]}</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{fmt(w.starts_at)} → {fmt(w.ends_at)}</p>
+                    <p className="text-xs text-muted-foreground">{fmt(w.starts_at)} → {fmt(w.ends_at)} · {regionsLabel(w.regions)}</p>
                     {w.body ? <p className="mt-1 text-sm">{w.body}</p> : null}
                   </div>
                   <Button variant="ghost" size="sm" disabled={busyId === w.id} onClick={() => cancel(w.id)}>

@@ -4,6 +4,7 @@ import { ComponentBadge, IncidentBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { overallLine, fmt } from "@/components/incidentUi";
 import { Link } from "@/lib/router";
+import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import { cn } from "@/lib/utils";
 import type { StatusResponse } from "@/types";
@@ -88,7 +89,7 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
                     <span className="min-w-0">
                       <span className="truncate text-sm font-medium">{inc.name}</span>
                       <span className="ml-2 text-xs text-muted-foreground">
-                        {SEVERITY_LABEL[inc.severity]} · opened {fmt(inc.created_at)}
+                        {SEVERITY_LABEL[inc.severity]} · {regionsLabel(inc.regions)} · opened {fmt(inc.created_at)}
                       </span>
                     </span>
                     <IncidentBadge status={inc.status} />
@@ -125,6 +126,7 @@ function MaintenanceSummary({ windows }: { windows: StatusResponse["maintenance"
                   <span className="font-medium">{w.title}</span>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {fmt(w.starts_at)} → {fmt(w.ends_at)}
+                    {` · ${regionsLabel(w.regions)}`}
                     {w.components.length ? ` · ${w.components.length} component${w.components.length === 1 ? "" : "s"}` : ""}
                   </div>
                 </div>

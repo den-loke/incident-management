@@ -78,6 +78,8 @@ export interface Incident {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  /** Affected regions; [] = all regions. */
+  regions?: RegionId[];
   /** 1 for E2E/practice drills: listed apart from real incidents, never on the status overview. */
   is_drill?: number;
   created_at: string;
@@ -133,6 +135,8 @@ export interface MaintenanceWindow {
   title: string;
   body: string | null;
   components: string[];
+  /** Affected regions; [] = all regions. */
+  regions?: RegionId[];
   starts_at: string;
   ends_at: string;
   status: MaintenanceStatus;
@@ -285,3 +289,12 @@ export interface OncallSection {
   rotation?: { days: number; tz: string; changeover: string };
   user_names?: Record<string, string>;
 }
+
+/** Regions LOKE runs separate platforms in. Fixed list; mirrors src/regions.ts. */
+export const REGIONS = [
+  { id: "au", label: "Australia" },
+  { id: "sg", label: "Singapore" },
+  { id: "uk", label: "UK" },
+  { id: "us", label: "USA" },
+] as const;
+export type RegionId = (typeof REGIONS)[number]["id"];

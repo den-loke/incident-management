@@ -2,6 +2,7 @@
 // truth) and returns a JSON-serializable snapshot. See docs/ARCHITECTURE.md §5–6.
 // The React SPA (web/) renders this; the Worker no longer renders HTML.
 
+import { REGIONS, readRegions, type RegionId } from "../regions";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
 import type { Component, Incident, IncidentUpdate } from "../status/types";
@@ -19,7 +20,9 @@ export interface PendingResolution {
   note: string | null;
 }
 
-export interface IncidentView extends Incident {
+export interface IncidentView extends Omit<Incident, "regions"> {
+  /** Affected regions; [] = all regions. */
+  regions: RegionId[];
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
@@ -36,6 +39,8 @@ export interface StatusPayload {
   components: Component[];
   incidents: IncidentView[];
   maintenance: MaintenanceWindow[];
+  /** The fixed region list, for pickers and labels. */
+  regions: { id: string; label: string }[];
 }
 
 /** Fetch components + recent incidents (with their update timelines) from D1. */
@@ -73,6 +78,7 @@ export async function loadStatus(
     );
     views.push({
       ...inc,
+      regions: readRegions((inc as { regions?: string }).regions),
       updates,
       roles,
       pending_resolution: pending ?? null,
@@ -87,5 +93,6 @@ export async function loadStatus(
     components,
     incidents: views,
     maintenance: await listMaintenance(env),
+    regions: REGIONS.map((r) => ({ id: r.id, label: r.label })),
   };
 }

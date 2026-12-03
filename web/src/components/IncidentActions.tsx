@@ -1,4 +1,7 @@
 import { Siren } from "lucide-react";
+import { Field } from "@/components/ui/page";
+import { RegionPicker } from "@/components/Regions";
+import type { RegionId } from "@/types";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -31,6 +34,7 @@ export function DeclareIncidentDialog({
   const [body, setBody] = useState("");
   const [severity, setSeverity] = useState("sev2");
   const [routingPath, setRoutingPath] = useState("internal");
+  const [regions, setRegions] = useState<RegionId[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -39,6 +43,7 @@ export function DeclareIncidentDialog({
     setBody("");
     setSeverity("sev2");
     setRoutingPath("internal");
+    setRegions([]);
     setErr(null);
   }
 
@@ -46,7 +51,7 @@ export function DeclareIncidentDialog({
     setBusy(true);
     setErr(null);
     try {
-      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath);
+      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions);
       reset();
       onClose();
       onDone();
@@ -76,6 +81,9 @@ export function DeclareIncidentDialog({
           <option value="internal">Internal (our systems)</option>
           <option value="external">External (upstream / partner)</option>
         </Select>
+        <Field label="Affected regions" hint="Leave on “All regions” if you’re not sure. You can change it later.">
+          <RegionPicker value={regions} onChange={setRegions} disabled={busy} />
+        </Field>
         <Textarea
           placeholder="First update (optional)"
           value={body}
