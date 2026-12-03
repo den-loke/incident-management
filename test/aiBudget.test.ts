@@ -9,7 +9,8 @@ const DAY = new Date("2031-05-05T10:00:00Z");
 
 describe("ai budget", () => {
   beforeEach(async () => {
-    await env.DB.prepare("DELETE FROM ai_usage").run();
+    // Only this file's far-future days (shared D1).
+    await env.DB.prepare("DELETE FROM ai_usage WHERE day IN ('2031-05-05', '2031-05-06')").run();
   });
   afterEach(() => vi.restoreAllMocks());
 
