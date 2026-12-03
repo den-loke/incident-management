@@ -230,7 +230,7 @@ describe("sticky incident dashboard", () => {
     const rolesBlock = actionBlocks.find((b) => b.block_id === "inc_dash_roles");
     const controlsBlock = actionBlocks.find((b) => b.block_id === "inc_dash_controls");
     expect(rolesBlock.elements.length).toBe(2); // two roles internally
-    expect(controlsBlock.elements.length).toBe(5); // five controls
+    expect(controlsBlock.elements.length).toBe(6); // five controls + the route switch (#202)
   });
 
   it("external routing shows only the Customer Support Lead role", () => {

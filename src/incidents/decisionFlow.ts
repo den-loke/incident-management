@@ -89,6 +89,13 @@ export const ROUTING_CRITERIA: RoutingCriterion[] = [
     detail:
       "A problem in a system we depend on but don't run. We COMMUNICATE, we don't page an engineer to fix it: Support-lead only, no on-call page. Promote to an incident if we need to keep customers informed.",
   },
+  {
+    path: "support",
+    label: "Support only — track it",
+    headline: "It's ours, but minor and needs no Engineering.",
+    detail:
+      "A customer-facing problem Support can handle on its own (a venue setup issue, a known workaround). Tracked and reported like any incident: Support-lead only, no on-call page. Switch to Internal at any time if Engineering is needed.",
+  },
 ];
 
 /** Triggers that should bump a RUNNING incident up a severity level. */

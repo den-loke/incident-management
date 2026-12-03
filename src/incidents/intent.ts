@@ -13,7 +13,7 @@
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
-import type { IncidentStatus, IncidentSeverity } from "../status/types";
+import { isRoutingPath, type IncidentStatus, type IncidentSeverity, type RoutingPath } from "../status/types";
 
 export type IntentAction =
   | "update" // post a status update (text = body)
@@ -22,6 +22,7 @@ export type IntentAction =
   | "escalate" // page a specific user
   | "summarize" // summarize the incident so far
   | "resolve" // request resolution (joint sign-off)
+  | "route" // change the route: support (no Engineering) / internal / external (#202)
   | "unknown"; // couldn't map — reply with help
 
 export interface Intent {
@@ -32,6 +33,8 @@ export interface Intent {
   severity?: IncidentSeverity;
   /** For escalate: the Slack user id parsed from a mention. */
   target?: string;
+  /** For route: the new route. */
+  routing_path?: RoutingPath;
 }
 
 export interface IntentClassifier {
@@ -113,6 +116,14 @@ function keywordIntent(raw: string): Intent {
     }
   }
 
+  // route (#202): "support only", "no engineering needed" / "needs engineering"
+  if (/\b(?:needs?|need to pull in|requires?) engineering\b|\bengineering (?:is )?needed\b|\bfull response\b/.test(lower) && !/\bno engineering\b/.test(lower)) {
+    return { action: "route", routing_path: "internal" };
+  }
+  if (/\bsupport[- ]only\b|\bno engineering\b|\bdoesn'?t need engineering\b|\bnot an engineering\b/.test(lower)) {
+    return { action: "route", routing_path: "support" };
+  }
+
   // resolve
   if (/\bresolve\b|\bresolved\b|\bclose (?:the )?incident\b/.test(lower)) {
     return { action: "resolve" };
@@ -176,12 +187,14 @@ export class OpenAiIntentClassifier implements IntentClassifier {
               role: "system",
               content:
                 "You map an incident responder's instruction to a JSON intent. " +
-                "Fields: action (one of update|status|severity|escalate|summarize|resolve|unknown), " +
+                "Fields: action (one of update|status|severity|escalate|summarize|resolve|route|unknown), " +
                 "text (string, optional — the update/escalate message; for status, only an explicit note that follows the new status, " +
                 "never words of the command itself such as \"this\" in \"mark this as monitoring\"; omit when there is none), " +
                 "status (investigating|identified|monitoring, optional), " +
                 "severity (sev1|sev2|sev3, optional), " +
-                "target (a Slack user id like U123 parsed from a <@…> mention, optional). " +
+                "target (a Slack user id like U123 parsed from a <@…> mention, optional), " +
+                "routing_path (support|internal|external, for route: support = minor, Support handles it, no Engineering needed; " +
+                "internal = needs Engineering / full response; external = an upstream or partner's issue). " +
                 "A question asking for information (what is happening, what is the status, who is leading, how bad is it) " +
                 "is unknown: it gets answered directly. Use summarize only for an explicit request to summarize or post a summary. " +
                 "Respond with ONLY the JSON object.",
@@ -196,7 +209,10 @@ export class OpenAiIntentClassifier implements IntentClassifier {
       const action = (parsed.action ?? "unknown") as IntentAction;
       // A target may come back bare (U123) or the model may miss it; backfill from text.
       const target = parsed.target ?? firstUserMention(text);
-      return { action, text: parsed.text, status: parsed.status, severity: parsed.severity, target };
+      const routing_path = isRoutingPath((parsed as { routing_path?: unknown }).routing_path)
+        ? ((parsed as { routing_path?: RoutingPath }).routing_path)
+        : undefined;
+      return { action, text: parsed.text, status: parsed.status, severity: parsed.severity, target, routing_path };
     } catch {
       return ruleClassify(raw); // network/parse failure → deterministic fallback
     }
@@ -225,7 +241,7 @@ export function buildIntentClassifier(env: Env): IntentClassifier {
 
 /** What applyIntent did, so the router can report / the bot can confirm. */
 export type IntentOutcome =
-  | { applied: "update" | "status" | "severity" | "escalate" | "summarize" | "resolve" }
+  | { applied: "update" | "status" | "severity" | "escalate" | "summarize" | "resolve" | "route" }
   | { applied: "unknown" }
   /** Refused: the incident is resolved, and the asker was told so (ephemeral). */
   | { applied: "refused_resolved" };
@@ -289,6 +305,12 @@ export async function applyIntent(
       const { summarizeIncidentNow } = await import("./commands");
       await summarizeIncidentNow(env, incidentId);
       return { applied: "summarize" };
+    }
+    case "route": {
+      if (!intent.routing_path) return { applied: "unknown" };
+      const { setRoutingPath } = await import("./routing");
+      if ((await setRoutingPath(env, incidentId, intent.routing_path, userId)) === "resolved") return refuse();
+      return { applied: "route" };
     }
     case "resolve": {
       const { requestResolve } = await import("./jointResolve");

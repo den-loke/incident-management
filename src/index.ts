@@ -682,6 +682,29 @@ export default {
       }
       return ok ? json({ ok: true, regions }) : json({ error: "not_found" }, 404);
     }
+    // PUT /api/incidents/:id/routing {routing_path} — switch route (#202).
+    const routingMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/routing$/);
+    if (request.method === "PUT" && routingMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const body = await readJson(request);
+      if (!isRoutingPath(body?.routing_path)) return json({ error: "invalid_routing_path" }, 400);
+      const id = decodeURIComponent(routingMatch[1]);
+      const { setRoutingPath } = await import("./incidents/routing");
+      const outcome = await setRoutingPath(env, id, body.routing_path, `web:${session.user_id}`);
+      if (outcome === "not_found") return json({ error: "not_found" }, 404);
+      if (outcome === "resolved") return json({ error: "resolved" }, 409);
+      if (outcome === "changed") {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "incident.route.set",
+          target_type: "incident",
+          target_id: id,
+          detail: { routing_path: body.routing_path },
+        });
+      }
+      return json({ ok: true, routing_path: body.routing_path });
+    }
     const severityMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/severity$/);
     if (request.method === "PUT" && severityMatch) {
       const session = await getSession(request, env);

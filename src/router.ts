@@ -277,6 +277,7 @@ export async function routeSlackEvent(
       escalate: "incident.escalate",
       summarize: "incident.summarize",
       resolve: "incident.resolve.request",
+      route: "incident.route.set",
     };
     const audited = MENTION_ACTION[outcome.applied];
     if (audited) {

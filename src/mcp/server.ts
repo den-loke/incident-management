@@ -16,7 +16,7 @@ import { buildReport, periodWindow } from "../reporting/service";
 import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
-import type { IncidentSeverity, RoutingPath } from "../status/types";
+import { isRoutingPath, type IncidentSeverity } from "../status/types";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
@@ -117,7 +117,7 @@ export const MCP_TOOLS: ToolDef[] = [
         name: { type: "string", description: "Short incident title." },
         body: { type: "string", description: "Initial incident description." },
         severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
-        routing_path: { type: "string", enum: ["internal", "external"] },
+        routing_path: { type: "string", enum: ["internal", "external", "support"] },
         regions: REGIONS_SCHEMA,
       },
       required: ["name"],
@@ -128,7 +128,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const body = typeof args.body === "string" ? args.body.trim() : undefined;
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");
       const severity = args.severity === "sev1" || args.severity === "sev2" || args.severity === "sev3" ? args.severity : undefined;
-      const routingPath = args.routing_path === "internal" || args.routing_path === "external" ? args.routing_path : undefined;
+      const routingPath = isRoutingPath(args.routing_path) ? args.routing_path : undefined;
       const regions = regionsArg(args.regions);
       const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions, dedupe: true });
       // A retry or a second agent declaring the same title moments later gets
@@ -294,7 +294,7 @@ export const MCP_TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
-        routing_path: { type: "string", enum: ["internal", "external"] },
+        routing_path: { type: "string", enum: ["internal", "external", "support"] },
         limit: { type: "number", description: "Max rows (default 100)." },
       },
     },
@@ -304,7 +304,7 @@ export const MCP_TOOLS: ToolDef[] = [
       return {
         incidents: await listIncidentHistory(new D1Db(env.DB), {
           severity: sev === "sev1" || sev === "sev2" || sev === "sev3" ? (sev as IncidentSeverity) : undefined,
-          routing_path: rp === "internal" || rp === "external" ? (rp as RoutingPath) : undefined,
+          routing_path: isRoutingPath(rp) ? rp : undefined,
           limit: typeof args.limit === "number" ? args.limit : undefined,
         }),
       };
