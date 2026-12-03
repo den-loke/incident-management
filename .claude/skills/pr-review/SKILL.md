@@ -118,11 +118,12 @@ From `NORTH_STAR.md`. Flag these as **blocking**:
 When a review finds a problem that this file would have caught had it said so,
 or the maintainers settle a convention in a PR discussion, propose an addition:
 
-1. Make a branch off `main` named `review-standards/<YYYY-MM-DD>`.
+1. Make a branch off `main` (e.g. `review-standards/<YYYY-MM-DD>`).
 2. Edit only this file. Add the rule to the section it belongs in, or to
    **Learned standards** below, as one short bullet with the PR number it came
    from.
 3. Open one PR for the run with all additions, explaining each in a sentence.
+   If an open PR already edits this file, comment there instead.
    Never commit to `main` directly. A human merges it.
 
 Keep rules concrete and checkable. Remove or merge rules that turn out wrong
