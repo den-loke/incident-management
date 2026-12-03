@@ -1,6 +1,6 @@
 import { buttonVariants } from "@/components/ui/button";
 import { DeclareIncidentButton } from "@/components/IncidentActions";
-import { Link, useRoute } from "@/lib/router";
+import { Link, navigate, useRoute } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import type { Viewer } from "@/types";
 
@@ -111,7 +111,7 @@ function MobileNav({ path }: { path: string }) {
       className="h-8 rounded-md bg-transparent text-sm sm:hidden"
       value={NAV.find((n) => isActive(path, n.path))?.path ?? "/"}
       onChange={(e) => {
-        window.location.hash = e.target.value;
+        navigate(e.target.value);
       }}
     >
       {NAV.map((n) => (

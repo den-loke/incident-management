@@ -60,6 +60,20 @@ function decodeJwtPayload(idToken: string): Record<string, unknown> | null {
   }
 }
 
+const NEXT_COOKIE = "oidc_next";
+
+/**
+ * A safe post-login destination: a same-origin absolute path only. Rejects
+ * protocol-relative ("//evil"), backslash tricks ("/\\evil") and anything not
+ * starting with "/", so `next` can never become an open redirect.
+ */
+export function safeNext(next: string | null | undefined): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  // Control chars (tab/CR/LF) are stripped by browsers, so "/\t/evil" would become "//evil".
+  if (/[\x00-\x1f\x7f]/.test(next) || next.length > 512) return "/";
+  return next;
+}
+
 function redirectUri(url: URL): string {
   return `${url.origin}/auth/callback`;
 }
@@ -68,7 +82,8 @@ function redirectUri(url: URL): string {
 
 export function handleLogin(url: URL, env: Env): Response {
   // In bypass mode there is nothing to authorize against — go straight in.
-  if (isBypass(env)) return redirect(`${url.origin}/`);
+  const next = safeNext(url.searchParams.get("next"));
+  if (isBypass(env)) return redirect(`${url.origin}${next}`);
 
   const state = crypto.randomUUID();
   const authorize = new URL(SLACK_AUTHORIZE);
@@ -88,7 +103,14 @@ export function handleLogin(url: URL, env: Env): Response {
     "Max-Age=600",
   ].join("; ");
 
-  return redirect(authorize.toString(), { "Set-Cookie": stateCookie });
+  const headers = new Headers({ Location: authorize.toString() });
+  headers.append("Set-Cookie", stateCookie);
+  // Where to land after the callback (cleared there). Path-only, validated again on read.
+  headers.append(
+    "Set-Cookie",
+    `${NEXT_COOKIE}=${encodeURIComponent(next)}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=600`,
+  );
+  return new Response(null, { status: 302, headers });
 }
 
 export async function handleCallback(
@@ -159,9 +181,17 @@ export async function handleCallback(
   const cookie = sessionCookieHeader(await signSession(session, env.SLACK_SIGNING_SECRET));
   // Clear the transient state cookie too.
   const clearState = `${STATE_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
-  const headers = new Headers({ Location: `${url.origin}/` });
+  const rawNext = readCookie(request.headers.get("Cookie"), NEXT_COOKIE);
+  let next = "/";
+  try {
+    next = safeNext(rawNext ? decodeURIComponent(rawNext) : null);
+  } catch {
+    next = "/";
+  }
+  const headers = new Headers({ Location: `${url.origin}${next}` });
   headers.append("Set-Cookie", cookie);
   headers.append("Set-Cookie", clearState);
+  headers.append("Set-Cookie", `${NEXT_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
   return new Response(null, { status: 302, headers });
 }
 
@@ -187,4 +217,13 @@ function htmlError(message: string, status: number): Response {
 <p>${message}</p>
 <p><a href="/auth/login">Try again</a></p>`;
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+/**
+ * Old dashboard deep links (`/?incident=INC-n`, still in earlier Slack messages)
+ * → the path URL `/incidents/INC-n`. Returns the absolute target, or null.
+ */
+export function legacyDashboardRedirect(url: URL): string | null {
+  const id = url.pathname === "/" ? url.searchParams.get("incident") : null;
+  return id ? `${url.origin}/incidents/${encodeURIComponent(id)}` : null;
 }
