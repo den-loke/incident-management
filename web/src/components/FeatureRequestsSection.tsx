@@ -263,7 +263,7 @@ export function FeatureRequestsSection() {
                   aria-pressed={sort === s}
                   className={cn(
                     "rounded px-2.5 py-1 text-xs font-medium",
-                    sort === s ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    sort === s ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {s === "votes" ? "Most votes" : "Newest"}

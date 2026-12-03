@@ -1,6 +1,41 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-surface: hsl(var(--surface));
+  --color-ok: hsl(var(--ok));
+  --color-warn: hsl(var(--warn));
+  --color-bad: hsl(var(--bad));
+  --color-info: hsl(var(--info));
+
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+}
 
 /* ShadCN theme — vanilla black/white (NORTH_STAR invariant 7), zinc neutrals,
    colour only where it carries meaning (status green/amber/red/blue). */
@@ -70,5 +105,24 @@
   body {
     @apply bg-surface text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+/*
+  Keep Tailwind 3's `space-y-*` behaviour. Tailwind 4 moved the gap to a
+  low-priority margin-bottom on every child but the last, so a child's own
+  margin (a Section's mb-10, a PageHeader's mb-8) now wins over the parent's
+  gap, and inline children (a label's <span>, a back <Link>) lose it entirely.
+  The whole UI was laid out against the v3 rule, so restore it: the gap is a
+  margin-top on every visible child after the first, and it beats the child's
+  own vertical margins.
+*/
+@utility space-y-* {
+  :where(&) > :not(:last-child) {
+    margin-block-end: 0;
+  }
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-top: calc(var(--spacing) * --value(number));
+    margin-bottom: 0;
   }
 }

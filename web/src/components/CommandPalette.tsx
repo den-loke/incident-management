@@ -248,7 +248,7 @@ export function CommandPalette({
           }}
           onKeyDown={onKeyDown}
           placeholder="Search pages, incidents, actions…"
-          className="w-full bg-transparent px-4 py-3.5 text-sm outline-none placeholder:text-muted-foreground"
+          className="w-full bg-transparent px-4 py-3.5 text-sm outline-hidden placeholder:text-muted-foreground"
           aria-label="Command palette search"
         />
         <div className="h-px bg-border" />
