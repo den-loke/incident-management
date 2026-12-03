@@ -5,6 +5,7 @@ import type { SlackClient, SlackMessage } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
 import { WebApiSlackClient } from "./clients/slack";
 import { OpenAiSummarizer } from "./clients/openai";
+import { aiBudgetAllows } from "./ai/budget";
 import { FakeSlackClient } from "./clients/fakeSlack";
 import { FakeSummarizer } from "./clients/fakeOpenai";
 import type { StatusSink } from "./status/sink";
@@ -469,7 +470,9 @@ export class Incident implements DurableObject {
     // posts), but always keep the loop alive so a quiet channel resumes
     // updates once it speaks.
     const fresh = await this.freshMessages(messages);
-    if (fresh.length > 0) {
+    // The auto-summary draws on the shared daily model budget (#176); when it
+    // is spent, skip this tick (no update) and keep the loop alive.
+    if (fresh.length > 0 && (overrides.summarizer || isBypass(this.env) || (await aiBudgetAllows(this.env)))) {
       const summarizer = this.buildSummarizer();
       let body: string | null = null;
       try {

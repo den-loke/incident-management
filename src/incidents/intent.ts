@@ -11,6 +11,7 @@
 // fake is deterministic keyword rules so tests never touch the network.
 
 import type { Env } from "../env";
+import { aiBudgetAllows } from "../ai/budget";
 import type { IncidentStatus, IncidentSeverity } from "../status/types";
 
 export type IntentAction =
@@ -126,10 +127,13 @@ export class OpenAiIntentClassifier implements IntentClassifier {
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
+    /** Takes one call from the shared daily model budget (#176). */
+    private readonly budget: () => Promise<boolean> = async () => true,
   ) {}
 
   async classify(raw: string): Promise<Intent> {
     const text = stripMention(raw);
+    if (!(await this.budget())) return ruleClassify(raw); // daily cap reached
     try {
       const res = await fetch(OPENAI_API, {
         method: "POST",
@@ -186,7 +190,7 @@ export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | unde
 export function buildIntentClassifier(env: Env): IntentClassifier {
   if (classifierOverride) return classifierOverride(env);
   if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIntentClassifier();
-  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, env.OPENAI_MODEL?.trim() || "gpt-4o-mini");
+  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, env.OPENAI_MODEL?.trim() || "gpt-4o-mini", () => aiBudgetAllows(env));
 }
 
 /** What applyIntent did, so the router can report / the bot can confirm. */

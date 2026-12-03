@@ -28,6 +28,7 @@ const call = (name: string, args: unknown, id = "c1") => ({
 });
 
 async function clean() {
+  await env.DB.prepare("DELETE FROM ai_usage").run();
   await env.DB.prepare("DELETE FROM audit_log WHERE action = 'ask.query' AND actor = ?").bind(ACTOR).run();
   await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = ?").bind(INC).run();
   await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(INC).run();
