@@ -87,7 +87,7 @@ export function AppShell({
                       className={cn(
                         "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",
                         active
-                          ? "bg-card font-medium text-foreground shadow-sm ring-1 ring-border"
+                          ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
                           : "text-muted-foreground hover:bg-accent hover:text-foreground",
                       )}
                     >
@@ -115,7 +115,7 @@ export function AppShell({
 
       {/* Content region */}
       <div className="min-w-0 flex-1 py-6">
-        <header className="sticky top-0 z-10 -mx-4 mb-8 flex items-center gap-3 bg-surface/85 px-4 py-2 backdrop-blur sm:mx-0 sm:px-0">
+        <header className="sticky top-0 z-10 -mx-4 mb-8 flex items-center gap-3 bg-surface/85 px-4 py-2 backdrop-blur-sm sm:mx-0 sm:px-0">
           {/* Mobile nav: a compact select fallback under sm */}
           <MobileNav path={path} />
           <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
@@ -123,7 +123,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={onOpenPalette}
-                className="hidden h-9 w-56 items-center justify-between gap-2 rounded-md bg-card px-3 text-sm text-muted-foreground shadow-sm ring-1 ring-border transition-colors hover:text-foreground sm:flex"
+                className="hidden h-9 w-56 items-center justify-between gap-2 rounded-md bg-card px-3 text-sm text-muted-foreground shadow-xs ring-1 ring-border transition-colors hover:text-foreground sm:flex"
                 aria-label="Open command palette"
               >
                 <span className="flex items-center gap-2">
