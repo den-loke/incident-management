@@ -3,10 +3,8 @@
 // that may call the MCP READ tools (reports, insights, incidents, timelines),
 // with an answer grounded in, and citing, the data those calls returned.
 //
-// Spend is bounded: each question takes one call from the shared daily model
-// budget (src/ai/budget.ts, AI_DAILY_CAP per UTC day, shared with the Slack
-// bot, #176). Over the cap we reply "daily limit reached" without calling the
-// model.
+// No daily cap: each question is counted in `ai_usage` (src/ai/usage.ts) for
+// reporting only. Spend is controlled by the budget on the OpenAI API key.
 //
 // Read-only by construction: only the tools in ASK_TOOLS are offered to the
 // model or callable from here. raise_incident and any future write tools are
@@ -14,10 +12,9 @@
 
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
-import { AI_DAILY_CAP, takeAiCall } from "../ai/budget";
+import { recordAiCall } from "../ai/usage";
 import { MCP_TOOLS } from "../mcp/server";
 
-export const ASK_DAILY_CAP = AI_DAILY_CAP;
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
 const MAX_QUESTION = 500;
 const MAX_TOOL_OUTPUT = 12_000; // chars of JSON fed back per tool call
@@ -127,8 +124,8 @@ export interface Citation {
 }
 
 export type AskResult =
-  | { ok: true; answer: string; citations: Citation[]; remaining: number }
-  | { ok: false; error: "empty_question" | "question_too_long" | "not_configured" | "daily_limit_reached" | "model_failed"; message: string };
+  | { ok: true; answer: string; citations: Citation[] }
+  | { ok: false; error: "empty_question" | "question_too_long" | "not_configured" | "model_failed"; message: string };
 
 function utcDayRange(now: Date): [string, string] {
   const start = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
@@ -169,12 +166,12 @@ function incidentIdsIn(value: unknown, out: Set<string>, depth = 0): void {
   }
 }
 
-/** Answer one question. `cap` is overridable for tests only. */
+/** Answer one question. `now` is overridable for tests only. */
 export async function askQuestion(
   env: Env,
   rawQuestion: string,
   actor: string,
-  opts: { cap?: number; now?: Date } = {},
+  opts: { now?: Date } = {},
 ): Promise<AskResult> {
   const question = rawQuestion.trim();
   if (!question) return { ok: false, error: "empty_question", message: "Ask a question first." };
@@ -184,11 +181,7 @@ export async function askQuestion(
   const model = buildModel(env);
   if (!model) return { ok: false, error: "not_configured", message: "Ask isn't configured on this deployment (no OpenAI key)." };
 
-  const cap = opts.cap ?? ASK_DAILY_CAP;
-  const used = await takeAiCall(env, { cap, now: opts.now });
-  if (used === null) {
-    return { ok: false, error: "daily_limit_reached", message: `Daily limit reached: Ask answers ${cap} questions a day. Try again tomorrow (UTC).` };
-  }
+  await recordAiCall(env, opts.now);
   // Count the question before calling the model, so a failure still counts.
   await recordAudit(env, { actor, action: "ask.query", source: "web", detail: { question: question.slice(0, 200) } });
 
@@ -209,7 +202,7 @@ export async function askQuestion(
       const reply = await model.chat(messages, lastRound ? [] : specs);
       if (!reply.tool_calls?.length || lastRound) {
         const answer = reply.content?.trim() || "I couldn't find an answer in the incident data.";
-        return { ok: true, answer, citations, remaining: Math.max(0, cap - used) };
+        return { ok: true, answer, citations };
       }
       messages.push({ role: "assistant", content: reply.content, tool_calls: reply.tool_calls });
       for (const call of reply.tool_calls) {

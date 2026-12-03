@@ -1,7 +1,8 @@
 // Cmd+K tier 3 "Ask" (#98): read-only tool use, citations, and the daily cap.
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setAskModel, ASK_TOOLS, askCallsToday, askQuestion, type AskModel, type ChatMessage, type ToolSpec } from "../src/ask/service";
+import { aiCallsToday } from "../src/ai/usage";
+import { __setAskModel, ASK_TOOLS, askQuestion, type AskModel, type ChatMessage, type ToolSpec } from "../src/ask/service";
 
 const INC = "INC-98001";
 const ACTOR = "web:U_ASKTEST";
@@ -53,7 +54,7 @@ describe("Ask", () => {
     ]);
     __setAskModel(() => model);
     const out = await askQuestion(env as any, "What happened in INC-98001?", ACTOR, { now: DAY });
-    expect(out).toMatchObject({ ok: true, answer: `${INC} was a SEV1 and is resolved.`, remaining: 199 });
+    expect(out).toMatchObject({ ok: true, answer: `${INC} was a SEV1 and is resolved.` });
     if (!out.ok) throw new Error("expected an answer");
     expect(out.citations).toEqual([{ tool: "get_incident", args: { incident_id: INC }, incident_ids: [INC] }]);
     // The tool's JSON went back to the model.
@@ -84,17 +85,15 @@ describe("Ask", () => {
     expect(seen[3].tools).toEqual([]); // last round: answer only
   });
 
-  it("enforces the daily cap without calling the model", async () => {
-    const { model, seen } = scripted([{ content: "one" }, { content: "two" }]);
+  it("has no daily cap: every question reaches the model and is counted", async () => {
+    const replies = Array.from({ length: 5 }, (_, i) => ({ content: `answer ${i}` }));
+    const { model, seen } = scripted(replies);
     __setAskModel(() => model);
-    expect(await askQuestion(env as any, "first question", ACTOR, { cap: 2, now: DAY })).toMatchObject({ ok: true, remaining: 1 });
-    expect(await askQuestion(env as any, "second question", ACTOR, { cap: 2, now: DAY })).toMatchObject({ ok: true, remaining: 0 });
-    const third = await askQuestion(env as any, "third question", ACTOR, { cap: 2, now: DAY });
-    expect(third).toMatchObject({ ok: false, error: "daily_limit_reached" });
-    expect(seen).toHaveLength(2);
-    expect(await askCallsToday(env as any, DAY)).toBe(2);
-    // A new day starts a new count.
-    expect(await askCallsToday(env as any, new Date(Date.now() + 86_400_000))).toBe(0);
+    for (let i = 0; i < 5; i++) {
+      expect(await askQuestion(env as any, `question ${i}`, ACTOR, { now: DAY })).toMatchObject({ ok: true });
+    }
+    expect(seen).toHaveLength(5);
+    expect(await aiCallsToday(env as any, DAY)).toBe(5);
   });
 
   it("validates the question and reports a missing OpenAI key", async () => {
