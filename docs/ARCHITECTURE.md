@@ -231,7 +231,9 @@ test, not the backbone.
 | `SLACK_SIGNING_SECRET` | Verify inbound Events API signatures | ✅ |
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | Sign in with Slack (OIDC) | ✅ |
 | `OPENAI_API_KEY` | Agentic summarization | ✅ |
-| `OPENAI_MODEL` | OpenAI model for summaries + post-mortem drafts (**var**, not secret; default `gpt-4o-mini` when unset) | ⬜ (default) |
+| `OPENAI_MODEL_FAST` | OpenAI model for quick calls: Slack intent classifier, in-channel answers, web Ask (**var**; test/prod use `gpt-6-luna`) | ⬜ (default) |
+| `OPENAI_MODEL_SMART` | OpenAI model for writing: auto-summaries, post-mortem drafts (**var**; test/prod use `gpt-6.2-sol`) | ⬜ (default) |
+| `OPENAI_MODEL` | Legacy fallback for either var above; `gpt-4o-mini` when nothing is set (`src/ai/models.ts`) | ⬜ (default) |
 | `STATUSPAGE_API_KEY` | Enables the 👍-gated Statuspage mirror | ⬜ optional |
 | `STATUSPAGE_PAGE_ID` | Target Statuspage page | ⬜ (with key) |
 | `STATUSPAGE_MIN_SEVERITY` | Lowest severity proposed to Statuspage (`sev1`/`sev2`/`sev3`, default `sev2`) | ⬜ optional |

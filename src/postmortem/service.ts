@@ -10,6 +10,7 @@ import { PostmortemStore } from "./store";
 import type { PostmortemWithItems } from "./types";
 import type { Summarizer, TimelineEntry } from "../clients/openai";
 import { OpenAiSummarizer } from "../clients/openai";
+import { smartModel } from "../ai/models";
 import { FakeSummarizer } from "../clients/fakeOpenai";
 import { listIncidentMessages } from "../incidents/messages";
 
@@ -23,7 +24,7 @@ export function __setPostmortemSummarizer(f: ((env: Env) => Summarizer) | undefi
 function buildSummarizer(env: Env): Summarizer {
   if (summarizerOverride) return summarizerOverride(env);
   if (env.AUTH_MODE === "bypass") return new FakeSummarizer();
-  return new OpenAiSummarizer(env.OPENAI_API_KEY);
+  return new OpenAiSummarizer(env.OPENAI_API_KEY, smartModel(env));
 }
 
 /**

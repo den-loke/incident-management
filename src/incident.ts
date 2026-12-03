@@ -6,6 +6,7 @@ import type { Summarizer } from "./clients/openai";
 import { WebApiSlackClient } from "./clients/slack";
 import { OpenAiSummarizer } from "./clients/openai";
 import { recordAiCall } from "./ai/usage";
+import { smartModel } from "./ai/models";
 import { FakeSlackClient } from "./clients/fakeSlack";
 import { FakeSummarizer } from "./clients/fakeOpenai";
 import type { StatusSink } from "./status/sink";
@@ -138,7 +139,7 @@ export class Incident implements DurableObject {
   protected buildSummarizer(): Summarizer {
     if (overrides.summarizer) return overrides.summarizer(this.env);
     if (isBypass(this.env)) return getDevSummarizer();
-    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, this.env.OPENAI_MODEL);
+    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, smartModel(this.env));
   }
   protected buildSink(): StatusSink {
     if (overrides.sink) return overrides.sink(this.env);

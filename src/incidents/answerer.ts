@@ -14,6 +14,7 @@
 
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
+import { fastModel, noReasoning } from "../ai/models";
 import { D1Db } from "../status/d1";
 import { getIncidentDetail } from "./read";
 import { RoleStore } from "../roles/store";
@@ -141,6 +142,7 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
         headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
+          ...noReasoning(this.model), // quick calls: no reasoning tokens
           messages: [
             {
               role: "system",
@@ -200,7 +202,7 @@ export function __setIncidentAnswerer(f: ((env: Env) => IncidentAnswerer) | unde
 export function buildIncidentAnswerer(env: Env): IncidentAnswerer {
   if (answererOverride) return answererOverride(env);
   if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIncidentAnswerer();
-  return new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, env.OPENAI_MODEL?.trim() || "gpt-4o-mini", () => recordAiCall(env));
+  return new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
 }
 
 /**

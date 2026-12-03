@@ -47,7 +47,7 @@ export class OpenAiSummarizer implements Summarizer {
     private readonly apiKey: string,
     model?: string,
   ) {
-    // Non-secret OPENAI_MODEL var, with a known-good fallback. Treat an empty /
+    // OPENAI_MODEL_SMART (src/ai/models.ts), with a known-good fallback. Treat an empty /
     // whitespace value as unset so a blank var doesn't send model:"" to the API.
     this.model = model?.trim() ? model.trim() : "gpt-4o-mini";
   }

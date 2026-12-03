@@ -12,6 +12,7 @@
 
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
+import { fastModel, noReasoning } from "../ai/models";
 import type { IncidentStatus, IncidentSeverity } from "../status/types";
 
 export type IntentAction =
@@ -159,6 +160,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
         headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
+          ...noReasoning(this.model), // quick calls: no reasoning tokens
           response_format: { type: "json_object" },
           messages: [
             {
@@ -209,7 +211,7 @@ export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | unde
 export function buildIntentClassifier(env: Env): IntentClassifier {
   if (classifierOverride) return classifierOverride(env);
   if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIntentClassifier();
-  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, env.OPENAI_MODEL?.trim() || "gpt-4o-mini", () => recordAiCall(env));
+  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
 }
 
 /** What applyIntent did, so the router can report / the bot can confirm. */

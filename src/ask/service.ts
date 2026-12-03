@@ -13,6 +13,7 @@
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
 import { recordAiCall } from "../ai/usage";
+import { fastModel, noReasoning } from "../ai/models";
 import { MCP_TOOLS } from "../mcp/server";
 
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
@@ -64,11 +65,11 @@ export class OpenAiAskModel implements AskModel {
     const res = await fetch(OPENAI_API, {
       method: "POST",
       headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
-      // Reasoning models (gpt-5.x, o-series) refuse function tools on chat
-      // completions unless reasoning is off; older models reject the field.
+      // Reasoning models refuse function tools on chat completions unless
+      // reasoning is off; older models reject the field (src/ai/models.ts).
       body: JSON.stringify({
         model: this.model,
-        ...(/^(gpt-5|o\d)/.test(this.model) ? { reasoning_effort: "none" } : {}),
+        ...noReasoning(this.model),
         messages,
         tools,
       }),
@@ -113,7 +114,7 @@ function buildModel(env: Env): AskModel | null {
   if (modelOverride) return modelOverride(env);
   if (env.AUTH_MODE === "bypass") return new FakeAskModel();
   if (!env.OPENAI_API_KEY) return null;
-  return new OpenAiAskModel(env.OPENAI_API_KEY, env.OPENAI_MODEL);
+  return new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env));
 }
 
 export interface Citation {
