@@ -12,7 +12,7 @@ import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
-import { getAlert } from "./alerts";
+import { alertDescription, getAlert } from "./alerts";
 import { whoIsOnCall, nextResponder, type Responder } from "./rotation";
 import { pageAlert, notifyPromotion, recordAlertMessage, refreshAlertMessages } from "./notifier";
 
@@ -191,7 +191,7 @@ export async function promoteAlertToIncident(
     ({ incidentId, channelId } = await declareIncident(
       env,
       alert.title,
-      alert.body ?? undefined,
+      alertDescription(alert.body),
       (alert.severity as never) ?? undefined,
       alert.route, // the alert's route becomes the incident's routing path
       { declaredBy: promotedBy },
@@ -276,7 +276,7 @@ export async function ackAlert(
 }
 
 /** The most recent ack recorded on an alert's ladder, if any. */
-async function latestAck(db: D1Db, alertId: string): Promise<{ by: string; at: string } | null> {
+export async function latestAck(db: D1Db, alertId: string): Promise<{ by: string; at: string } | null> {
   const row = await db.get<{ acked_by: string | null; acked_at: string | null }>(
     "SELECT acked_by, acked_at FROM oncall_escalations WHERE alert_id = ? AND acked_at IS NOT NULL ORDER BY acked_at DESC LIMIT 1",
     [alertId],

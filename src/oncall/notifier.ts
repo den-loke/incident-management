@@ -11,7 +11,7 @@ import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
 import type { TwilioClient } from "../clients/twilio";
 import { RestTwilioClient } from "../clients/twilio";
-import type { AlertRow } from "./alerts";
+import { alertDescription, type AlertRow } from "./alerts";
 import type { Responder } from "./rotation";
 import { escapeMrkdwn } from "../slack/escape";
 
@@ -92,7 +92,7 @@ function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] 
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alert.body ?? "")}\n_Escalation level ${level}. React ✅ or click Ack to acknowledge._`,
+        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Escalation level ${level}. React ✅ or click Ack to acknowledge._`,
       },
     },
     {
@@ -254,7 +254,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alert.body ?? "")}\n_Routed external: not paging on-call. Create an incident if we need to communicate._`,
+        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Routed external: not paging on-call. Create an incident if we need to communicate._`,
       },
     },
     {
@@ -426,8 +426,13 @@ export async function refreshAlertMessages(
   } else {
     lines.push(`:rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}`);
   }
-  if (alert.body) lines.push(escapeMrkdwn(alert.body));
+  const description = alertDescription(alert.body);
+  if (description) lines.push(escapeMrkdwn(description));
   const notes: string[] = [];
+  if (alert.refire_count && alert.refire_count > 0 && alert.last_fired_at) {
+    const times = alert.refire_count === 1 ? "once" : `${alert.refire_count} times`;
+    notes.push(`Fired again ${times}, last at ${slackTime(alert.last_fired_at)}.`);
+  }
   if (ack) notes.push(`Acked by ${ackerLabel(ack.by)} at ${slackTime(ack.at)}. Escalation stopped.`);
   if (inc) notes.push(`Promoted to ${incidentRef(env, inc)}.`);
   if (notes.length) lines.push(`_${notes.join(" ")}_`);

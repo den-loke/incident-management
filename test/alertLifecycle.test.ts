@@ -1,6 +1,6 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ingestAlert } from "../src/oncall/alerts";
+import { alertDescription, ingestAlert } from "../src/oncall/alerts";
 import { routeNewAlert } from "../src/oncall/routing";
 import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX, __setNotifierSlackClient } from "../src/oncall/notifier";
 import { ackAlert } from "../src/oncall/escalation";
@@ -46,7 +46,11 @@ async function seedPromoted(key: string, incidentId: string, channel: string, st
     .run();
   const out = await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
   if (out.result !== "created") throw new Error("expected created");
-  await env.DB.prepare("UPDATE oncall_alerts SET incident_id = ? WHERE id = ?").bind(incidentId, out.alert.id).run();
+  // Backdate the firing so a later delivery counts as a re-fire, not a
+  // duplicate of this one (#187).
+  await env.DB.prepare("UPDATE oncall_alerts SET incident_id = ?, received_at = ? WHERE id = ?")
+    .bind(incidentId, new Date(Date.now() - 60_000).toISOString(), out.alert.id)
+    .run();
   return out.alert;
 }
 
@@ -221,6 +225,44 @@ describe("alert lifecycle", () => {
       const out = await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
       expect(out.result).toBe("deduped");
       expect(fake.posted.some((p) => p.channel === "C_LC_OPEN_CLOSED")).toBe(false);
+    });
+  });
+
+  describe("duplicate deliveries vs re-fires (#187)", () => {
+    it("copies sent together leave the body alone and say nothing in the incident", async () => {
+      const key = "test_lc_dup_copies";
+      const alert = await seedPromoted(key, "inc_lc_dup_copies", "C_LC_DUP_COPIES");
+      // The seed is backdated; make it look just-fired so the copies are duplicates.
+      await env.DB.prepare("UPDATE oncall_alerts SET received_at = ? WHERE id = ?").bind(new Date().toISOString(), alert.id).run();
+      const outs = await Promise.all([1, 2].map(() => ingestAlert(env as any, { title: "LC_promoted", dedup_key: key })));
+      expect(outs.every((o) => o.result === "deduped")).toBe(true);
+      const row = await env.DB.prepare("SELECT body, refire_count FROM oncall_alerts WHERE id = ?")
+        .bind(alert.id)
+        .first<{ body: string | null; refire_count: number }>();
+      expect(row?.body ?? "").not.toContain("re-fired");
+      expect(row?.refire_count).toBe(0);
+      expect(fake.posted.some((p) => p.channel === "C_LC_DUP_COPIES")).toBe(false);
+    });
+
+    it("a later re-fire is counted, not appended to the body", async () => {
+      const key = "test_lc_dup_counted";
+      const alert = await seedPromoted(key, "inc_lc_dup_counted", "C_LC_DUP_COUNTED");
+      await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
+      // A second copy right after the re-fire is a duplicate of it.
+      await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
+      const row = await env.DB.prepare("SELECT body, refire_count, last_fired_at FROM oncall_alerts WHERE id = ?")
+        .bind(alert.id)
+        .first<{ body: string | null; refire_count: number; last_fired_at: string | null }>();
+      expect(row?.body ?? "").not.toContain("re-fired");
+      expect(row?.refire_count).toBe(1);
+      expect(row?.last_fired_at).toBeTruthy();
+      expect(fake.posted.filter((p) => p.channel === "C_LC_DUP_COUNTED" && p.text.includes("fired again"))).toHaveLength(1);
+    });
+
+    it("strips legacy re-fire lines from an alert's description", () => {
+      expect(alertDescription("Checkout 5xx\n↻ re-fired at 2026-12-03T14:26:25.718Z")).toBe("Checkout 5xx");
+      expect(alertDescription("↻ re-fired at 2026-12-03T14:26:25.718Z ")).toBeUndefined();
+      expect(alertDescription(null)).toBeUndefined();
     });
   });
 

@@ -35,6 +35,30 @@ export interface AlertRow {
   incident_id: string | null;
   route: AlertRoute;
   received_at: string;
+  /** Genuine re-fires folded into this alert (duplicate deliveries excluded). #187 */
+  refire_count?: number;
+  last_fired_at?: string | null;
+}
+
+/**
+ * Deliveries of the same dedup_key closer together than this are one firing
+ * sent more than once (webhook retries, a tool posting to two endpoints), not
+ * a re-fire (#187).
+ */
+export const DUPLICATE_DELIVERY_MS = 10_000;
+
+/**
+ * The alert's own description, without the "↻ re-fired at …" lines older code
+ * appended to the body (#187). Safe on bodies that never had them.
+ */
+export function alertDescription(body: string | null | undefined): string | undefined {
+  if (!body) return undefined;
+  const clean = body
+    .split("\n")
+    .filter((l) => !/^\s*↻ re-fired at \S+\s*$/.test(l))
+    .join("\n")
+    .trim();
+  return clean || undefined;
 }
 
 export type IngestOutcome =
@@ -112,16 +136,42 @@ async function noteRefireInIncident(
   return true;
 }
 
-/** Fold a repeat firing into an existing open alert (records the flap, no page). */
-async function foldInto(db: D1Db, primary: AlertRow): Promise<IngestOutcome> {
-  const appended =
-    (primary.body ? primary.body + "\n" : "") + `↻ re-fired at ${nowIso()}`;
-  await db.run("UPDATE oncall_alerts SET body = ? WHERE id = ?", [appended, primary.id]);
+/**
+ * Fold a repeat firing into an existing open alert (records the flap, no page).
+ * The body is left alone (#187): a genuine re-fire bumps refire_count and
+ * last_fired_at; a duplicate delivery within DUPLICATE_DELIVERY_MS of the last
+ * firing changes nothing. The conditional UPDATE makes that call atomic, so of
+ * N copies arriving together none counts as a re-fire.
+ */
+async function foldInto(
+  env: Env,
+  db: D1Db,
+  primary: AlertRow,
+): Promise<{ outcome: IngestOutcome; refired: boolean }> {
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - DUPLICATE_DELIVERY_MS).toISOString();
+  const res = await env.DB.prepare(
+    `UPDATE oncall_alerts SET refire_count = refire_count + 1, last_fired_at = ?
+      WHERE id = ? AND COALESCE(last_fired_at, received_at) <= ?`,
+  )
+    .bind(now.toISOString(), primary.id, cutoff)
+    .run();
   const refreshed = await db.get<AlertRow>(
     "SELECT * FROM oncall_alerts WHERE id = ?",
     [primary.id],
   );
-  return { result: "deduped", alert: refreshed! };
+  return { outcome: { result: "deduped", alert: refreshed! }, refired: (res.meta?.changes ?? 0) > 0 };
+}
+
+/** Show the re-fire count on the alert's Slack page. Best-effort. */
+async function refreshPage(env: Env, db: D1Db, alert: AlertRow): Promise<void> {
+  try {
+    const { refreshAlertMessages } = await import("./notifier");
+    const { latestAck } = await import("./escalation");
+    await refreshAlertMessages(env, alert, await latestAck(db, alert.id));
+  } catch {
+    /* non-fatal */
+  }
 }
 
 /**
@@ -178,9 +228,12 @@ export async function ingestAlert(
   if (dedupKey) {
     const open = await openByDedup(db, dedupKey);
     if (open.length > 0) {
-      const folded = await foldInto(db, open[0]);
-      // Still open but already promoted: the incident must hear about it (#183).
+      const { outcome: folded, refired } = await foldInto(env, db, open[0]);
       const promoted = open.find((a) => a.incident_id)?.incident_id;
+      // A duplicate delivery is not news: no incident note, no page edit (#187).
+      if (!refired) return folded;
+      if (folded.result === "deduped") await refreshPage(env, db, folded.alert);
+      // Still open but already promoted: the incident must hear about it (#183).
       if (promoted) {
         const told = await noteRefireInIncident(env, db, promoted, input, dedupKey);
         if (told) return { result: "linked", incident_id: promoted };
@@ -217,7 +270,8 @@ export async function ingestAlert(
   if (!inserted.meta?.changes && dedupKey) {
     // Another delivery of the same alert won the insert: fold into it.
     const open = await openByDedup(db, dedupKey);
-    if (open.length > 0) return foldInto(db, open[0]);
+    // Concurrent copies are one firing, never a re-fire (#187).
+    if (open.length > 0) return (await foldInto(env, db, open[0])).outcome;
     // The winner already recovered in between: this firing is new again.
     return ingestAlert(env, input);
   }

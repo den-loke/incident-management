@@ -52,7 +52,9 @@ describe("on-call alert ingestion (service)", () => {
 
     const open = (await listOpenAlerts(env as any)).filter((a) => a.dedup_key === KEY);
     expect(open.length).toBe(1);
-    expect(open[0].body ?? "").toContain("re-fired");
+    // A copy seconds later is a duplicate delivery: nothing recorded (#187).
+    expect(open[0].body ?? "").not.toContain("re-fired");
+    expect(open[0].refire_count).toBe(0);
   });
 
   it("auto-resolves matching open alerts on recovery", async () => {

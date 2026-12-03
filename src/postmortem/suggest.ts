@@ -62,3 +62,32 @@ export async function suggestPostmortemPublish(
   }
   return { posted: true, ts };
 }
+
+/**
+ * Rewrite the "publish this post-mortem draft?" prompt once someone decides,
+ * so the channel sees the outcome instead of a stale "React ✅ to publish"
+ * (#189). Best-effort: a failed Slack edit never undoes the decision.
+ */
+export async function settlePostmortemPrompt(
+  env: Env,
+  slack: SlackClient,
+  where: { incidentId: string; channel: string; ts: string },
+  outcome: "published" | "already_published" | "kept_draft",
+  userId: string,
+): Promise<void> {
+  const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
+  const who = userId.startsWith("web:") ? `<@${userId.slice(4)}> (web)` : `<@${userId}>`;
+  const text =
+    outcome === "published"
+      ? `:white_check_mark: The post-mortem for *${where.incidentId}* was published by ${who}.${base ? ` <${base}/incidents/${where.incidentId}|Read it>.` : ""}`
+      : outcome === "already_published"
+        ? `:white_check_mark: The post-mortem for *${where.incidentId}* is already published.${base ? ` <${base}/incidents/${where.incidentId}|Read it>.` : ""}`
+        : `:memo: The post-mortem for *${where.incidentId}* was kept as a draft by ${who}.${base ? ` <${base}/incidents/${where.incidentId}|Edit or publish it on the web>.` : ""}`;
+  try {
+    await slack.updateMessage(where.channel, where.ts, text, [
+      { type: "section", text: { type: "mrkdwn", text } },
+    ]);
+  } catch {
+    /* non-fatal */
+  }
+}

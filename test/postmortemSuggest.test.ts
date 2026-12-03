@@ -92,6 +92,10 @@ describe("post-mortem publish suggestion (✅/❌ producer)", () => {
     const pm = await pmStatus(incidentId);
     expect(pm?.status).toBe("published");
     expect(pm?.published_at).toBeTruthy();
+    // The prompt is rewritten so the channel sees it went out (#189).
+    const upd = slack.updated.find((u) => u.ts === sug.ts && u.channel === sug.channel);
+    expect(upd?.text).toContain("published by <@U_pm_acceptor>");
+    expect(upd?.text).not.toContain("React ✅");
   });
 
   it("❌ keeps the post-mortem as a draft", async () => {
@@ -101,6 +105,8 @@ describe("post-mortem publish suggestion (✅/❌ producer)", () => {
     expect(out).toEqual({ result: "rejected", kind: "publish_postmortem" });
     expect((await pmStatus(incidentId))?.status).toBe("draft");
     expect((await publishSuggestions(incidentId))[0].status).toBe("rejected");
+    const upd = slack.updated.find((u) => u.ts === sug.ts);
+    expect(upd?.text).toContain("kept as a draft by <@U_pm_rejecter>");
   });
 
   it("does not post a second prompt while one is pending", async () => {
@@ -144,6 +150,7 @@ describe("post-mortem publish suggestion (✅/❌ producer)", () => {
     const [sug] = await publishSuggestions(incidentId);
     expect(sug.status).toBe("accepted");
     expect(sug.decided_by).toBe("web:U_pm_web");
+    expect(slack.updated.find((u) => u.ts === sug.ts)?.text).toContain("published by <@U_pm_web> (web)");
     const out = await applyReaction(env as any, sug.channel, sug.ts, "x", "U_pm_after");
     expect(out).toEqual({ result: "ignored", reason: "not_a_suggestion" });
   });

@@ -19,6 +19,7 @@ import { answerMention } from "./incidents/answerer";
 import type { SlackClient } from "./clients/slack";
 import { WebApiSlackClient } from "./clients/slack";
 import { FakeSlackClient } from "./clients/fakeSlack";
+import { escapeMrkdwn } from "./slack/escape";
 
 // Slack client builder for router-initiated posts (conversational escalate +
 // intent acks). Mirrors the seam in the other services.
@@ -312,6 +313,40 @@ export function mentionedIncidentId(text: string): string | undefined {
 }
 
 /**
+ * The open incidents, for a question asked outside any incident channel (#188).
+ * Drills are left out, as on the web Status page.
+ */
+export async function openIncidentsAnswer(env: Env, db: D1Db): Promise<string> {
+  const rows = await db.all<{ id: string; name: string; severity: string | null; status: string; channel: string | null }>(
+    `SELECT i.id AS id, i.name AS name, i.severity AS severity, i.status AS status, c.channel AS channel
+       FROM incidents i
+       LEFT JOIN incident_channels c ON c.incident_id = i.id
+      WHERE i.status != 'resolved' AND COALESCE(i.is_drill, 0) = 0
+      ORDER BY i.created_at DESC`,
+    [],
+  );
+  // One line per incident even if it somehow has two channel rows.
+  const seen = new Set<string>();
+  const open = rows.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
+  const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
+  const all = base ? ` All incidents: <${base}/incidents|Incidents>.` : "";
+  if (open.length === 0) {
+    return `No incidents are open right now. To start one, post \`declare <what's wrong>\`.${all}`;
+  }
+  const SHOWN = 10;
+  const lines = open.slice(0, SHOWN).map((r) => {
+    const sev = r.severity ? `${r.severity.toUpperCase()} ` : "";
+    const where = r.channel ? ` in <#${r.channel}>` : "";
+    const name = escapeMrkdwn(r.name);
+    const label = base ? `<${base}/incidents/${r.id}|${r.id}>` : r.id;
+    return `• ${label} ${sev}*${name}* (${r.status})${where}`;
+  });
+  if (open.length > SHOWN) lines.push(`…and ${open.length - SHOWN} more.`);
+  const n = open.length === 1 ? "1 incident is" : `${open.length} incidents are`;
+  return `${n} open right now:\n${lines.join("\n")}\nAsk about one by its id, for example "what's the status of ${open[0].id}?".${all}`;
+}
+
+/**
  * Reply to an @-mention outside any incident channel (#148). Never mutates an
  * incident from here: a command is pointed at the incident's own channel. A
  * question that names a known incident ("what's the status of INC-43?") is
@@ -337,6 +372,10 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
     reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands for ${incidentId} in <#${target.channel}>.`;
   } else if (incidentId) {
     reply = `${who} I can't find ${incidentId}. Check the id, or run commands in the incident's own channel.`;
+  } else if (isQuestion(text)) {
+    // A general question ("what incidents are open right now?") gets an answer,
+    // not a refusal: the open incidents, like the web Status page (#188).
+    reply = `${who} ${await openIncidentsAnswer(env, db)}`;
   } else {
     reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one by posting \`declare <what's wrong>\`.`;
   }

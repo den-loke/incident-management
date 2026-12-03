@@ -164,8 +164,14 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
       const pm = await store.get(sug.incident_id);
       // Already published (e.g. from the web UI): nothing to do, and don't
       // bump published_at or re-export action items.
-      if (!pm || pm.status === "published") break;
+      if (!pm) break;
+      if (pm.status === "published") {
+        await settlePublishPrompt(env, sug, "already_published", userId);
+        break;
+      }
       await store.publish(sug.incident_id);
+      // Tell the channel it went out (#189).
+      await settlePublishPrompt(env, sug, "published", userId);
       // Same follow-on as the web publish route: export action items to Jira
       // (best-effort; a no-op when Jira is unconfigured).
       try {
@@ -213,6 +219,30 @@ async function dispatchReject(env: Env, sug: Suggestion, userId: string): Promis
   if (sug.kind === "confirm_resolve") {
     await cancelResolveRequest(env, sug.incident_id, { by: userId });
   }
+  if (sug.kind === "publish_postmortem") {
+    await settlePublishPrompt(env, sug, "kept_draft", userId);
+  }
+}
+
+async function settlePublishPrompt(
+  env: Env,
+  sug: Suggestion,
+  outcome: "published" | "already_published" | "kept_draft",
+  userId: string,
+): Promise<void> {
+  try {
+    const { settlePostmortemPrompt } = await import("../postmortem/suggest");
+    const { buildDeclareSlack } = await import("./commands");
+    await settlePostmortemPrompt(
+      env,
+      await buildDeclareSlack(env),
+      { incidentId: sug.incident_id, channel: sug.channel, ts: sug.ts },
+      outcome,
+      userId,
+    );
+  } catch {
+    /* non-fatal: the decision stands even if Slack can't be edited */
+  }
 }
 
 /**
@@ -226,8 +256,19 @@ export async function closePendingSuggestions(
   decision: "accepted" | "rejected",
   decidedBy: string,
 ): Promise<void> {
-  await new D1Db(env.DB).run(
+  const db = new D1Db(env.DB);
+  const pending = await db.all<Suggestion>(
+    "SELECT * FROM incident_suggestions WHERE incident_id = ? AND kind = ? AND status = 'pending'",
+    [incidentId, kind],
+  );
+  await db.run(
     "UPDATE incident_suggestions SET status = ?, decided_by = ?, decided_at = ? WHERE incident_id = ? AND kind = ? AND status = 'pending'",
     [decision, decidedBy, nowIso(), incidentId, kind],
   );
+  // A post-mortem published on the web: the Slack prompt says so too (#189).
+  if (kind === "publish_postmortem") {
+    for (const sug of pending) {
+      await settlePublishPrompt(env, sug, decision === "accepted" ? "published" : "kept_draft", decidedBy);
+    }
+  }
 }

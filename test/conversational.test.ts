@@ -257,6 +257,18 @@ describe("conversational control — router dispatch", () => {
     expect(reply?.text).toContain("isn't an incident channel");
   });
 
+  it("@bot question with no incident id in an UNMAPPED channel lists open incidents (#188)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV open list");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention("C_RANDOM", "<@U_BOT> what incidents are open right now?"), env as any);
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === "C_RANDOM");
+    expect(reply?.text).toContain("<@U_DEN>");
+    expect(reply?.text).not.toContain("didn't change anything");
+    expect(reply?.text).toContain(incidentId);
+    expect(reply?.text).toContain(`<#${channelId}>`);
+  });
+
   it("@bot set severity naming an incident from an UNMAPPED channel points at its channel, no change (#148)", async () => {
     const { incidentId, channelId } = await declareInChannel("CV wrong channel");
     const before = await new D1Db(env.DB).get<{ severity: string }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
