@@ -188,8 +188,12 @@ async function applyBlockActions(
   if (action.action_id.startsWith(CLAIM_ACTION_PREFIX)) {
     const role = action.value ?? action.action_id.slice(CLAIM_ACTION_PREFIX.length);
     if (!isIncidentRole(role)) return;
-    await claimRole(env, row.incident_id, channelId, role, userId);
-    await auditSlack(env, userId, "incident.role.claim", { type: "incident", id: row.incident_id }, { role });
+    const outcome = await claimRole(env, row.incident_id, channelId, role, userId);
+    await auditSlack(env, userId, "incident.role.claim", { type: "incident", id: row.incident_id }, {
+      role,
+      outcome: outcome.kind,
+      previous: outcome.kind === "takeover" ? outcome.previous : null,
+    });
     return;
   }
 

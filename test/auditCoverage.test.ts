@@ -100,7 +100,7 @@ describe("audit coverage: Slack actors", () => {
     const rows = await auditRows(INC);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ actor: "slack:U_AUDIT", action: "incident.role.claim", source: "slack" });
-    expect(JSON.parse(rows[0].detail!)).toEqual({ role: "engineering_lead" });
+    expect(JSON.parse(rows[0].detail!)).toEqual({ role: "engineering_lead", outcome: "claimed", previous: null });
   });
 
   it("audits slash-command status changes and resolve requests", async () => {

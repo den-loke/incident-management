@@ -151,6 +151,54 @@ describe("sticky incident dashboard", () => {
     expect(edit!.text).toContain("<@U_ENG>");
   });
 
+  it("taking a role someone holds says so in the channel and on the timeline (#145)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Queue backlog");
+    const first = await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_SUPPORT");
+    expect(first).toEqual({ kind: "claimed" });
+    // A first claim stays quiet in the channel (the card shows it).
+    expect(fake.posted.some((p) => p.text.includes("took over"))).toBe(false);
+
+    const second = await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_ENG");
+    expect(second).toEqual({ kind: "takeover", previous: "U_SUPPORT" });
+    const line = fake.posted.find((p) => p.channel === channelId && p.text.includes("took over"));
+    expect(line?.text).toContain("<@U_ENG> took over *Engineering Lead* from <@U_SUPPORT>");
+
+    const updates = await env.DB.prepare(
+      "SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE '%handed over%'",
+    ).bind(incidentId).all<{ body: string }>();
+    expect(updates.results).toHaveLength(1);
+    expect(updates.results[0].body).toBe("Engineering Lead handed over from <@U_SUPPORT> to <@U_ENG>.");
+
+    const holder = await env.DB.prepare(
+      "SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'",
+    ).bind(incidentId).first<{ slack_user_id: string }>();
+    expect(holder?.slack_user_id).toBe("U_ENG");
+  });
+
+  it("re-claiming a role you already hold is a no-op (no edit, no line)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Slow search");
+    await claimRole(env as any, incidentId, channelId, "customer_support_lead", "U_SUP");
+    fake.updated.length = 0;
+    const postedBefore = fake.posted.length;
+
+    const again = await claimRole(env as any, incidentId, channelId, "customer_support_lead", "U_SUP");
+    expect(again).toEqual({ kind: "unchanged" });
+    expect(fake.updated).toHaveLength(0);
+    expect(fake.posted.length).toBe(postedBefore);
+  });
+
+  it("two simultaneous takeovers each name the holder they replaced", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Login loop");
+    await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_A");
+    const [b, c] = await Promise.all([
+      claimRole(env as any, incidentId, channelId, "engineering_lead", "U_B"),
+      claimRole(env as any, incidentId, channelId, "engineering_lead", "U_C"),
+    ]);
+    const prevs = [b, c].map((o) => (o.kind === "takeover" ? o.previous : o.kind)).sort();
+    // One replaced U_A; the other replaced whoever won first — never both "from U_A".
+    expect(prevs.filter((p) => p === "U_A")).toHaveLength(1);
+  });
+
   it("resolve edits the card to Resolved and drops the action buttons", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "Cache miss storm");
     fake.updated.length = 0;

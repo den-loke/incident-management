@@ -102,9 +102,22 @@ export async function postRolesPanel(
   await buildSlack(env).postBlocks(channelId, text, blocks);
 }
 
+/** What a claim did: first claim, takeover from someone else, or a repeat. */
+export type ClaimOutcome =
+  | { kind: "claimed" }
+  | { kind: "takeover"; previous: string }
+  | { kind: "unchanged" };
+
+/** Channel line for a takeover. Exported for tests. */
+export function takeoverText(role: IncidentRole, from: string, to: string): string {
+  return `:arrows_counterclockwise: <@${to}> took over *${ROLE_LABEL[role]}* from <@${from}>.`;
+}
+
 /**
- * Apply a role claim from a Slack button press: upsert the assignment, then
- * refresh the pinned dashboard so the channel reflects the new holder.
+ * Apply a role claim from a Slack button press: assign the role, then refresh
+ * the pinned dashboard so the channel reflects the new holder. Taking a role
+ * someone else holds is said out loud (a channel line that pings the previous
+ * holder, plus a timeline entry), so a handover is never silent (#145).
  */
 export async function claimRole(
   env: Env,
@@ -112,16 +125,46 @@ export async function claimRole(
   _channelId: string,
   role: IncidentRole,
   slackUserId: string,
-): Promise<void> {
+): Promise<ClaimOutcome> {
   const db = new D1Db(env.DB);
   // The claim itself (source of truth) must always persist.
-  await new RoleStore(db).claim(incidentId, role, slackUserId);
+  const { previous, changed } = await new RoleStore(db).assign(incidentId, role, slackUserId);
+  // Same person clicking again: nothing changed, so no edit and no noise.
+  if (!changed) return { kind: "unchanged" };
+  const outcome: ClaimOutcome = previous ? { kind: "takeover", previous } : { kind: "claimed" };
+
+  if (outcome.kind === "takeover") {
+    // Record the hand-off on the timeline (web Activity + post-mortem draft)
+    // at the incident's current status. Best-effort: never lose the claim.
+    try {
+      const inc = await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+      if (inc) {
+        await db.run(
+          "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+          [
+            `iu_${crypto.randomUUID()}`,
+            incidentId,
+            `${ROLE_LABEL[role]} handed over from <@${outcome.previous}> to <@${slackUserId}>.`,
+            inc.status,
+            new Date().toISOString(),
+          ],
+        );
+      }
+    } catch {
+      /* non-fatal */
+    }
+  }
+
   // Refreshing the pinned dashboard is cosmetic — never let a Slack failure
   // lose the claim. Updates the single card in place (no new panel posted).
   try {
-    const { refreshDashboard } = await import("../incidents/dashboard");
+    const { refreshDashboard, announceInChannel } = await import("../incidents/dashboard");
     await refreshDashboard(env, incidentId);
+    if (outcome.kind === "takeover") {
+      await announceInChannel(env, incidentId, takeoverText(role, outcome.previous, slackUserId));
+    }
   } catch {
     /* non-fatal */
   }
+  return outcome;
 }

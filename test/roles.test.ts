@@ -62,6 +62,16 @@ describe("RoleStore", () => {
     expect(roles).toHaveLength(1);
     expect(roles[0].slack_user_id).toBe("U_BOB");
   });
+
+  it("assign reports the previous holder and repeat claims as unchanged", async () => {
+    const store = new RoleStore(new D1Db(env.DB));
+    expect(await store.assign("inc_roles_store", "engineering_lead", "U_ALICE"))
+      .toMatchObject({ previous: null, changed: true });
+    expect(await store.assign("inc_roles_store", "engineering_lead", "U_ALICE"))
+      .toMatchObject({ previous: "U_ALICE", changed: false });
+    expect(await store.assign("inc_roles_store", "engineering_lead", "U_BOB"))
+      .toMatchObject({ previous: "U_ALICE", changed: true });
+  });
 });
 
 describe("rolesBlocks", () => {
