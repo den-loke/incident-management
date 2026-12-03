@@ -126,7 +126,7 @@ export function IncidentCard({
           </p>
           {incident.channel ? (
             <a
-              href={`https://slack.com/app_redirect?channel=${incident.channel}`}
+              href={(incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)}
               target="_blank"
               rel="noreferrer"
               className="text-xs underline underline-offset-2 hover:no-underline"

@@ -2,6 +2,7 @@
 // truth) and returns a JSON-serializable snapshot. See docs/ARCHITECTURE.md §5–6.
 // The React SPA (web/) renders this; the Worker no longer renders HTML.
 
+import { REGIONS, readRegions, type RegionId } from "../regions";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
 import type { Component, Incident, IncidentUpdate } from "../status/types";
@@ -19,12 +20,16 @@ export interface PendingResolution {
   note: string | null;
 }
 
-export interface IncidentView extends Incident {
+export interface IncidentView extends Omit<Incident, "regions"> {
+  /** Affected regions; [] = all regions. */
+  regions: RegionId[];
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
   /** Slack channel id for this incident, if a channel was created. */
   channel: string | null;
+  /** Browser link to the channel in OUR workspace (team id pinned), or null. */
+  channel_url: string | null;
   /** External record links (Jira today), newest first. */
   external_links: ExternalLink[];
   /** Full channel conversation transcript (human + bot), chronological. */
@@ -36,6 +41,21 @@ export interface StatusPayload {
   components: Component[];
   incidents: IncidentView[];
   maintenance: MaintenanceWindow[];
+  /** The fixed region list, for pickers and labels. */
+  regions: { id: string; label: string }[];
+}
+
+/**
+ * Link to a channel in this install's workspace. A bare
+ * slack.com/app_redirect?channel= link lets Slack pick the viewer's default
+ * workspace (e.g. loke.slack.com), which is wrong when the app lives in another
+ * one, so pin the team id.
+ */
+export function slackChannelUrl(env: Pick<Env, "SLACK_TEAM_ID">, channel: string): string {
+  const team = env.SLACK_TEAM_ID;
+  return team
+    ? `https://app.slack.com/client/${encodeURIComponent(team)}/${encodeURIComponent(channel)}`
+    : `https://slack.com/app_redirect?channel=${encodeURIComponent(channel)}`;
 }
 
 /** Fetch components + recent incidents (with their update timelines) from D1. */
@@ -73,10 +93,12 @@ export async function loadStatus(
     );
     views.push({
       ...inc,
+      regions: readRegions((inc as { regions?: string }).regions),
       updates,
       roles,
       pending_resolution: pending ?? null,
       channel: chan?.channel ?? null,
+      channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
       external_links: await listIncidentLinks(env, inc.id),
       messages: await listIncidentMessages(db, inc.id),
     });
@@ -87,5 +109,6 @@ export async function loadStatus(
     components,
     incidents: views,
     maintenance: await listMaintenance(env),
+    regions: REGIONS.map((r) => ({ id: r.id, label: r.label })),
   };
 }

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
 /** Minimal controlled modal. Backdrop click + Esc close. */
@@ -21,7 +22,9 @@ export function Dialog({
   }, [open, onClose]);
 
   if (!open) return null;
-  return (
+  // Portal to <body>: a dialog opened from inside the sticky, backdrop-blurred
+  // header would otherwise be trapped in the header's containing block.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4"
       onClick={onClose}
@@ -38,6 +41,7 @@ export function Dialog({
         <h2 className="mb-4 text-base font-semibold">{title}</h2>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -89,6 +89,10 @@ interface SetSeverityIfOpenCommand {
   cmd: "setSeverityIfOpen";
   severity: IncidentSeverity;
 }
+interface SetRegionsIfOpenCommand {
+  cmd: "setRegionsIfOpen";
+  regions: string[];
+}
 interface ResolveCommand {
   cmd: "resolve";
   body?: string;
@@ -106,6 +110,7 @@ type Command =
   | PostUpdateCommand
   | ResolveCommand
   | SetSeverityIfOpenCommand
+  | SetRegionsIfOpenCommand
   | MessageCommand
   | SummarizeCommand;
 
@@ -223,6 +228,18 @@ export class Incident implements DurableObject {
             const incidentId = await this.requireIncidentId();
             const { setSeverity } = await import("./incidents/severity");
             const found = await setSeverity(this.env, incidentId, severity);
+            return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
+          }),
+        );
+      }
+      case "setRegionsIfOpen": {
+        const { regions } = command;
+        return json(
+          await this.exclusive(async () => {
+            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
+            const incidentId = await this.requireIncidentId();
+            const { setIncidentRegions, parseRegions } = await import("./regions");
+            const found = await setIncidentRegions(this.env, incidentId, parseRegions(regions));
             return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
           }),
         );

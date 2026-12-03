@@ -9,6 +9,7 @@
 // endpoint — no SDK dependency (single-tenant, opinionated). Agents authenticate
 // with individual, revocable tokens; no resolve or close action is exposed.
 
+import { REGIONS, isRegionId, parseRegions, regionsLabel, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
@@ -16,7 +17,7 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
-import { declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen } from "../incidents/commands";
+import { declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 
@@ -91,6 +92,21 @@ function period(args: Record<string, unknown>): string {
 
 /** Analytics tools plus narrowly scoped live-response actions (raise, update,
  * status, severity). Resolve stays human-only. */
+const REGIONS_SCHEMA = {
+  type: "array",
+  items: { type: "string", enum: REGIONS.map((r) => r.id) },
+  description: `Affected regions (${REGIONS.map((r) => `${r.id} = ${r.label}`).join(", ")}). Omit or [] for all regions.`,
+};
+
+/** Validate an MCP regions argument: omitted → all; unknown ids are an error. */
+function regionsArg(v: unknown): RegionId[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || !v.every((r) => isRegionId(r))) {
+    throw new Error(`regions must be a list of: ${REGIONS.map((r) => r.id).join(", ")}`);
+  }
+  return parseRegions(v);
+}
+
 export const MCP_TOOLS: ToolDef[] = [
   {
     name: "raise_incident",
@@ -102,6 +118,7 @@ export const MCP_TOOLS: ToolDef[] = [
         body: { type: "string", description: "Initial incident description." },
         severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
         routing_path: { type: "string", enum: ["internal", "external"] },
+        regions: REGIONS_SCHEMA,
       },
       required: ["name"],
     },
@@ -112,12 +129,13 @@ export const MCP_TOOLS: ToolDef[] = [
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");
       const severity = args.severity === "sev1" || args.severity === "sev2" || args.severity === "sev3" ? args.severity : undefined;
       const routingPath = args.routing_path === "internal" || args.routing_path === "external" ? args.routing_path : undefined;
-      const result = await declareIncident(env, name, body || undefined, severity, routingPath);
+      const regions = regionsArg(args.regions);
+      const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions });
       await recordAudit(env, {
         actor: `mcp:${agentName}`, action: "incident.declare", target_type: "incident",
-        target_id: result.incidentId, source: "mcp", detail: { name, severity: severity ?? null, routing_path: routingPath ?? null },
+        target_id: result.incidentId, source: "mcp", detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions },
       });
-      return { incident_id: result.incidentId };
+      return { incident_id: result.incidentId, regions: regionsLabel(regions) };
     },
   },
   {
@@ -199,6 +217,31 @@ export const MCP_TOOLS: ToolDef[] = [
         target_id: id, source: "mcp", detail: { severity },
       });
       return { incident_id: id, severity };
+    },
+  },
+  {
+    name: "set_regions",
+    description:
+      "Set which regions an open incident affects. An empty list means all regions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        regions: REGIONS_SCHEMA,
+      },
+      required: ["incident_id", "regions"],
+    },
+    handler: async (env, args, agentName) => {
+      const regions = regionsArg(args.regions);
+      const id = await requireOpenIncident(env, args);
+      const outcome = await setRegionsIfOpen(env, id, regions);
+      if (outcome === "resolved") throw resolvedError(id);
+      if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
+      await recordAudit(env, {
+        actor: `mcp:${agentName}`, action: "incident.regions.set", target_type: "incident",
+        target_id: id, source: "mcp", detail: { regions },
+      });
+      return { incident_id: id, regions: regionsLabel(regions) };
     },
   },
   {

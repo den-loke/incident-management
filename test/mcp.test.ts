@@ -54,6 +54,7 @@ describe("MCP connector (/mcp)", () => {
       "list_incidents",
       "post_update",
       "raise_incident",
+      "set_regions",
       "set_severity",
       "set_status",
     ]);

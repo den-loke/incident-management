@@ -62,6 +62,7 @@ const mutations = [
   { name: "post_update", args: { body: "Progress report" } },
   { name: "set_status", args: { status: "monitoring" } },
   { name: "set_severity", args: { severity: "sev1" } },
+  { name: "set_regions", args: { regions: ["au"] } },
 ];
 
 beforeAll(async () => {
@@ -132,6 +133,22 @@ describe("MCP live-response tools", () => {
     const a = await audit(id, "incident.update.post");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
     expect(JSON.parse(a!.detail)).toEqual({ status });
+  });
+
+  it("raise_incident takes regions and set_regions changes them, audited to the token identity", async () => {
+    const r = await call("raise_incident", { name: "mcplive regions", regions: ["uk"] });
+    expect(r.isError).toBe(false);
+    const { incident_id: id, regions } = JSON.parse(r.content[0].text) as { incident_id: string; regions: string };
+    raised.push(id);
+    expect(regions).toBe("UK");
+    const set = await call("set_regions", { incident_id: id, regions: ["au", "us"] });
+    expect(set.isError).toBe(false);
+    expect(JSON.parse(set.content[0].text)).toEqual({ incident_id: id, regions: "Australia, USA" });
+    expect(await env.DB.prepare("SELECT regions FROM incidents WHERE id = ?").bind(id).first()).toEqual({ regions: '["au","us"]' });
+    const a = await audit(id, "incident.regions.set");
+    expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
+    expect(JSON.parse(a!.detail)).toEqual({ regions: ["au", "us"] });
+    expect((await call("set_regions", { incident_id: id, regions: ["mars"] })).isError).toBe(true);
   });
 
   it("set_status supplies an attributed note when no note is provided", async () => {

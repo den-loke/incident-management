@@ -8,6 +8,7 @@
 // live timer and survives restarts. Single-tenant, opinionated: one fixed
 // window shape, no recurrence builder.
 
+import { parseRegions, readRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -20,6 +21,8 @@ export interface MaintenanceWindow {
   title: string;
   body: string | null;
   components: string[]; // component ids
+  /** Affected regions; [] = all regions. */
+  regions: RegionId[];
   starts_at: string;
   ends_at: string;
   status: MaintenanceStatus;
@@ -31,6 +34,7 @@ interface MaintenanceRow {
   title: string;
   body: string | null;
   components: string; // JSON
+  regions?: string; // JSON
   starts_at: string;
   ends_at: string;
   status: MaintenanceStatus;
@@ -52,13 +56,14 @@ function hydrate(row: MaintenanceRow): MaintenanceWindow {
   } catch {
     /* leave empty */
   }
-  return { ...row, components };
+  return { ...row, components, regions: readRegions(row.regions) };
 }
 
 export interface ScheduleMaintenanceInput {
   title: string;
   body?: string;
   components?: string[];
+  regions?: RegionId[];
   starts_at: string; // ISO
   ends_at: string; // ISO
 }
@@ -70,16 +75,18 @@ export async function scheduleMaintenance(
 ): Promise<MaintenanceWindow> {
   const id = uid();
   const components = JSON.stringify(input.components ?? []);
+  const regions = parseRegions(input.regions);
   await new D1Db(env.DB).run(
-    `INSERT INTO maintenance_windows (id, title, body, components, starts_at, ends_at, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'scheduled')`,
-    [id, input.title, input.body ?? null, components, input.starts_at, input.ends_at],
+    `INSERT INTO maintenance_windows (id, title, body, components, regions, starts_at, ends_at, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
+    [id, input.title, input.body ?? null, components, JSON.stringify(regions), input.starts_at, input.ends_at],
   );
   return {
     id,
     title: input.title,
     body: input.body ?? null,
     components: input.components ?? [],
+    regions,
     starts_at: input.starts_at,
     ends_at: input.ends_at,
     status: "scheduled",

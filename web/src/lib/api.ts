@@ -37,8 +37,14 @@ export function declareIncident(
   body?: string,
   severity?: string,
   routingPath?: string,
+  regions?: string[],
 ): Promise<void> {
-  return postJson("/api/incidents", { name, body, severity, routing_path: routingPath });
+  return postJson("/api/incidents", { name, body, severity, routing_path: routingPath, regions });
+}
+
+/** Set an incident's affected regions ([] = all regions). */
+export function setIncidentRegions(incidentId: string, regions: string[]): Promise<void> {
+  return reqJson(`/api/incidents/${encodeURIComponent(incidentId)}/regions`, "PUT", { regions });
 }
 
 export function createIncidentJira(incidentId: string): Promise<void> {
@@ -276,6 +282,7 @@ export function scheduleMaintenance(input: {
   title: string;
   body?: string;
   components?: string[];
+  regions?: string[];
   starts_at: string;
   ends_at: string;
 }): Promise<void> {

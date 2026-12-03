@@ -12,6 +12,7 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
+import { readRegions, regionsLabel, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
@@ -69,6 +70,8 @@ export interface DashboardState {
   routingPath: RoutingPath;
   holders: Partial<Record<IncidentRole, string>>;
   appBaseUrl?: string;
+  /** Affected regions; [] or omitted = all regions. */
+  regions?: RegionId[];
 }
 
 /** Plain-text fallback (notifications, no-blocks clients). */
@@ -76,7 +79,7 @@ export function dashboardText(s: DashboardState): string {
   const roles = rolesForPath(s.routingPath)
     .map((r) => `${ROLE_LABEL[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`)
     .join(" · ");
-  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${roles}`;
+  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsLabel(s.regions ?? [])} · ${roles}`;
 }
 
 /** Render the unified dashboard card. Buttons reuse existing action_ids so the
@@ -99,6 +102,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       fields: [
         { type: "mrkdwn", text: `*Status*\n${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}` },
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
+        { type: "mrkdwn", text: `*Regions*\n${regionsLabel(s.regions ?? [])}` },
       ],
     },
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
@@ -154,8 +158,9 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     status: IncidentStatus;
     severity: IncidentSeverity;
     routing_path: RoutingPath;
+    regions: string | null;
   }>(
-    "SELECT name, status, severity, routing_path FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -172,6 +177,7 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     routingPath: inc.routing_path ?? "internal",
     holders,
     appBaseUrl: env.APP_BASE_URL,
+    regions: readRegions(inc.regions),
   };
 }
 

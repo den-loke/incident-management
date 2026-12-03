@@ -11,6 +11,8 @@ import { IncidentActions } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
+import { RegionPicker, regionsLabel } from "@/components/Regions";
+import type { RegionId } from "@/types";
 import { uname, renderMentions } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
@@ -160,7 +162,7 @@ function PropertiesRail({
   const d = deriveDurations(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
   const slackUrl = incident.channel
-    ? `https://slack.com/app_redirect?channel=${incident.channel}`
+    ? (incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)
     : null;
 
   return (
@@ -169,6 +171,8 @@ function PropertiesRail({
         <CardTitle className="text-sm">Properties</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        <RegionsProp incident={incident} onChange={onChange} />
+        <Separator />
         {/* Timestamps & durations */}
         <div>
           <Prop label="Declared">{fmt(incident.created_at)}</Prop>
@@ -230,6 +234,64 @@ function PropertiesRail({
         <JiraLinks incident={incident} onChange={onChange} />
       </CardContent>
     </Card>
+  );
+}
+
+/** Affected regions, with an inline editor (works on resolved incidents too, to correct the record). */
+function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState<RegionId[]>(incident.regions ?? []);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setIncidentRegions(incident.id, value);
+      setEditing(false);
+      onChange();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="flex items-baseline justify-between gap-4 text-sm">
+        <span className="text-muted-foreground">Regions</span>
+        <span className="flex items-baseline gap-2 text-right">
+          <span className="font-medium">{regionsLabel(incident.regions)}</span>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            onClick={() => {
+              setValue(incident.regions ?? []);
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2 text-sm">
+      <span className="text-muted-foreground">Regions affected</span>
+      <RegionPicker value={value} onChange={setValue} disabled={busy} />
+      {err && <p className="text-xs text-bad">Couldn’t save: {err}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={busy} onClick={save}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

@@ -12,6 +12,7 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
+import { REGIONS, parseRegions, readRegions, regionsLabel } from "../regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -59,6 +60,8 @@ const DECLARE_SEV_BLOCK = "declare_sev_block";
 const DECLARE_SEV_ACTION = "declare_sev_select";
 const DECLARE_PATH_BLOCK = "declare_path_block";
 const DECLARE_PATH_ACTION = "declare_path_select";
+const DECLARE_REGIONS_BLOCK = "declare_regions_block";
+const DECLARE_REGIONS_ACTION = "declare_regions_select";
 
 const STATUS_EMOJI: Record<IncidentStatus, string> = {
   investigating: "🔴",
@@ -72,6 +75,7 @@ interface RecentIncidentRow {
   name: string;
   status: IncidentStatus;
   severity: IncidentSeverity;
+  regions?: string | null;
   created_at: string;
   resolved_at: string | null;
   channel: string | null;
@@ -83,7 +87,7 @@ async function recentIncidents(
   limit = 10,
 ): Promise<RecentIncidentRow[]> {
   return db.all<RecentIncidentRow>(
-    "SELECT i.id, i.name, i.status, i.severity, i.created_at, i.resolved_at, " +
+    "SELECT i.id, i.name, i.status, i.severity, i.regions, i.created_at, i.resolved_at, " +
       "c.channel AS channel " +
       "FROM incidents i " +
       "LEFT JOIN incident_channels c ON c.incident_id = i.id " +
@@ -206,7 +210,7 @@ export function homeBlocks(
         type: "mrkdwn",
         text:
           `${STATUS_EMOJI[inc.status]} ${namePart}\n` +
-          `${SEVERITY_LABEL[inc.severity]} · ${inc.status} · ${when}${dashboardTail}`,
+          `${SEVERITY_LABEL[inc.severity]} · ${regionsLabel(readRegions(inc.regions))} · ${inc.status} · ${when}${dashboardTail}`,
       },
     });
   }
@@ -385,6 +389,19 @@ export function declareModalView(): unknown {
           },
         ],
       },
+      {
+        type: "input",
+        block_id: DECLARE_REGIONS_BLOCK,
+        optional: true,
+        label: { type: "plain_text", text: "Affected regions" },
+        hint: { type: "plain_text", text: "Leave empty if it affects every region." },
+        element: {
+          type: "multi_static_select",
+          action_id: DECLARE_REGIONS_ACTION,
+          placeholder: { type: "plain_text", text: "All regions" },
+          options: REGIONS.map((r) => ({ text: { type: "plain_text", text: r.label }, value: r.id })),
+        },
+      },
     ],
   };
 }
@@ -405,7 +422,10 @@ interface DeclareSubmission {
     state?: {
       values?: Record<
         string,
-        Record<string, { value?: string; selected_option?: { value?: string } }>
+        Record<
+          string,
+          { value?: string; selected_option?: { value?: string }; selected_options?: { value?: string }[] }
+        >
       >;
     };
   };
@@ -432,14 +452,19 @@ export async function submitDeclareModal(
   const pathVal =
     values[DECLARE_PATH_BLOCK]?.[DECLARE_PATH_ACTION]?.selected_option?.value;
   const routingPath: RoutingPath | undefined = isRoutingPath(pathVal) ? pathVal : undefined;
+  const regions = parseRegions(
+    (values[DECLARE_REGIONS_BLOCK]?.[DECLARE_REGIONS_ACTION]?.selected_options ?? []).map((o) => o.value),
+  );
 
   if (name) {
     const { incidentId } = await declareIncident(env, name, undefined, severity, routingPath, {
       declaredBy: payload.user?.id,
+      regions,
     });
     await auditSlack(env, payload.user?.id, "incident.declare", { type: "incident", id: incidentId }, {
       severity: severity ?? null,
       routing_path: routingPath ?? null,
+      regions,
       via: "modal",
     });
   }
