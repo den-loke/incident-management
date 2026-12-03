@@ -55,6 +55,8 @@ export ZENDESK_WEBHOOK_SECRET=…               # optional; zendesk-to-incident 
 npm run e2e                                  # all scenarios
 npm run e2e -- --only sev1-lifecycle         # one scenario
 npm run e2e -- --purge                       # purge drill incidents afterwards
+npm run e2e -- --retry                       # retry a failure once; a pass on retry is marked flaky
+npm run e2e:nightly                          # --purge-before --retry (what the nightly run uses)
 ```
 
 Each run writes `e2e-<runId>.md` (a pass/fail table plus a step-by-step
@@ -65,6 +67,23 @@ Persona user tokens come from a separate Slack app with user scopes
 `chat:write`, `reactions:write`, `channels:read`, `channels:history`,
 `channels:write` (to join) and `users:read`. Never add `openid`, `email` or
 `profile` to that app: mixing them with normal scopes breaks installs.
+
+## Nightly run
+
+The factory runs the suite every night against the test env, from a scheduled
+cloud session that already holds the persona tokens and secrets. Nothing runs
+in GitHub Actions: this repo is public, so Slack and worker secrets stay out of
+its settings.
+
+1. `npm run e2e:nightly`. It purges earlier drills first, so tonight's incidents
+   stay around for whoever reads the report, then runs every scenario and
+   retries a failure once. A pass on the retry is reported as flaky, not filed.
+2. `node scripts/e2e/file-issues.ts <report.json> --report-url <link>` files
+   each real failure as an `e2e` issue titled `E2E failure: <scenario id>`. The
+   issue has the steps, expected vs actual, and web and Slack links for the
+   incidents. If that issue is already open, it adds a comment instead of a
+   duplicate. `--dry-run` prints what it would file.
+3. The report is kept with the factory's project files.
 
 ## Adding a scenario
 
