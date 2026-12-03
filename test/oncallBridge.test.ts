@@ -78,6 +78,28 @@ describe("alert → incident bridge (slice 5)", () => {
     expect(fake.posted.length).toBe(postsAfterFirst); // no duplicate notice / channel
   });
 
+  it("concurrent promotions of one alert open exactly one incident", async () => {
+    const out = await ingestAlert(env as any, { title: "BR_race", dedup_key: `${KEY}-race` });
+    if (out.result !== "created") throw new Error("expected created");
+    const results = await Promise.all([
+      promoteAlertToIncident(env as any, out.alert.id, "U_SUPPORT1"),
+      promoteAlertToIncident(env as any, out.alert.id, "U_ENGINEER"),
+    ]);
+    const made = (await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents WHERE name = 'BR_race'").first<{ n: number }>())!.n;
+    expect(made).toBe(1);
+    expect(results[0]?.incidentId).toBeTruthy();
+    expect(results[1]?.incidentId).toBe(results[0]?.incidentId);
+  });
+
+  it("re-takes an abandoned promotion claim", async () => {
+    const out = await ingestAlert(env as any, { title: "BR_stale", dedup_key: `${KEY}-stale` });
+    if (out.result !== "created") throw new Error("expected created");
+    await env.DB.prepare("UPDATE oncall_alerts SET promote_claimed_at = ? WHERE id = ?")
+      .bind(new Date(Date.now() - 10 * 60_000).toISOString(), out.alert.id).run();
+    const res = await promoteAlertToIncident(env as any, out.alert.id, "U_SUPPORT1");
+    expect(res?.incidentId).toBeTruthy();
+  });
+
   it("returns null for an unknown alert id", async () => {
     const res = await promoteAlertToIncident(env as any, "alert_does_not_exist");
     expect(res).toBeNull();

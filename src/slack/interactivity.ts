@@ -161,7 +161,7 @@ async function applyBlockActions(
   if (action.action_id.startsWith(CREATE_INCIDENT_ACTION_PREFIX)) {
     const alertId =
       action.value ?? action.action_id.slice(CREATE_INCIDENT_ACTION_PREFIX.length);
-    const promoted = await promoteAlertToIncident(env, alertId);
+    const promoted = await promoteAlertToIncident(env, alertId, userId);
     await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, {
       incident_id: promoted?.incidentId ?? null,
     });

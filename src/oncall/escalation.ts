@@ -155,27 +155,48 @@ export async function sweepEscalations(
 export async function promoteAlertToIncident(
   env: Env,
   alertId: string,
+  /** Who clicked Create incident (Slack id or `web:` id): becomes the declarer. */
+  promotedBy?: string,
 ): Promise<{ incidentId: string } | null> {
   const alert = await getAlert(env, alertId);
   if (!alert) return null;
   if (alert.incident_id) return { incidentId: alert.incident_id };
 
+  // Claim the promotion atomically. Of several clicks arriving together, one
+  // wins and declares; the others wait for its incident and return that.
+  const db = new D1Db(env.DB);
+  // A claim older than PROMOTE_CLAIM_TTL_MS is abandoned (the isolate died
+  // between claim and link) and can be re-taken.
+  const now = Date.now();
+  const claim = await env.DB.prepare(
+    "UPDATE oncall_alerts SET promote_claimed_at = ? WHERE id = ? AND incident_id IS NULL AND (promote_claimed_at IS NULL OR promote_claimed_at < ?)",
+  )
+    .bind(new Date(now).toISOString(), alertId, new Date(now - PROMOTE_CLAIM_TTL_MS).toISOString())
+    .run();
+  if (!claim.meta?.changes) return waitForPromotion(env, alertId);
+
   // Capture the channel the alert was PAGING in before we link it (once linked,
   // alertsChannel() would resolve to the new incident channel instead).
   const pagingChannel = await alertsChannel(env, alert);
 
-  const { declareIncident } = await import("../incidents/commands");
-  const { incidentId, channelId } = await declareIncident(
-    env,
-    alert.title,
-    alert.body ?? undefined,
-    (alert.severity as never) ?? undefined,
-    alert.route, // the alert's route becomes the incident's routing path
-  );
-  await new D1Db(env.DB).run("UPDATE oncall_alerts SET incident_id = ? WHERE id = ?", [
-    incidentId,
-    alertId,
-  ]);
+  let incidentId: string;
+  let channelId: string;
+  try {
+    const { declareIncident } = await import("../incidents/commands");
+    ({ incidentId, channelId } = await declareIncident(
+      env,
+      alert.title,
+      alert.body ?? undefined,
+      (alert.severity as never) ?? undefined,
+      alert.route, // the alert's route becomes the incident's routing path
+      { declaredBy: promotedBy },
+    ));
+  } catch (e) {
+    // Release the claim so someone can try again.
+    await db.run("UPDATE oncall_alerts SET promote_claimed_at = NULL WHERE id = ? AND incident_id IS NULL", [alertId]);
+    throw e;
+  }
+  await db.run("UPDATE oncall_alerts SET incident_id = ? WHERE id = ?", [incidentId, alertId]);
 
   // Post the incident channel link back into the paging channel so responders
   // watching the alert can jump straight into the incident. (§5)
@@ -183,6 +204,18 @@ export async function promoteAlertToIncident(
     await notifyPromotion(env, pagingChannel, channelId, incidentId);
   }
   return { incidentId };
+}
+
+const PROMOTE_CLAIM_TTL_MS = 2 * 60_000;
+
+/** A concurrent promotion is in flight: wait (briefly) for its incident id. */
+async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId: string } | null> {
+  for (let i = 0; i < 20; i++) {
+    const a = await getAlert(env, alertId);
+    if (a?.incident_id) return { incidentId: a.incident_id };
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return null;
 }
 
 export type AckOutcome =

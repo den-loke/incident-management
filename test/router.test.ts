@@ -87,6 +87,15 @@ describe("routeSlackEvent", () => {
     expect(row?.incident_id).toBe(res.incidentId);
   });
 
+  it("drops the punctuation after \"Declare:\" from the incident name", async () => {
+    const declared = await routeSlackEvent(
+      callbackEvent({ type: "message", channel: "C_ORIGIN_COLON", user: "U1", text: "Declare: checkout slow" }),
+      env,
+    );
+    const row = await env.DB.prepare("SELECT name FROM incidents WHERE id = ?").bind(declared.incidentId).first<{ name: string }>();
+    expect(row?.name).toBe("checkout slow");
+  });
+
   it("routes a subsequent message in the incident channel to its DO", async () => {
     const declared = await routeSlackEvent(
       callbackEvent({

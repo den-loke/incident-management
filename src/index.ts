@@ -456,8 +456,12 @@ export default {
     if (request.method === "POST" && promoteMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const res = await promoteAlertToIncident(env, decodeURIComponent(promoteMatch[1]));
-      return res ? json(res) : json({ error: "not_found" }, 404);
+      const alertId = decodeURIComponent(promoteMatch[1]);
+      const res = await promoteAlertToIncident(env, alertId, `web:${session.user_id}`);
+      if (res) return json(res);
+      // Null is either an unknown alert or a promotion still in flight elsewhere.
+      const known = await new D1Db(env.DB).get<{ id: string }>("SELECT id FROM oncall_alerts WHERE id = ?", [alertId]);
+      return known ? json({ error: "promotion_in_progress" }, 409) : json({ error: "not_found" }, 404);
     }
 
     // --- On-call roster (engineering) management, session-gated. Rotation order
