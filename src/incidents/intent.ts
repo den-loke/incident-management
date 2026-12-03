@@ -45,6 +45,19 @@ export function stripMention(text: string): string {
   return text.replace(/^\s*<@[A-Z0-9_]+>\s*/i, "").trim();
 }
 
+/**
+ * Is this mention a question to the bot rather than an instruction? "what is
+ * the current status and who is leading?" is a question, even when a classifier
+ * labels it `summarize`: the asker wants an answer addressed to them, not an
+ * unaddressed summary posted to the channel (#171).
+ */
+export function isQuestion(raw: string): boolean {
+  const text = stripMention(raw).trim().toLowerCase();
+  if (!text) return false;
+  if (text.endsWith("?")) return true;
+  return /^(what|what's|whats|who|who's|whos|when|where|why|how|which|is|are|has|have|was|were|do|does|did|any|anything)\b/.test(text);
+}
+
 /** Parse the first `<@U…>` user mention in the text (the escalate target). */
 function firstUserMention(text: string): string | undefined {
   const m = text.match(/<@([A-Z0-9_]+)(?:\|[^>]*)?>/i);
@@ -135,6 +148,8 @@ export class OpenAiIntentClassifier implements IntentClassifier {
                 "status (investigating|identified|monitoring, optional), " +
                 "severity (sev1|sev2|sev3, optional), " +
                 "target (a Slack user id like U123 parsed from a <@…> mention, optional). " +
+                "A question asking for information (what is happening, what is the status, who is leading, how bad is it) " +
+                "is unknown: it gets answered directly. Use summarize only for an explicit request to summarize or post a summary. " +
                 "Respond with ONLY the JSON object.",
             },
             { role: "user", content: text },

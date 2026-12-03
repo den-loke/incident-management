@@ -8,7 +8,7 @@ import {
 } from "./incidents/commands";
 import { requestResolve } from "./incidents/jointResolve";
 import { publishHomeView } from "./stakeholders/service";
-import { buildIntentClassifier, applyIntent } from "./incidents/intent";
+import { buildIntentClassifier, applyIntent, isQuestion } from "./incidents/intent";
 import { answerMention } from "./incidents/answerer";
 import type { SlackClient } from "./clients/slack";
 import { WebApiSlackClient } from "./clients/slack";
@@ -187,7 +187,10 @@ export async function routeSlackEvent(
   // (A resolve intent still flows through the joint-resolve requestResolve path.)
   if (event.type === "app_mention") {
     const intent = await buildIntentClassifier(env).classify(event.text ?? "");
-    if (intent.action === "unknown") {
+    // A question labelled `summarize` ("what's the status and who's leading?")
+    // is still a question: answer the asker rather than post an unaddressed
+    // channel summary (#171). Mutating intents keep their command meaning.
+    if (intent.action === "unknown" || (intent.action === "summarize" && isQuestion(event.text ?? ""))) {
       // Not a mutating command — treat it as a QUESTION and answer it in natural
       // language, grounded in the incident's real state (status, severity, roles,
       // timeline, durations, on-call). This is the agentic path: the bot is an

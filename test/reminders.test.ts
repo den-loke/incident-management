@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/incidents/reminders";
+import { sweepStakeholderReminders, thresholdLabel, __setReminderSlackClient } from "../src/incidents/reminders";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import type { Env } from "../src/env";
 
@@ -153,5 +153,15 @@ describe("stakeholder-waiting reminders", () => {
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
     // Immediately again: last_reminded_at just set → within window → no-op.
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(0);
+  });
+});
+
+describe("thresholdLabel", () => {
+  it("states the nominal threshold when timers are not compressed", () => {
+    expect(thresholdLabel("sev2", 900_000)).toBe("SEV2 threshold 15 min");
+  });
+  it("says the window is compressed on test instead of claiming 15 min", () => {
+    expect(thresholdLabel("sev2", 15_000)).toBe("SEV2 threshold 15 min, compressed to 15 s on test");
+    expect(thresholdLabel("sev3", 600_000)).toBe("SEV3 threshold 60 min, compressed to 10 min on test");
   });
 });
