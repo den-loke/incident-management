@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
-import { escalateNew, sweepEscalations, ackAlert } from "../src/oncall/escalation";
+import { escalateNew, sweepEscalations, ackAlert, ackAlertBySlackMessage } from "../src/oncall/escalation";
 import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import type { Env } from "../src/env";
@@ -166,6 +166,23 @@ describe("on-call escalation ladder", () => {
 
     const a = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?")
       .bind(alert.id).first<{ status: string }>();
+    expect(a?.status).toBe("ack");
+  });
+
+  it("a ✅ reaction on the Slack page acks its alert (page ts is the row's provider_sid)", async () => {
+    const fake = new FakeSlackClient(false);
+    __setNotifierSlackClient(() => fake);
+    const alert = await newAlert();
+    await escalateNew(env as any, alert);
+    const pageTs = fake.postedBlocks.at(-1)!.ts;
+    const row = await env.DB.prepare("SELECT provider_sid FROM oncall_escalations WHERE alert_id = ?")
+      .bind(alert.id).first<{ provider_sid: string }>();
+    expect(row?.provider_sid).toBe(pageTs);
+
+    expect(await ackAlertBySlackMessage(env as any, "1.000", "U_x")).toEqual({ result: "ignored", reason: "no_open_escalation" });
+    const out = await ackAlertBySlackMessage(env as any, pageTs, "U_reactor");
+    expect(out.result).toBe("acked");
+    const a = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?").bind(alert.id).first<{ status: string }>();
     expect(a?.status).toBe("ack");
   });
 

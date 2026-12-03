@@ -160,6 +160,22 @@ describe("incident controls panel", () => {
     expect(inc?.severity).toBe("sev1");
   });
 
+  it("a severity change is announced in the channel, naming who changed it", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "CTL severity notice");
+    const { setSeverity } = await import("../src/incidents/severity");
+    fake.posted.length = 0;
+    await setSeverity(env as any, incidentId, "sev1", "U0ACTOR1");
+    const notices = fake.posted.filter((p) => p.channel === channelId && /Severity changed/.test(p.text));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].text).toContain("to *SEV1");
+    expect(notices[0].text).toContain("<@U0ACTOR1>");
+
+    // Setting the same severity again says nothing.
+    fake.posted.length = 0;
+    await setSeverity(env as any, incidentId, "sev1", "U0ACTOR1");
+    expect(fake.posted.filter((p) => /Severity changed/.test(p.text))).toHaveLength(0);
+  });
+
   it("escalate modal submission DMs the target and notes in-channel", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "CTL escalate");
     fake.posted.length = 0;

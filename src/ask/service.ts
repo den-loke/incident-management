@@ -65,7 +65,14 @@ export class OpenAiAskModel implements AskModel {
     const res = await fetch(OPENAI_API, {
       method: "POST",
       headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: this.model, temperature: 0, messages, tools }),
+      // Reasoning models (gpt-5.x, o-series) refuse function tools on chat
+      // completions unless reasoning is off; older models reject the field.
+      body: JSON.stringify({
+        model: this.model,
+        ...(/^(gpt-5|o\d)/.test(this.model) ? { reasoning_effort: "none" } : {}),
+        messages,
+        tools,
+      }),
     });
     const data = (await res.json()) as {
       choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[];

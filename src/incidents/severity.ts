@@ -27,10 +27,12 @@ export async function setSeverity(
   env: Env,
   incidentId: string,
   severity: IncidentSeverity,
+  /** Slack user id (or `web:<id>`) of whoever changed it, named in the channel notice. */
+  actor?: string,
 ): Promise<boolean> {
   const db = new D1Db(env.DB);
-  const inc = await db.get<{ status: IncidentStatus }>(
-    "SELECT status FROM incidents WHERE id = ?",
+  const inc = await db.get<{ status: IncidentStatus; severity: IncidentSeverity | null }>(
+    "SELECT status, severity FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return false;
@@ -43,10 +45,17 @@ export async function setSeverity(
     [uid("iu"), incidentId, `Severity set to ${SEVERITY_LABEL[severity]}.`, inc.status, nowIso()],
   );
 
-  // Refresh the pinned dashboard so the card shows the new severity in place.
+  // Refresh the pinned dashboard so the card shows the new severity in place,
+  // and say so in the channel: the pinned card alone is easy to miss.
   try {
-    const { refreshDashboard } = await import("./dashboard");
+    const { refreshDashboard, announceInChannel } = await import("./dashboard");
     await refreshDashboard(env, incidentId);
+    if (inc.severity !== severity) {
+      const from = inc.severity ? ` from ${SEVERITY_LABEL[inc.severity]}` : "";
+      const user = actor?.replace(/^web:/, "");
+      const by = user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
+      await announceInChannel(env, incidentId, `:rotating_light: Severity changed${from} to *${SEVERITY_LABEL[severity]}*${by}.`);
+    }
   } catch {
     /* non-fatal */
   }

@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import type { Env } from "./env";
 import { auditSystem } from "./audit/log";
-import type { SlackClient } from "./clients/slack";
+import type { SlackClient, SlackMessage } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
 import { WebApiSlackClient } from "./clients/slack";
 import { OpenAiSummarizer } from "./clients/openai";
@@ -63,7 +63,10 @@ const KEY = {
   incidentName: "incidentName",
   channelId: "channelId",
   status: "status",
-  lastMessageCount: "lastMessageCount",
+  lastMessageCount: "lastMessageCount", // legacy (pre lastSeenTs); no longer read
+  lastSeenTs: "lastSeenTs", // newest channel message already covered by a summary
+  lastPostedTs: "lastPostedTs", // ts of our last summary post (to learn our bot user id)
+  botUser: "botUser", // our bot's Slack user id, learned from our own post in history
 } as const;
 
 interface DeclareCommand {
@@ -143,11 +146,38 @@ export class Incident implements DurableObject {
     incidentId: string,
     channelId: string,
     text: string,
-  ): Promise<void> {
+  ): Promise<string> {
     // Bodies are typed by people (Slack, web) or agents (MCP): defuse broadcasts.
     text = neutralizeBroadcasts(text);
-    await slack.postMessage(channelId, text);
+    const ts = await slack.postMessage(channelId, text);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
+    return ts;
+  }
+
+  /**
+   * Remember what a summary covered, so the next tick only reacts to activity
+   * that came after it, and never to our own posts (which would make every
+   * summary trigger the next one).
+   */
+  private async markSummarized(messages: SlackMessage[], postedTs: string): Promise<void> {
+    const newest = Math.max(Number(postedTs) || 0, ...messages.map((m) => Number(m.ts) || 0));
+    await this.state.storage.put(KEY.lastSeenTs, String(newest));
+    await this.state.storage.put(KEY.lastPostedTs, postedTs);
+  }
+
+  /** Channel messages newer than the last summary, excluding our bot's own posts. */
+  private async freshMessages(messages: SlackMessage[]): Promise<SlackMessage[]> {
+    let botUser = await this.state.storage.get<string>(KEY.botUser);
+    if (!botUser) {
+      const posted = await this.state.storage.get<string>(KEY.lastPostedTs);
+      const own = posted ? messages.find((m) => m.ts === posted) : undefined;
+      if (own?.user && own.user !== "unknown") {
+        botUser = own.user;
+        await this.state.storage.put(KEY.botUser, botUser);
+      }
+    }
+    const lastSeen = Number((await this.state.storage.get<string>(KEY.lastSeenTs)) ?? "0") || 0;
+    return messages.filter((m) => (Number(m.ts) || 0) > lastSeen && (!botUser || m.user !== botUser));
   }
 
   /**
@@ -309,10 +339,12 @@ export class Incident implements DurableObject {
     const messages = await slack.history(channelId);
     const body = await this.buildSummarizer().summarize(incidentName, messages);
 
-    await this.buildSink().appendIncidentUpdate(incidentId, body, "monitoring");
-    await this.state.storage.put(KEY.status, "monitoring");
-    await this.state.storage.put(KEY.lastMessageCount, messages.length);
-    await this.postAndRecord(slack, incidentId, channelId, body);
+    // A summary reports progress; it never changes the lifecycle status.
+    const status = await this.currentStatus(incidentId);
+    await this.buildSink().appendIncidentUpdate(incidentId, body, status);
+    await this.state.storage.put(KEY.status, status);
+    const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
+    await this.markSummarized(messages, postedTs);
     return { ok: true };
   }
 
@@ -337,30 +369,59 @@ export class Incident implements DurableObject {
       return;
     }
 
+    // D1 is the source of truth: an incident resolved outside this DO stops the loop too.
+    const current = await this.currentStatus(incidentId);
+    if (current === "resolved") {
+      await this.state.storage.put(KEY.status, "resolved");
+      return;
+    }
+
     const slack = this.buildSlack();
     const messages = await slack.history(channelId);
 
-    // Only summarize/post when there is genuinely new activity, but always
-    // keep the loop alive so a quiet channel resumes updates once it speaks.
-    const lastCount =
-      (await this.state.storage.get<number>(KEY.lastMessageCount)) ?? 0;
-    if (messages.length > lastCount) {
+    // Only summarize/post when there is genuinely new activity (not our own
+    // posts), but always keep the loop alive so a quiet channel resumes
+    // updates once it speaks.
+    const fresh = await this.freshMessages(messages);
+    if (fresh.length > 0) {
       const summarizer = this.buildSummarizer();
-      const body = await summarizer.summarize(incidentName, messages);
+      let body: string | null = null;
+      try {
+        body = await summarizer.summarize(incidentName, messages);
+      } catch (e) {
+        // A model error must not kill the loop (a throwing alarm is retried a
+        // few times, then dropped for good). Skip this tick and try again next.
+        console.error("auto-summary failed", incidentId, e instanceof Error ? e.message : e);
+      }
+      if (body !== null) {
+        // Keep the current status: an auto-summary is not a mitigation signal.
+        const sink = this.buildSink();
+        await sink.appendIncidentUpdate(incidentId, body, current);
+        const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
+        await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
+          status: current,
+        });
 
-      const sink = this.buildSink();
-      await sink.appendIncidentUpdate(incidentId, body, "monitoring");
-      await this.postAndRecord(slack, incidentId, channelId, body);
-      await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
-        status: "monitoring",
-      });
-
-      await this.state.storage.put(KEY.status, "monitoring");
-      await this.state.storage.put(KEY.lastMessageCount, messages.length);
+        await this.state.storage.put(KEY.status, current);
+        await this.markSummarized(messages, postedTs);
+      }
     }
 
     // Reschedule while the incident remains open.
     await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
+  }
+
+  /**
+   * The incident's status as D1 (the source of truth) has it. Status can change
+   * outside this DO (web UI, MCP, severity/joint-resolve services), so the DO's
+   * own copy may be stale.
+   */
+  private async currentStatus(incidentId: string): Promise<IncidentStatus> {
+    const row = await new D1Db(this.env.DB).get<{ status: IncidentStatus }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    return row?.status ?? (await this.state.storage.get<IncidentStatus>(KEY.status)) ?? "investigating";
   }
 
   private async requireIncidentId(): Promise<string> {
