@@ -8,6 +8,7 @@ import { D1Db } from "../status/d1";
 import { nextIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
+import type { SlackClient } from "../clients/slack";
 
 /** Build an internal command request for a DO stub. */
 export function commandRequest(command: unknown): Request {
@@ -21,6 +22,35 @@ export function commandRequest(command: unknown): Request {
 // One DO per incident, named by the incident id (see router.ts: doId = incidentId).
 function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
   return env.INCIDENT.get(env.INCIDENT.idFromName(incidentId));
+}
+
+let declareSlackOverride: ((env: Env) => SlackClient) | undefined;
+/** Test seam: the Slack client declareIncident uses for invites + the source-channel ack. */
+export function __setDeclareSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
+  declareSlackOverride = f;
+}
+async function buildDeclareSlack(env: Env): Promise<SlackClient> {
+  if (declareSlackOverride) return declareSlackOverride(env);
+  if (env.AUTH_MODE === "bypass") {
+    const { FakeSlackClient } = await import("../clients/fakeSlack");
+    return new FakeSlackClient(true);
+  }
+  const { WebApiSlackClient } = await import("../clients/slack");
+  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+}
+
+/** Who declared and where from, when the declare came from a person in Slack/web. */
+export interface DeclareOrigin {
+  /** Slack user id of the declarer. Invited into the new channel. A `web:` prefix is stripped. */
+  declaredBy?: string;
+  /** Channel the declare was typed in. Gets a one-line pointer to the new incident channel. */
+  sourceChannel?: string;
+}
+
+/** Strip a `web:` actor prefix and reject anything that isn't a Slack user id. */
+function slackUserId(actor: string | undefined): string | undefined {
+  const id = actor?.replace(/^web:/, "");
+  return id && /^[UW][A-Z0-9]{6,}$/.test(id) ? id : undefined;
 }
 
 export interface DeclareResult {
@@ -39,6 +69,7 @@ export async function declareIncident(
   body?: string,
   severity?: IncidentSeverity,
   routingPath?: RoutingPath,
+  origin: DeclareOrigin = {},
 ): Promise<DeclareResult> {
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.
@@ -79,6 +110,37 @@ export async function declareIncident(
     await inviteStakeholdersToChannel(env, channelId);
   } catch {
     /* non-fatal: stakeholders can still be invited manually */
+  }
+
+  // Bring the declarer into the channel they just created, and leave a pointer
+  // in the channel they declared from so people watching it can follow along.
+  // Both best-effort: neither may fail the declare.
+  const declarer = slackUserId(origin.declaredBy);
+  if (declarer || (origin.sourceChannel && origin.sourceChannel !== channelId)) {
+    let slack: SlackClient | undefined;
+    try {
+      slack = await buildDeclareSlack(env);
+    } catch {
+      /* non-fatal */
+    }
+    if (slack && declarer) {
+      try {
+        await slack.inviteToChannel(channelId, [declarer]);
+      } catch {
+        /* non-fatal: they can join from the source-channel pointer */
+      }
+    }
+    if (slack && origin.sourceChannel && origin.sourceChannel !== channelId) {
+      const who = declarer ? `<@${declarer}> declared` : "Declared";
+      try {
+        await slack.postMessage(
+          origin.sourceChannel,
+          `:rotating_light: ${who} *${incidentId}*: ${name}. Follow along in <#${channelId}>.`,
+        );
+      } catch {
+        /* non-fatal: e.g. the bot can't post in the source channel */
+      }
+    }
   }
 
   return { incidentId, channelId };

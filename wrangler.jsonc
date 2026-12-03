@@ -65,8 +65,9 @@
         "ONCALL_ROTATION_DAYS": "7",
         "ONCALL_ACK_TIMEOUT_MIN": "10",
         "TEAM_ENGINEERING_USERGROUP": "S0BUWT6C8G2",
-        "TEAM_SUPPORT_USERGROUP": "S0BUYREJH41",
-        "TEAM_STAKEHOLDERS_USERGROUP": "S0BUSJBFLE9"
+        "TEAM_SUPPORT_USERGROUP": "S0BUYREJH41"
+        // TEAM_STAKEHOLDERS_USERGROUP unset: the free-plan workspace deactivated
+        // the group (no_such_subteam). Stakeholders come from the Home-tab opt-in list.
       },
       "durable_objects": {
         "bindings": [
