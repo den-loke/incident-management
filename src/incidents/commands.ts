@@ -9,6 +9,7 @@ import { nextIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
+import { escapeMrkdwn } from "../slack/escape";
 
 /** Build an internal command request for a DO stub. */
 export function commandRequest(command: unknown): Request {
@@ -135,7 +136,7 @@ export async function declareIncident(
       try {
         await slack.postMessage(
           origin.sourceChannel,
-          `:rotating_light: ${who} *${incidentId}*: ${name}. Follow along in <#${channelId}>.`,
+          `:rotating_light: ${who} *${incidentId}*: ${escapeMrkdwn(name)}. Follow along in <#${channelId}>.`,
         );
       } catch {
         /* non-fatal: e.g. the bot can't post in the source channel */
