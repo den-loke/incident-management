@@ -136,7 +136,7 @@ describe("homeBlocks", () => {
       "https://dash.example.com",
     ) as any[];
     const json = JSON.stringify(blocks);
-    expect(json).toContain("https://dash.example.com/?incident=inc_stk_2");
+    expect(json).toContain("https://dash.example.com/incidents/inc_stk_2");
     expect(json).not.toContain("<#");
   });
 });

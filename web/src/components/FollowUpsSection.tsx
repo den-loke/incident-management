@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/page";
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -24,12 +25,15 @@ function FollowUps() {
   useEffect(() => load(onlyOpen), [load, onlyOpen]);
 
   return (
-    <div className="mb-3">
-      <div className="mb-1 flex items-center justify-between">
-        <h3 className="text-xs text-muted-foreground">
-          Follow-ups {onlyOpen ? "(outstanding)" : "(all)"}
-        </h3>
-        <Select className="h-7 w-auto text-xs" value={onlyOpen ? "open" : "all"} onChange={(e) => setOnlyOpen(e.target.value === "open")}>
+    <div className="mb-10">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="text-base font-semibold tracking-tight">Action items</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Fixes agreed in post-mortems so the same thing doesn’t happen again. Tick them off on the incident’s post-mortem.
+          </p>
+        </div>
+        <Select className="h-8 w-auto" value={onlyOpen ? "open" : "all"} onChange={(e) => setOnlyOpen(e.target.value === "open")}>
           <option value="open">Outstanding</option>
           <option value="all">All</option>
         </Select>
@@ -39,7 +43,9 @@ function FollowUps() {
           {err ? (
             <p className="px-4 py-3 text-sm text-muted-foreground">Error: {err}</p>
           ) : items.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">{onlyOpen ? "No outstanding follow-ups. 🎉" : "No action items yet."}</p>
+            <EmptyState title={onlyOpen ? "Nothing outstanding" : "No action items yet"}>
+              Action items are added in an incident’s post-mortem (open a resolved incident, then its Post-mortem section).
+            </EmptyState>
           ) : (
             items.map((f, i) => (
               <div key={f.id}>
@@ -78,16 +84,19 @@ function History() {
 
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <h3 className="text-xs text-muted-foreground">Incident history</h3>
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="text-base font-semibold tracking-tight">Incident history</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">Past incidents with how long they took, filterable by severity and audience.</p>
+        </div>
         <div className="flex gap-2">
-          <Select className="h-7 w-auto text-xs" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+          <Select className="h-8 w-auto" value={severity} onChange={(e) => setSeverity(e.target.value)}>
             <option value="">All severities</option>
             <option value="sev1">SEV1</option>
             <option value="sev2">SEV2</option>
             <option value="sev3">SEV3</option>
           </Select>
-          <Select className="h-7 w-auto text-xs" value={path} onChange={(e) => setPath(e.target.value)}>
+          <Select className="h-8 w-auto" value={path} onChange={(e) => setPath(e.target.value)}>
             <option value="">All paths</option>
             <option value="internal">Internal</option>
             <option value="external">External</option>
@@ -99,7 +108,7 @@ function History() {
           {err ? (
             <p className="px-4 py-3 text-sm text-muted-foreground">Error: {err}</p>
           ) : items.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">No incidents match.</p>
+            <EmptyState title="No incidents match">Try “All severities” and “All paths”.</EmptyState>
           ) : (
             items.map((h, i) => (
               <div key={h.id}>
@@ -130,10 +139,9 @@ function History() {
 
 export function FollowUpsSection() {
   return (
-    <section className="mb-8">
-      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Follow-ups &amp; history</h2>
+    <>
       <FollowUps />
       <History />
-    </section>
+    </>
   );
 }

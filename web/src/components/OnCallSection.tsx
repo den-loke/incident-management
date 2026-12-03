@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/form";
+import { EmptyState, Field, Section } from "@/components/ui/page";
 import * as api from "@/lib/api";
 import type { OncallSection, OncallOpenAlert, OncallEscalationPath, OncallEscalationEvent } from "@/types";
 import { RosterEditor } from "@/components/RosterEditor";
@@ -46,7 +47,7 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
   }
 
   return (
-    <div className="px-4 py-3">
+    <div className="px-5 py-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -102,6 +103,7 @@ function OverrideDialog({
   const [err, setErr] = useState<string | null>(null);
 
   const first = section.responders[0]?.id ?? "";
+  const nameOf = (id: string, fallback: string) => section.user_names?.[id] ?? fallback;
 
   async function submit() {
     setBusy(true);
@@ -128,32 +130,56 @@ function OverrideDialog({
 
   return (
     <>
-      <Button variant="outline" size="sm" disabled={section.responders.length === 0} onClick={() => setOpen(true)}>
-        Override
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={section.responders.length === 0}
+        title={section.responders.length === 0 ? "Add someone to the rotation first" : undefined}
+        onClick={() => setOpen(true)}
+      >
+        Set an override
       </Button>
-      <Dialog open={open} onClose={() => !busy && setOpen(false)} title="On-call override">
-        {err && <p className="mb-3 text-sm text-muted-foreground">Error: {err}</p>}
-        <div className="space-y-3">
-          <Select value={responder || first} onChange={(e) => setResponder(e.target.value)}>
-            {section.responders.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name} {r.active ? "" : "(inactive)"}
-              </option>
-            ))}
-          </Select>
-          <label className="block text-xs text-muted-foreground">
-            Starts
-            <Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
-          </label>
-          <label className="block text-xs text-muted-foreground">
-            Ends
-            <Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
-          </label>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={busy}>
+      <Dialog open={open} onClose={() => !busy && setOpen(false)} title="Set an on-call override">
+        <p className="mb-5 text-sm text-muted-foreground">
+          Hand on-call to someone else for a set time, for example while the scheduled person is on leave. The
+          normal rotation picks up again when the override ends.
+        </p>
+        <div className="space-y-4">
+          <Field
+            label="Who covers"
+            hint={
+              <>
+                Only people on the rotation are listed. To pick someone else, add them to the rotation first (you can
+                pause them so they only cover overrides).
+              </>
+            }
+          >
+            <Select value={responder || first} onChange={(e) => setResponder(e.target.value)}>
+              {section.responders.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {nameOf(r.id, r.name)}
+                  {r.active ? "" : " (paused)"}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Starts">
+              <Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
+            </Field>
+            <Field label="Ends">
+              <Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
+            </Field>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Times are in your browser’s time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).
+          </p>
+          {err && <p className="text-sm text-bad">Couldn’t save: {err}</p>}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button size="sm" onClick={submit} disabled={busy || !valid}>
+            <Button onClick={submit} disabled={busy || !valid}>
               {busy ? "Saving…" : "Set override"}
             </Button>
           </div>
@@ -165,10 +191,10 @@ function OverrideDialog({
 
 function EscalationPathDiagram({ path }: { path: OncallEscalationPath }) {
   return (
-    <div className="mb-3">
-      <h3 className="mb-1 text-xs text-muted-foreground">
-        Escalation path <span className="opacity-70">(fixed · read-only)</span>
-      </h3>
+    <Section
+      title="Escalation path"
+      description={`What happens when nobody acknowledges an alert. Each level waits ${path.ack_timeout_minutes} minutes for an ack before moving on. Anyone on the rotation can ack to stop it. This ladder is fixed.`}
+    >
       <Card>
         <CardContent className="p-0">
           {path.steps.map((s, i) => (
@@ -190,10 +216,7 @@ function EscalationPathDiagram({ path }: { path: OncallEscalationPath }) {
           ))}
         </CardContent>
       </Card>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Unacked levels escalate every {path.ack_timeout_minutes} minutes. Any responder can ack to stop the ladder.
-      </p>
-    </div>
+    </Section>
   );
 }
 
@@ -235,7 +258,7 @@ function EscalationStep({
         <span className="font-medium">{reason}</span>{" "}
         <span className="text-muted-foreground">via {event.channel}</span>
         {event.delivery_status === "failed" ? (
-          <span className="ml-1.5 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
+          <span className="ml-1.5 rounded bg-bad/10 px-1.5 py-0.5 text-xs font-medium text-bad">
             Failed
           </span>
         ) : event.delivery_status === "pending" ? (
@@ -285,12 +308,11 @@ export function EscalationTimeline({
   );
 
   return (
-    <div className="mb-3">
-      <h3 className="mb-1 text-xs text-muted-foreground">Escalations</h3>
+    <Section title="Escalations" description="Every page sent for recent alerts, and whether someone acknowledged it.">
       <Card>
         <CardContent className="p-0">
           {ordered.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">No escalations yet.</p>
+            <EmptyState title="No escalations yet">When an alert pages someone, each step shows up here.</EmptyState>
           ) : (
             ordered.map((group, gi) => {
               const head = group[group.length - 1]; // latest event carries current status
@@ -330,12 +352,13 @@ export function EscalationTimeline({
           )}
         </CardContent>
       </Card>
-    </div>
+    </Section>
   );
 }
 
 export function OnCallSection() {
   const [section, setSection] = useState<OncallSection | null>(null);
+  const [engineering, setEngineering] = useState<string[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -343,87 +366,124 @@ export function OnCallSection() {
       .fetchOncall()
       .then(setSection)
       .catch((e) => setErr(String((e as Error).message)));
+    api
+      .fetchTeams()
+      .then((r) => setEngineering(r.teams.find((t) => t.key === "engineering")?.members ?? []))
+      .catch(() => setEngineering(null));
   }, []);
 
   useEffect(() => load(), [load]);
 
   if (err) {
     return (
-      <section className="mb-8">
-        <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">On-call</h2>
-        <Card>
-          <CardContent className="py-4 text-sm text-muted-foreground">Couldn’t load on-call: {err}</CardContent>
-        </Card>
-      </section>
+      <Card>
+        <CardContent className="p-5 text-sm text-muted-foreground">Couldn’t load on-call: {err}</CardContent>
+      </Card>
     );
   }
-  if (!section) return null;
+  if (!section) return <p className="text-sm text-muted-foreground">Loading…</p>;
+
+  const names = section.user_names;
+  const nameOf = (r: { id: string; name: string }) => names?.[r.id] ?? r.name;
+  const current = section.upcoming[0];
 
   return (
-    <section className="mb-8">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          On-call <span className="opacity-70">(Engineering roster)</span>
-        </h2>
-        <OverrideDialog section={section} onDone={load} />
-      </div>
-
-      <Card className="mb-3">
-        <CardContent className="flex flex-wrap gap-x-8 gap-y-1 py-4 text-sm">
-          <span>
-            Now: <span className="font-medium">{section.now ? section.now.name : "nobody scheduled"}</span>
-          </span>
-          {section.next ? (
-            <span className="text-muted-foreground">Next: {section.next.name}</span>
-          ) : null}
-          <span className="text-muted-foreground">Support is always-on — no rotation.</span>
-        </CardContent>
-      </Card>
-
-      <RosterEditor responders={section.responders} names={section.user_names} onChange={load} />
-
-      {section.upcoming.length > 0 && (
-        <Card className="mb-3">
-          <CardContent className="p-0">
-            <div className="px-4 pt-3 text-xs text-muted-foreground">Rotation &amp; overrides</div>
-            {section.upcoming.map((s, i) => (
-              <div key={`${s.responder}-${s.starts_at}`}>
-                {i > 0 && <Separator />}
-                <div className="flex items-center justify-between px-4 py-2 text-sm">
-                  <span>
-                    {s.responder_name ?? s.responder}
-                    {s.is_override ? <Badge variant="outline" className="ml-2">override</Badge> : null}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {fmt(s.starts_at)} → {fmt(s.ends_at)}
-                  </span>
-                </div>
-              </div>
-            ))}
+    <>
+      <Section
+        title="On call now"
+        description="Gets paged first when an alert fires. Customer Support is always on and isn’t part of this rotation."
+        action={<OverrideDialog section={section} onDone={load} />}
+      >
+        <Card>
+          <CardContent className="grid gap-6 p-5 sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Now</p>
+              {section.now ? (
+                <>
+                  <p className="mt-1 text-lg font-semibold">{nameOf(section.now)}</p>
+                  {current ? (
+                    <p className="text-sm text-muted-foreground">
+                      until {fmt(current.ends_at)}
+                      {current.is_override ? " (override)" : ""}
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <p className="mt-1 text-lg font-semibold">Nobody</p>
+                  <p className="text-sm text-muted-foreground">Add someone to the rotation below.</p>
+                </>
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Next</p>
+              <p className="mt-1 text-lg font-semibold">{section.next ? nameOf(section.next) : "—"}</p>
+              {section.next && current ? (
+                <p className="text-sm text-muted-foreground">from {fmt(current.ends_at)}</p>
+              ) : !section.next && section.now ? (
+                <p className="text-sm text-muted-foreground">Only one person is on the rotation.</p>
+              ) : null}
+            </div>
           </CardContent>
         </Card>
+      </Section>
+
+      <RosterEditor
+        responders={section.responders}
+        names={names}
+        onChange={load}
+        rotation={section.rotation}
+        engineeringMembers={engineering}
+      />
+
+      {section.upcoming.length > 0 && (
+        <Section title="Upcoming shifts" description="The next few hand-overs, including any overrides.">
+          <Card>
+            <CardContent className="p-0">
+              {section.upcoming.map((s, i) => (
+                <div key={`${s.responder}-${s.starts_at}`}>
+                  {i > 0 && <Separator />}
+                  <div className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+                    <span className="flex items-center gap-2 font-medium">
+                      {names?.[s.responder] ?? s.responder_name ?? s.responder}
+                      {s.is_override ? <Badge variant="secondary">Override</Badge> : null}
+                    </span>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {fmt(s.starts_at)} → {fmt(s.ends_at)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </Section>
       )}
 
-      <h3 className="mb-1 text-xs text-muted-foreground">Open alerts</h3>
-      <Card>
-        <CardContent className="p-0">
-          {section.open_alerts.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">No open alerts.</p>
-          ) : (
-            section.open_alerts.map((a, i) => (
-              <div key={a.id}>
-                {i > 0 && <Separator />}
-                <AlertRow alert={a} onChange={load} names={section.user_names} />
-              </div>
-            ))
-          )}
-        </CardContent>
-      </Card>
+      <Section
+        title="Open alerts"
+        description="Alerts from monitoring that are still firing or acknowledged. Ack one to stop it escalating, or turn it into an incident."
+      >
+        <Card>
+          <CardContent className="p-0">
+            {section.open_alerts.length === 0 ? (
+              <EmptyState title="No open alerts">
+                Alerts arrive from monitoring through the alerts API, Zendesk and partner checks, and page whoever is
+                on call.
+              </EmptyState>
+            ) : (
+              section.open_alerts.map((a, i) => (
+                <div key={a.id}>
+                  {i > 0 && <Separator />}
+                  <AlertRow alert={a} onChange={load} names={names} />
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      </Section>
 
-      <div className="mt-3">
-        <EscalationTimeline events={section.escalation_events} names={section.user_names} />
-        <EscalationPathDiagram path={section.path} />
-      </div>
-    </section>
+      <EscalationTimeline events={section.escalation_events} names={names} />
+      <EscalationPathDiagram path={section.path} />
+    </>
   );
 }

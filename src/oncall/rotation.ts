@@ -36,6 +36,12 @@ function uid(prefix: string): string {
   return `${prefix}_${crypto.randomUUID()}`;
 }
 
+/** The fixed rotation shape, for display ("weekly, Monday 10:00 Australia/Melbourne"). */
+export function rotationInfo(env: Env): { days: number; tz: string; changeover: string } {
+  const day = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][CHANGEOVER_DOW];
+  return { days: rotationDays(env), tz: tz(env), changeover: `${day} ${String(CHANGEOVER_HOUR).padStart(2, "0")}:00` };
+}
+
 function tz(env: Env): string {
   return env.ONCALL_TZ || DEFAULT_TZ;
 }
