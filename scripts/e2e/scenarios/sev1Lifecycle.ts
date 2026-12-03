@@ -40,7 +40,7 @@ export const sev1Lifecycle: Scenario = {
     });
 
     const request = await ctx.step("Engineer requests resolve", async () => {
-      const ts = await engineer.post(inc.channel, "resolve rollback fixed it");
+      const ts = await engineer.post(inc.channel, mention(ctx, "resolve, rollback fixed it"));
       return waitFor("resolve request posted", async () => {
         const msgs = await botMessages(ctx, inc.channel, ts);
         return msgs.find((m) => /resolve requested/i.test(m.text ?? "") || /requested by/i.test(m.text ?? ""));

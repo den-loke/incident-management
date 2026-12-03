@@ -229,7 +229,7 @@ describe("conversational control — router dispatch", () => {
   it("'resolve again' in a resolved incident's channel gets a visible reply (#157)", async () => {
     const r = await declareResolved("CV resolve again");
     const res = await routeSlackEvent(
-      { type: "event_callback", event: { type: "message", channel: r.channelId, user: "U_MGR", text: "resolve again" } } as Parameters<typeof routeSlackEvent>[0],
+      { type: "event_callback", event: { type: "message", channel: r.channelId, user: "U_MGR", text: "resolve the incident again" } } as Parameters<typeof routeSlackEvent>[0],
       env as any,
     );
     expect(res.action).toBe("ignored");

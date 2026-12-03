@@ -91,6 +91,15 @@ function firstUserMention(text: string): string | undefined {
  * covers the common phrasings and guarantees a sane intent offline.
  */
 export function ruleClassify(raw: string): Intent {
+  const intent = keywordIntent(raw);
+  // Keywords can't tell "is it resolved?" from "resolve it". A question never
+  // changes the incident (#200); it's answered instead. The model classifier
+  // makes that call itself.
+  const readOnly = intent.action === "unknown" || intent.action === "summarize";
+  return !readOnly && isQuestion(raw) ? { action: "unknown" } : intent;
+}
+
+function keywordIntent(raw: string): Intent {
   const text = stripMention(raw);
   const lower = text.toLowerCase();
 

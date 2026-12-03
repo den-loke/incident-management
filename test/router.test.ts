@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
 import {
   __resetIncidentClientOverrides,
   __setIncidentClientOverrides,
@@ -26,13 +26,46 @@ beforeEach(() => {
   __setJointResolveSlackClient(() => slack);
   __setStakeholderSlackClient(() => slack);
   __setDeclareSlackClient(() => slack);
+  __setRouterSlackClient(() => slack);
 });
-afterEach(() => {
+afterEach(async () => {
+  // Clear child rows so later files can delete their own incidents (FKs).
+  await new Promise((r) => setTimeout(r, 50));
+  for (const t of ["incident_resolution_requests", "incident_roles", "incident_messages", "incident_suggestions"]) {
+    await env.DB.prepare(`DELETE FROM ${t}`).run();
+  }
   __resetIncidentClientOverrides();
   __setJointResolveSlackClient(undefined);
   __setStakeholderSlackClient(undefined);
   __setDeclareSlackClient(undefined);
+  __setRouterSlackClient(undefined);
 });
+
+/** Click the "Request resolve" button on the plain-"resolve" prompt (#200). */
+async function clickConfirmResolve(channel: string, user: string, note?: string): Promise<void> {
+  const { handleSlackInteractivity } = await import("../src/slack/interactivity");
+  const { createExecutionContext, waitOnExecutionContext } = await import("cloudflare:test");
+  const prompt = [...slack.ephemeral].reverse().find((e) => e.channel === channel && e.user === user);
+  const value =
+    note ??
+    ((prompt?.blocks as { type: string; elements?: { action_id: string; value: string }[] }[] | undefined)
+      ?.flatMap((b) => b.elements ?? [])
+      .find((e) => e.action_id === "confirm_resolve_request")?.value ?? "");
+  const payload = { type: "block_actions", user: { id: user }, channel: { id: channel }, actions: [{ action_id: "confirm_resolve_request", value }] };
+  const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+  const ts = String(Math.floor(Date.now() / 1000));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.SLACK_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${ts}:${raw}`));
+  const sig = `v0=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  const req = new Request("https://example.com/slack/interactivity", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig },
+    body: raw,
+  });
+  const ctx = createExecutionContext();
+  await handleSlackInteractivity(req, env as any, ctx);
+  await waitOnExecutionContext(ctx);
+}
 
 function callbackEvent(event: Record<string, unknown>) {
   return { type: "event_callback", event } as Parameters<
@@ -67,10 +100,10 @@ describe("routeSlackEvent", () => {
   it("declares a new incident on a declare trigger and records the channel map", async () => {
     const res = await routeSlackEvent(
       callbackEvent({
-        type: "message",
+        type: "app_mention",
         channel: "C_ORIGIN",
         user: "U1",
-        text: "/incident declare Checkout is down",
+        text: "<@U_BOT> declare Checkout is down",
       }),
       env,
     );
@@ -89,7 +122,7 @@ describe("routeSlackEvent", () => {
 
   it("drops the punctuation after \"Declare:\" from the incident name", async () => {
     const declared = await routeSlackEvent(
-      callbackEvent({ type: "message", channel: "C_ORIGIN_COLON", user: "U1", text: "Declare: checkout slow" }),
+      callbackEvent({ type: "app_mention", channel: "C_ORIGIN_COLON", user: "U1", text: "<@U_BOT> Declare: checkout slow" }),
       env,
     );
     const row = await env.DB.prepare("SELECT name FROM incidents WHERE id = ?").bind(declared.incidentId).first<{ name: string }>();
@@ -99,10 +132,10 @@ describe("routeSlackEvent", () => {
   it("routes a subsequent message in the incident channel to its DO", async () => {
     const declared = await routeSlackEvent(
       callbackEvent({
-        type: "message",
+        type: "app_mention",
         channel: "C_ORIGIN2",
         user: "U1",
-        text: "declare Payments degraded",
+        text: "<@U_BOT> declare Payments degraded",
       }),
       env,
     );
@@ -125,10 +158,10 @@ describe("routeSlackEvent", () => {
   it("requests resolution on a resolve trigger, then a different person confirms", async () => {
     const declared = await routeSlackEvent(
       callbackEvent({
-        type: "message",
+        type: "app_mention",
         channel: "C_ORIGIN_RESOLVE",
         user: "U1",
-        text: "declare API latency spike",
+        text: "<@U_BOT> declare API latency spike",
       }),
       env,
     );
@@ -139,13 +172,15 @@ describe("routeSlackEvent", () => {
         type: "message",
         channel: incidentChannel,
         user: "U2",
-        text: "/incident resolve root cause was a bad deploy",
+        text: "ok let's resolve the incident: root cause was a bad deploy",
       }),
       env,
     );
 
-    // Joint sign-off: the trigger REQUESTS resolution (does not resolve yet).
-    expect(requested.action).toBe("resolve-requested");
+    // A plain message only prompts (#200); the click REQUESTS resolution.
+    expect(requested.action).toBe("confirm-prompted");
+    expect(await getResolutionRequest(env, declared.incidentId!)).toBeNull();
+    await clickConfirmResolve(incidentChannel, "U2");
     expect(requested.incidentId).toBe(declared.incidentId);
     const pending = await getResolutionRequest(env, declared.incidentId!);
     expect(pending?.requested_by).toBe("U2");
@@ -161,10 +196,10 @@ describe("routeSlackEvent", () => {
   it("refuses confirm by the same person who requested", async () => {
     const declared = await routeSlackEvent(
       callbackEvent({
-        type: "message",
+        type: "app_mention",
         channel: "C_ORIGIN_RESOLVE_SAME",
         user: "U1",
-        text: "declare Same-person guard",
+        text: "<@U_BOT> declare Same-person guard",
       }),
       env,
     );
@@ -173,10 +208,11 @@ describe("routeSlackEvent", () => {
         type: "message",
         channel: declared.channelId!,
         user: "U2",
-        text: "resolve",
+        text: "resolve incident",
       }),
       env,
     );
+    await clickConfirmResolve(declared.channelId!, "U2");
     const outcome = await confirmResolve(env, declared.incidentId!, "U2");
     expect(outcome).toEqual({ ok: false, reason: "same_person" });
   });
@@ -184,10 +220,10 @@ describe("routeSlackEvent", () => {
   it("treats a bare 'resolve' with no note as a resolve trigger (request)", async () => {
     const declared = await routeSlackEvent(
       callbackEvent({
-        type: "message",
+        type: "app_mention",
         channel: "C_ORIGIN_RESOLVE2",
         user: "U1",
-        text: "declare Cache stampede",
+        text: "<@U_BOT> declare Cache stampede",
       }),
       env,
     );
@@ -197,12 +233,15 @@ describe("routeSlackEvent", () => {
         type: "message",
         channel: declared.channelId!,
         user: "U2",
-        text: "resolve",
+        text: "resolve incident",
       }),
       env,
     );
 
-    expect(requested.action).toBe("resolve-requested");
+    expect(requested.action).toBe("confirm-prompted");
+    const prompt = slack.ephemeral.at(-1);
+    expect(prompt?.user).toBe("U2");
+    expect(JSON.stringify(prompt?.blocks)).toContain("confirm_resolve_request");
   });
 
   it("does not treat a resolve-like word in an unmapped channel as a trigger", async () => {
@@ -280,12 +319,12 @@ describe("routeSlackEvent", () => {
         api_app_id: "A_OURS",
         authorizations: [{ user_id: "U_OURBOT", is_bot: true }],
         event: {
-          type: "message",
+          type: "app_mention",
           channel: "C_PERSONA",
           user: "U_PERSONA",
           bot_id: "B_OTHER",
           app_id: "A_OTHER",
-          text: "declare Persona-declared incident",
+          text: "<@U_OURBOT> declare Persona-declared incident",
         },
       } as any,
       env,
@@ -296,10 +335,10 @@ describe("routeSlackEvent", () => {
   it("invites the declarer and posts a pointer in the source channel", async () => {
     const res = await routeSlackEvent(
       callbackEvent({
-        type: "message",
+        type: "app_mention",
         channel: "C_SOURCE",
         user: "U0DECLARER",
-        text: "declare Search is slow",
+        text: "<@U_BOT> declare Search is slow",
       }),
       env,
     );

@@ -6,7 +6,6 @@ import {
   commandRequest,
   declareIncident,
 } from "./incidents/commands";
-import { requestResolve } from "./incidents/jointResolve";
 import { publishHomeView } from "./stakeholders/service";
 import {
   buildIntentClassifier,
@@ -36,15 +35,15 @@ export function buildRouterSlack(env: Env): SlackClient {
 /**
  * Routes verified Slack events to the right Incident Durable Object.
  *
- *  - A DECLARE trigger (an app_mention or message whose text starts with
- *    `declare` / `/incident declare`) mints a NEW incident: a fresh DO named by
- *    a generated id, which creates its own Slack channel and arms its alarm.
- *    The channel->DO mapping is then recorded in D1 so later events in that
- *    channel find the same DO.
- *  - A RESOLVE trigger (a message whose text starts with `resolve` /
- *    `/incident resolve`) IN a mapped incident channel resolves that channel's
- *    incident: the DO posts a final update, marks status `resolved`, and stops
- *    its alarm loop. Any trailing text becomes the resolution note.
+ *  - A DECLARE trigger mints a NEW incident: a fresh DO named by a generated
+ *    id, which creates its own Slack channel and arms its alarm. The
+ *    channel->DO mapping is then recorded in D1 so later events in that channel
+ *    find the same DO. Only an explicit "@bot declare …" acts at once; a plain
+ *    message starting with `declare` gets an ephemeral confirm button first,
+ *    so chat like "declare victory" can't open an incident by accident (#200).
+ *  - A plain message starting with `resolve` IN a mapped incident channel gets
+ *    an ephemeral confirm button; the click REQUESTS resolution (joint
+ *    sign-off). An @-mention ("@bot resolve …") goes through the intent path.
  *  - Any other message event is routed to the DO that owns its channel (looked
  *    up in `incident_channels`); unmapped channels are ignored, except that an
  *    @-mention there gets a short "not an incident channel" reply (#148).
@@ -100,7 +99,6 @@ export function isBotEcho(envelope: SlackEventEnvelope, event: SlackEvent): bool
 }
 
 const DECLARE_RE = /^(?:\/incident\s+)?declare\b[\s:,.\-–—]*/i;
-const RESOLVE_RE = /^(?:\/incident\s+)?resolve\b\s*/i;
 
 export interface RouteResult {
   action:
@@ -108,6 +106,7 @@ export interface RouteResult {
     | "routed"
     | "resolved"
     | "resolve-requested"
+    | "confirm-prompted"
     | "mention-actioned"
     | "answered"
     | "home-published"
@@ -125,22 +124,37 @@ function parseDeclare(text: string): string {
   return name || "Unnamed incident";
 }
 
-/** Parse a resolve trigger's text into an optional resolution note. */
-function parseResolve(text: string): string | undefined {
-  const note = text.replace(RESOLVE_RE, "").trim();
+/** Drop a leading `<@BOT>` so "@bot declare …" parses like "declare …". */
+function stripMentionPrefix(text: string): string {
+  return text.replace(/^\s*<@[A-Z0-9_]+(?:\|[^>]*)?>[\s:,]*/i, "");
+}
+
+const INCIDENT_WORD = /\bincidents?\b/i;
+
+/**
+ * Chat inside an incident channel that talks about declaring an incident
+ * ("declare" AND "incident" anywhere). Only used to say "you're already in
+ * INC-n" (#200); outside incident channels plain chat is never acted on.
+ */
+export function isChatDeclare(text: string): boolean {
+  return /\bdeclare\b/i.test(text) && INCIDENT_WORD.test(text);
+}
+
+/** Chat that asks to resolve: "resolve(d)" AND "incident" anywhere (#200). */
+export function isChatResolve(text: string): boolean {
+  return /\bresolve[ds]?\b/i.test(text) && INCIDENT_WORD.test(text);
+}
+
+/** A resolve note from resolve chat: whatever follows "…resolve … incident", if anything. */
+export function parseChatResolve(text: string): string | undefined {
+  const m = text.match(/\bresolve[ds]?\b.*?\bincidents?\b[\s:,.\-–—]*(.*)$/is);
+  const note = (m?.[1] ?? "").trim();
   return note || undefined;
 }
 
-/** True for a message we should treat as a declare trigger. */
-function isDeclareTrigger(event: SlackEvent): boolean {
-  const t = (event.text ?? "").trimStart();
-  return DECLARE_RE.test(t);
-}
-
-/** True for a message we should treat as a resolve trigger. */
-function isResolveTrigger(event: SlackEvent): boolean {
-  const t = (event.text ?? "").trimStart();
-  return RESOLVE_RE.test(t);
+/** Ephemeral reply to a declare made inside an incident channel (#200). */
+export function alreadyInIncidentText(incidentId: string): string {
+  return `You're already in ${incidentId}'s channel, so I didn't open another incident. To declare a separate one, do it from a non-incident channel.`;
 }
 
 export async function routeSlackEvent(
@@ -170,8 +184,29 @@ export async function routeSlackEvent(
 
   const db = new D1Db(env.DB);
 
-  if (isDeclareTrigger(event)) {
-    const name = parseDeclare(event.text ?? "");
+  if (!event.channel) return { action: "ignored" };
+  const row = await db.get<{ do_id: string; incident_id: string }>(
+    "SELECT do_id, incident_id FROM incident_channels WHERE channel = ?",
+    [event.channel],
+  );
+
+  // Declaring from inside an incident channel makes no sense: you're already
+  // in one (#200). Say which, and where a separate incident is declared from.
+  const mentionText = event.type === "app_mention" ? stripMentionPrefix(event.text ?? "") : "";
+  const explicitDeclare = event.type === "app_mention" && DECLARE_RE.test(mentionText);
+  const chatDeclare = event.type === "message" && isChatDeclare(event.text ?? "");
+  if (row && (explicitDeclare || chatDeclare)) {
+    if (event.user) {
+      await buildRouterSlack(env)
+        .postEphemeral(event.channel, event.user, alreadyInIncidentText(row.incident_id))
+        .catch(() => {});
+    }
+    return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
+  }
+
+  // "@bot declare …" is explicit: declare at once.
+  if (explicitDeclare) {
+    const name = parseDeclare(mentionText);
     const { incidentId, channelId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
       declaredBy: event.user,
       sourceChannel: event.channel,
@@ -185,11 +220,6 @@ export async function routeSlackEvent(
   }
 
   // Ongoing message: route to the DO that owns this channel, if any.
-  if (!event.channel) return { action: "ignored" };
-  const row = await db.get<{ do_id: string; incident_id: string }>(
-    "SELECT do_id, incident_id FROM incident_channels WHERE channel = ?",
-    [event.channel],
-  );
   if (!row) {
     // A mention in a channel that isn't an incident channel (e.g. the shared
     // declare channel): say so instead of staying silent, which reads as
@@ -266,16 +296,11 @@ export async function routeSlackEvent(
   // A resolve trigger in the incident's own channel REQUESTS resolution: it
   // posts a Confirm button; a different person confirms to actually resolve
   // (joint sign-off). See jointResolve.ts.
-  if (isResolveTrigger(event)) {
-    const req = await requestResolve(
-      env,
-      row.incident_id,
-      event.channel,
-      event.user ?? "unknown",
-      parseResolve(event.text ?? ""),
-    );
-    if (!req) {
-      const { resolvedReply } = await import("./incidents/openGuard");
+  // Chat that mentions resolving the incident only asks (#200); the click
+  // requests resolve, and a different person still confirms (joint sign-off).
+  if (event.type === "message" && isChatResolve(event.text ?? "")) {
+    const { isIncidentResolved, resolvedReply } = await import("./incidents/openGuard");
+    if (await isIncidentResolved(env, row.incident_id)) {
       // A visible reply, not an ephemeral: responders who keep typing into a
       // closed incident's channel need to see it's closed (#157).
       await buildRouterSlack(env)
@@ -283,12 +308,12 @@ export async function routeSlackEvent(
         .catch(() => {});
       return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
     }
-    await auditSlack(env, event.user, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });
-    return {
-      action: "resolve-requested",
-      incidentId: row.incident_id,
-      channelId: event.channel,
-    };
+    if (event.user) {
+      const { resolvePrompt } = await import("./slack/confirmTriggers");
+      const p = resolvePrompt(row.incident_id, parseChatResolve(event.text ?? ""));
+      await buildRouterSlack(env).postEphemeralBlocks(event.channel, event.user, p.text, p.blocks).catch(() => {});
+      return { action: "confirm-prompted", incidentId: row.incident_id, channelId: event.channel };
+    }
   }
 
   await stub.fetch(
@@ -331,7 +356,7 @@ export async function openIncidentsAnswer(env: Env, db: D1Db): Promise<string> {
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const all = base ? ` All incidents: <${base}/incidents|Incidents>.` : "";
   if (open.length === 0) {
-    return `No incidents are open right now. To start one, post \`declare <what's wrong>\`.${all}`;
+    return `No incidents are open right now. To start one, run \`/incident declare <what's wrong>\` or mention me with \`declare <what's wrong>\`.${all}`;
   }
   const SHOWN = 10;
   const lines = open.slice(0, SHOWN).map((r) => {
@@ -377,7 +402,7 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
     // not a refusal: the open incidents, like the web Status page (#188).
     reply = `${who} ${await openIncidentsAnswer(env, db)}`;
   } else {
-    reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one by posting \`declare <what's wrong>\`.`;
+    reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one with \`/incident declare <what's wrong>\`.`;
   }
   await buildRouterSlack(env).postMessage(channel, reply).catch(() => {});
   return { action: "answered", incidentId: target ? incidentId : undefined, channelId: channel, intent: "outside-incident" };
