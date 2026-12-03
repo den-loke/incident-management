@@ -23,6 +23,32 @@ export async function markDrill(env: Env, incidentId: string): Promise<void> {
   await new D1Db(env.DB).run("UPDATE incidents SET is_drill = 1 WHERE id = ?", [incidentId]);
 }
 
+export interface KeepResult {
+  kept: number;
+  keep_until: string;
+  unknown_ids: string[];
+  non_drill_ids: string[];
+}
+
+/** Retain only drill incidents, resetting expiry from the request time in UTC. */
+export async function keepDrills(env: Env, ids: string[], days = 7): Promise<KeepResult> {
+  if (!Number.isInteger(days) || days < 1 || days > 30) throw new RangeError("days must be an integer from 1 to 30");
+  const keep_until = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+  const db = new D1Db(env.DB);
+  const result: KeepResult = { kept: 0, keep_until, unknown_ids: [], non_drill_ids: [] };
+  for (const id of new Set(ids)) {
+    const row = await db.get<{ is_drill: number }>("SELECT is_drill FROM incidents WHERE id = ?", [id]);
+    if (!row) result.unknown_ids.push(id);
+    else if (row.is_drill !== 1) result.non_drill_ids.push(id);
+    else {
+      const updated = await env.DB.prepare("UPDATE incidents SET keep_until = ? WHERE id = ? AND is_drill = 1")
+        .bind(keep_until, id).run();
+      result.kept += updated.meta.changes;
+    }
+  }
+  return result;
+}
+
 /** Tables keyed by incident_id, deleted before the incident row itself. */
 const CHILD_TABLES = [
   "incident_updates",
@@ -41,13 +67,17 @@ export interface PurgeResult {
 }
 
 /**
- * Archive every drill's Slack channel (best-effort) and delete all drill rows.
+ * Archive eligible drills' Slack channels (best-effort) and delete their rows.
+ * Purge-all skips future keeps; explicit ids override retention for early cleanup.
  * Real incidents are never touched: every delete is scoped to drill ids.
  */
 export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string[]): Promise<PurgeResult> {
   const db = new D1Db(env.DB);
-  const all = await db.all<{ id: string }>("SELECT id FROM incidents WHERE is_drill = 1");
-  // onlyIds narrows the purge (tests share one D1 and must not purge each other's drills).
+  const all = await db.all<{ id: string }>(
+    `SELECT id FROM incidents WHERE is_drill = 1${onlyIds ? "" : " AND (keep_until IS NULL OR keep_until <= ?)"}`,
+    onlyIds ? [] : [new Date(Date.now()).toISOString()],
+  );
+  // Explicit ids narrow the purge and bypass keep_until (including an empty list).
   const drills = onlyIds ? all.filter((d) => onlyIds.includes(d.id)) : all;
   const result: PurgeResult = { incidents: 0, channels_archived: 0, channels_failed: 0 };
   for (const { id } of drills) {

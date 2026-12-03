@@ -75,15 +75,45 @@ cloud session that already holds the persona tokens and secrets. Nothing runs
 in GitHub Actions: this repo is public, so Slack and worker secrets stay out of
 its settings.
 
-1. `npm run e2e:nightly`. It purges earlier drills first, so tonight's incidents
-   stay around for whoever reads the report, then runs every scenario and
-   retries a failure once. A pass on the retry is reported as flaky, not filed.
+1. `npm run e2e:nightly`. Its `--purge-before` purges earlier unkept/expired
+   drills first, leaving future keeps in place, then runs every scenario and
+   retries a failure once. Passing scenarios are cleaned up at the end; failed
+   scenarios remain for inspection. A pass on retry is reported as flaky, not filed.
 2. `node scripts/e2e/file-issues.ts <report.json> --report-url <link>` files
    each real failure as an `e2e` issue titled `E2E failure: <scenario id>`. The
    issue has the steps, expected vs actual, and web and Slack links for the
    incidents. If that issue is already open, it adds a comment instead of a
    duplicate. `--dry-run` prints what it would file.
 3. The report is kept with the factory's project files.
+
+## Keeping a drill for inspection
+
+Exploratory runs can retain selected drill incidents across nightly cleanup with
+`keepDrills(cfg, ids, days?)` from `scripts/e2e/app.ts`:
+
+```ts
+import { keepDrills } from "./app.ts";
+
+await keepDrills(cfg, ["INC-123", "INC-124"]); // seven days from now (UTC)
+await keepDrills(cfg, ["INC-123"], 14);        // reset expiry to fourteen days from now
+```
+
+The helper calls `POST /api/practice/drills/keep` with
+`{"ids":["INC-123"],"days":7}` using the same practice bearer token. This route
+is disabled outside the test deployment. `days` defaults to 7 and must be an
+integer from 1–30. Repeating a request resets (rather than extends) expiry.
+The response includes `kept`, the ISO UTC `keep_until`, `unknown_ids`, and
+`non_drill_ids`; duplicate IDs count once, and real incidents are never changed.
+An empty ID list is a no-op; malformed IDs/days return HTTP 400.
+
+No-ID purge (including nightly `--purge-before` and `--purge`) skips drills whose
+`keep_until` is in the future. Null, expired, and exactly-now keeps are purged
+normally. Explicit-ID `purgeDrills(cfg, ids)` still removes kept drills early,
+so a scenario that retains its drills must also opt out of the runner's default
+passing-scenario cleanup using `--keep`. That flag alone only skips end-of-run
+cleanup; call `keepDrills` to protect drills from subsequent nightly runs.
+Slack channels are left intact while the drill is kept. The nullable
+`incidents.keep_until` column requires migration `0026_incident_keep_until.sql`.
 
 ## Adding a scenario
 
