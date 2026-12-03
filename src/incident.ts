@@ -12,6 +12,7 @@ import type { IncidentSeverity, RoutingPath } from "./status/types";
 import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
+import { neutralizeBroadcasts } from "./slack/escape";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
@@ -141,6 +142,8 @@ export class Incident implements DurableObject {
     channelId: string,
     text: string,
   ): Promise<void> {
+    // Bodies are typed by people (Slack, web) or agents (MCP): defuse broadcasts.
+    text = neutralizeBroadcasts(text);
     await slack.postMessage(channelId, text);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
   }

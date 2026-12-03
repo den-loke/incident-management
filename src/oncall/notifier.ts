@@ -13,6 +13,7 @@ import type { TwilioClient } from "../clients/twilio";
 import { RestTwilioClient } from "../clients/twilio";
 import type { AlertRow } from "./alerts";
 import type { Responder } from "./rotation";
+import { escapeMrkdwn } from "../slack/escape";
 
 // Test seam (same pattern as the other on-call/Slack modules).
 let slackOverride: ((env: Env) => SlackClient) | undefined;
@@ -91,7 +92,7 @@ function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] 
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${mention} :rotating_light: *Alert${sev}* — ${alert.title}\n${alert.body ?? ""}\n_Escalation level ${level}. React ✅ or click Ack to acknowledge._`,
+        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alert.body ?? "")}\n_Escalation level ${level}. React ✅ or click Ack to acknowledge._`,
       },
     },
     {
@@ -136,7 +137,7 @@ export async function pageViaSlack(
   try {
     ts = await slack.postBlocks(
       channel,
-      `Alert: ${alert.title} (level ${level})`,
+      `Alert: ${escapeMrkdwn(alert.title)} (level ${level})`,
       pageBlocks(alert, level, `${mention}${managerPing}`),
     );
   } catch {
@@ -253,7 +254,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${alert.title}\n${alert.body ?? ""}\n_Routed external: not paging on-call. Create an incident if we need to communicate._`,
+        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alert.body ?? "")}\n_Routed external: not paging on-call. Create an incident if we need to communicate._`,
       },
     },
     {
@@ -269,7 +270,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
     },
   ];
   try {
-    await slack.postBlocks(channel, `Upstream alert: ${alert.title}`, blocks);
+    await slack.postBlocks(channel, `Upstream alert: ${escapeMrkdwn(alert.title)}`, blocks);
   } catch {
     /* non-fatal */
   }
