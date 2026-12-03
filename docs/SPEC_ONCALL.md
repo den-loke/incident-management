@@ -196,11 +196,14 @@ source is uniform, only the entry point differs.
   with this key" in one statement, so duplicate deliveries arriving together (webhook
   retries) open one alert and page once.
 - **After promotion**: while the incident an alert was promoted to is open, a re-fire
-  of the same `dedup_key` posts a line in the incident channel instead of opening a new
-  alert (no page), and a recovery posts a "recovered" line there too.
+  of the same `dedup_key` posts a line in the incident channel (whether the alert is
+  still open or had recovered) instead of paging again, and a recovery posts a
+  "recovered" line there too.
 - **Recovery in Slack**: every Slack message carrying an alert's buttons is recorded
   (`oncall_alert_messages`) and rewritten to "Recovered at …" with the buttons removed
-  on recovery. A late Create incident click on a recovered, unpromoted alert gets an
+  on recovery; a promoted alert's page says "Handled in #inc-n (INC-n)" instead of
+  prompting a new declare. An ack rewrites the page to "Acked by @x" (Ack button gone),
+  and a promotion rewrites it to link the incident (Create incident gone). A late Create incident click on a recovered, unpromoted alert gets an
   ephemeral "already recovered" hint instead of an incident.
 - **Optional AI attribute extraction** (deferred, behind the existing `Summarizer`
   abstraction): later, derive a cleaner title/severity from a noisy payload. Not v1.

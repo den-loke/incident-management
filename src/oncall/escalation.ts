@@ -14,7 +14,7 @@ import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
 import { getAlert } from "./alerts";
 import { whoIsOnCall, nextResponder, type Responder } from "./rotation";
-import { pageAlert, notifyPromotion, recordAlertMessage } from "./notifier";
+import { pageAlert, notifyPromotion, recordAlertMessage, refreshAlertMessages } from "./notifier";
 
 const DEFAULT_ACK_TIMEOUT_MIN = 10;
 const MAX_LEVEL = 2;
@@ -203,6 +203,10 @@ export async function promoteAlertToIncident(
   }
   await db.run("UPDATE oncall_alerts SET incident_id = ? WHERE id = ?", [incidentId, alertId]);
 
+  // Rewrite the page itself: link the incident, drop Create incident (#185).
+  const linked = await getAlert(env, alertId);
+  if (linked) await refreshAlertMessages(env, linked, await latestAck(db, alertId));
+
   // Post the incident channel link back into the paging channel so responders
   // watching the alert can jump straight into the incident. (§5)
   if (pagingChannel && pagingChannel !== channelId) {
@@ -264,7 +268,20 @@ export async function ackAlert(
     [nowIso(), userId, alertId, top.level],
   );
   await db.run("UPDATE oncall_alerts SET status = 'ack' WHERE id = ? AND status = 'firing'", [alertId]);
+
+  // Show the ack on the page itself so nobody else acks it again (#185).
+  const alert = await getAlert(env, alertId);
+  if (alert) await refreshAlertMessages(env, alert, await latestAck(db, alertId));
   return { result: "acked", alertId };
+}
+
+/** The most recent ack recorded on an alert's ladder, if any. */
+async function latestAck(db: D1Db, alertId: string): Promise<{ by: string; at: string } | null> {
+  const row = await db.get<{ acked_by: string | null; acked_at: string | null }>(
+    "SELECT acked_by, acked_at FROM oncall_escalations WHERE alert_id = ? AND acked_at IS NOT NULL ORDER BY acked_at DESC LIMIT 1",
+    [alertId],
+  );
+  return row?.acked_at ? { by: row.acked_by ?? "someone", at: row.acked_at } : null;
 }
 
 /**
