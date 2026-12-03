@@ -78,6 +78,8 @@ export interface Incident {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  /** 1 for E2E/practice drills: listed apart from real incidents, never on the status overview. */
+  is_drill?: number;
   created_at: string;
   resolved_at: string | null;
   identified_at: string | null;

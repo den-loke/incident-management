@@ -46,8 +46,10 @@ function Group({ title, items }: { title: string; items: Incident[] }) {
 }
 
 export function IncidentsListPage({ data }: { data: StatusResponse }) {
-  const active = data.incidents.filter((i) => i.status !== "resolved");
-  const resolved = data.incidents.filter((i) => i.status === "resolved");
+  const real = data.incidents.filter((i) => !i.is_drill);
+  const drills = data.incidents.filter((i) => i.is_drill);
+  const active = real.filter((i) => i.status !== "resolved");
+  const resolved = real.filter((i) => i.status === "resolved");
   return (
     <div className="space-y-8">
       <h1 className="text-xl font-semibold tracking-tight">Incidents</h1>
@@ -57,6 +59,7 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
         <>
           <Group title="Active" items={active} />
           <Group title="Resolved" items={resolved} />
+          <Group title="Drills (E2E and practice)" items={drills} />
         </>
       )}
     </div>

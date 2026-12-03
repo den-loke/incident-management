@@ -157,7 +157,11 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
   // incidents are never touched. Audited as practice:cleanup.
   if (isPurge) {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-    const result = await purgeDrills(env, buildSlack(env));
+    // Optional {"ids": [...]} narrows the purge to those drills (the E2E runner
+    // cleans up after each passing scenario). Non-drill ids are ignored.
+    const body = request.headers.get("content-type")?.includes("json") ? await readBody(request) : null;
+    const ids = Array.isArray(body?.ids) ? body.ids.filter((x): x is string => typeof x === "string") : undefined;
+    const result = await purgeDrills(env, buildSlack(env), ids);
     await recordAudit(env, {
       actor: "practice:cleanup",
       action: "drills.purge",

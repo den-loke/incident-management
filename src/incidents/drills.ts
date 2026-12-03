@@ -11,7 +11,7 @@ import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 
-const DRILL_PREFIX = /^\s*\[(e2e|drill)\]/i;
+const DRILL_PREFIX = /^\s*\[(e2e|drill|test)\]/i;
 
 /** True when a declared name marks the incident as a drill. */
 export function isDrillName(name: string): boolean {

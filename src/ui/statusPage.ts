@@ -48,11 +48,13 @@ export async function loadStatus(
   const components = await sink.listComponents();
 
   // Recent incidents: unresolved first, then most-recent resolved.
-  const incidents = await db.all<Incident>(
-    `SELECT * FROM incidents
-       ORDER BY (status != 'resolved') DESC, COALESCE(resolved_at, created_at) DESC
-       LIMIT 25`,
-  );
+  // Real and drill incidents are fetched separately so a burst of E2E drills
+  // can never push real incidents off the page. The UI lists drills apart.
+  const order = "ORDER BY (status != 'resolved') DESC, COALESCE(resolved_at, created_at) DESC";
+  const incidents = [
+    ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 0 ${order} LIMIT 25`)),
+    ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 1 ${order} LIMIT 10`)),
+  ];
   const views: IncidentView[] = [];
   const roleStore = new RoleStore(db);
   for (const inc of incidents) {
