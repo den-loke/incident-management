@@ -142,13 +142,16 @@ describe("MCP live-response tools", () => {
 
   it.each(["sev1", "sev2", "sev3"])("set_severity accepts %s and audits the token identity", async (severity) => {
     const id = await raise();
+    const before = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first<{ severity: string }>();
     const r = await call("set_severity", { incident_id: id, severity, actor: "human-spoof" });
     expect(r.isError).toBe(false);
     expect(JSON.parse(r.content[0].text)).toEqual({ incident_id: id, severity });
     expect(await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first()).toEqual({ severity });
     const row = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY rowid DESC").bind(id)
       .first<{ body: string }>();
-    expect(row!.body).toContain("Severity set to");
+    // Setting the severity it already has is a no-op: no timeline entry.
+    if (before?.severity !== severity) expect(row!.body).toContain("Severity set to");
+    else expect(row?.body ?? "").not.toContain("Severity set to");
     const a = await audit(id, "incident.severity.set");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
     expect(JSON.parse(a!.detail)).toEqual({ severity });

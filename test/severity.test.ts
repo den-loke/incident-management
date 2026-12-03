@@ -65,7 +65,7 @@ describe("incident severity", () => {
   it("setSeverity changes it and records a timeline event", async () => {
     const { incidentId } = await declare("Bump me");
     const ok = await setSeverity(env as any, incidentId, "sev1");
-    expect(ok).toBe(true);
+    expect(ok).toBe("changed");
 
     const row = await new D1Db(env.DB).get<{ severity: string }>(
       "SELECT severity FROM incidents WHERE id = ?",
@@ -80,8 +80,26 @@ describe("incident severity", () => {
     expect(upd?.body).toContain("Severity set to");
   });
 
-  it("setSeverity returns false for an unknown incident", async () => {
-    expect(await setSeverity(env as any, "nope", "sev1")).toBe(false);
+  it("setSeverity returns not_found for an unknown incident", async () => {
+    expect(await setSeverity(env as any, "nope", "sev1")).toBe("not_found");
+  });
+
+  it("setSeverity to the same severity is a no-op (no timeline entry)", async () => {
+    const { incidentId } = await declare("Same again");
+    await setSeverity(env as any, incidentId, "sev1");
+    const count = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?").bind(incidentId).first<{ n: number }>())!.n;
+    const before = await count();
+    expect(await setSeverity(env as any, incidentId, "sev1")).toBe("unchanged");
+    expect(await count()).toBe(before);
+  });
+
+  it("setSeverity refuses a resolved incident and leaves its record alone", async () => {
+    const { incidentId } = await declare("Closed one");
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    expect(await setSeverity(env as any, incidentId, "sev1")).toBe("resolved");
+    const row = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(incidentId).first<{ severity: string }>();
+    expect(row?.severity).not.toBe("sev1");
   });
 
   it("PUT /severity validates and gates", async () => {

@@ -150,33 +150,14 @@ export async function declareIncident(
   return { incidentId, channelId };
 }
 
-/** Append an explicit update to an incident (optionally advancing its status). */
-export async function postIncidentUpdate(
-  env: Env,
-  incidentId: string,
-  body: string,
-  status?: IncidentStatus,
-): Promise<void> {
-  const stub = stubForIncident(env, incidentId);
-  await stub.fetch(commandRequest({ cmd: "postUpdate", body, status }));
-  // If the status advanced, refresh the pinned dashboard so it reflects it.
-  if (status) {
-    try {
-      const { refreshDashboard } = await import("./dashboard");
-      await refreshDashboard(env, incidentId);
-    } catch {
-      /* non-fatal */
-    }
-  }
-}
-
 /**
- * Agent path: append an update only if the incident is still open. The check
- * and the write are serialized with resolve inside the incident's DO, so a
- * concurrent human resolve can't be undone or followed by a late update.
- * Returns false (with no side effects) when the incident is resolved.
+ * Append an explicit update to an incident (optionally advancing its status),
+ * only while it is open. The check and the write are serialized with resolve
+ * inside the incident's DO, so a late update can't reopen or edit a resolved
+ * incident. Returns false (with no side effects) when the incident is resolved.
+ * Every human and agent path goes through here.
  */
-export async function postIncidentUpdateIfOpen(
+export async function postIncidentUpdate(
   env: Env,
   incidentId: string,
   body: string,
@@ -198,6 +179,9 @@ export async function postIncidentUpdateIfOpen(
 }
 
 /** Agent path: change severity only if the incident is still open (serialized with resolve). */
+/** Alias kept for the agent (MCP) path. */
+export const postIncidentUpdateIfOpen = postIncidentUpdate;
+
 export async function setSeverityIfOpen(
   env: Env,
   incidentId: string,
@@ -225,7 +209,10 @@ export async function resolveIncident(
   body?: string,
 ): Promise<void> {
   const stub = stubForIncident(env, incidentId);
-  await stub.fetch(commandRequest({ cmd: "resolve", body }));
+  const res = await stub.fetch(commandRequest({ cmd: "resolve", body }));
+  const out = (await res.json().catch(() => ({}))) as { already?: boolean };
+  // Already resolved (a duplicate confirm): the first resolve did the follow-up work.
+  if (out.already) return;
 
   // Refresh the pinned dashboard: it now shows Resolved and drops the buttons.
   try {

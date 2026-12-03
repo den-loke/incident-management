@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/form";
 import * as api from "@/lib/api";
+import { uname } from "@/lib/utils";
 import { INCIDENT_LABEL, type IncidentStatus } from "@/types";
 
 const OPEN_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
@@ -112,11 +113,13 @@ export function IncidentActions({
   severity,
   pending,
   onDone,
+  names,
 }: {
   incidentId: string;
   severity: string;
   pending: { requested_by: string; note: string | null } | null;
   onDone: () => void;
+  names?: Record<string, string>;
 }) {
   const [mode, setMode] = useState<null | "update" | "resolve">(null);
   const [body, setBody] = useState("");
@@ -191,7 +194,7 @@ export function IncidentActions({
         {pending ? (
           <>
             <span className="text-xs text-muted-foreground">
-              Resolve requested by @{pending.requested_by} — a different person confirms.
+              Resolve requested by {uname(pending.requested_by.replace(/^web:/, ""), names)} — a different person confirms.
             </span>
             <Button size="sm" onClick={confirm} disabled={busy}>
               {busy ? "Confirming…" : "Confirm resolve"}

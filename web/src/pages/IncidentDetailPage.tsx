@@ -333,6 +333,7 @@ export function IncidentDetailPage({
                           : null
                       }
                       onDone={onChange}
+                      names={data.user_names}
                     />
                   </CardContent>
                 </Card>

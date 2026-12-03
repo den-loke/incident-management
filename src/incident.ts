@@ -222,8 +222,9 @@ export class Incident implements DurableObject {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             const incidentId = await this.requireIncidentId();
             const { setSeverity } = await import("./incidents/severity");
-            const found = await setSeverity(this.env, incidentId, severity);
-            return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
+            const outcome = await setSeverity(this.env, incidentId, severity);
+            if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
+            return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
           }),
         );
       }
@@ -362,7 +363,10 @@ export class Incident implements DurableObject {
   }
 
   /** Resolve the incident, post a final update, and stop the alarm loop. */
-  private async resolve(body?: string): Promise<{ ok: true }> {
+  private async resolve(body?: string): Promise<{ ok: true; already?: true }> {
+    // Idempotent: a second resolve (a duplicate confirm, a retry) must not post
+    // "Incident resolved" again or add another Resolved timeline entry.
+    if (await this.isResolved()) return { ok: true, already: true };
     const incidentId = await this.requireIncidentId();
     const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
 

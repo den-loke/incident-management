@@ -228,13 +228,20 @@ export async function routeSlackEvent(
   // posts a Confirm button; a different person confirms to actually resolve
   // (joint sign-off). See jointResolve.ts.
   if (isResolveTrigger(event)) {
-    await requestResolve(
+    const req = await requestResolve(
       env,
       row.incident_id,
       event.channel,
       event.user ?? "unknown",
       parseResolve(event.text ?? ""),
     );
+    if (!req) {
+      const { resolvedNotice } = await import("./incidents/openGuard");
+      if (event.user) {
+        await buildRouterSlack(env).postEphemeral(event.channel, event.user, resolvedNotice(row.incident_id)).catch(() => {});
+      }
+      return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
+    }
     await auditSlack(env, event.user, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });
     return {
       action: "resolve-requested",

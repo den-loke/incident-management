@@ -74,7 +74,9 @@ function collectUserIds(payload: unknown): string[] {
   const re = /^[UW][A-Z0-9]{6,}$/;
   const walk = (v: unknown): void => {
     if (typeof v === "string") {
-      if (re.test(v)) ids.add(v);
+      // `web:U…` is the same person acting from the dashboard.
+      const id = v.replace(/^web:/, "");
+      if (re.test(id)) ids.add(id);
     } else if (Array.isArray(v)) {
       for (const x of v) walk(x);
     } else if (v && typeof v === "object") {
@@ -600,8 +602,9 @@ export default {
       if (!isIncidentSeverity(body?.severity)) {
         return json({ error: "invalid_severity" }, 400);
       }
-      const ok = await setSeverity(env, decodeURIComponent(severityMatch[1]), body.severity, session.user_id);
-      if (ok) {
+      const outcome = await setSeverity(env, decodeURIComponent(severityMatch[1]), body.severity, session.user_id);
+      if (outcome === "resolved") return json({ error: "resolved" }, 409);
+      if (outcome === "changed") {
         await recordAudit(env, {
           actor: `web:${session.user_id}`,
           action: "incident.severity.set",
@@ -610,7 +613,7 @@ export default {
           detail: { severity: body.severity },
         });
       }
-      return ok ? json({ ok: true }) : json({ error: "not_found" }, 404);
+      return outcome === "not_found" ? json({ error: "not_found" }, 404) : json({ ok: true });
     }
 
     const updateMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/updates$/);
@@ -621,7 +624,9 @@ export default {
       const text = typeof body?.body === "string" ? body.body.trim() : "";
       if (!text) return json({ error: "body_required" }, 400);
       const status = isIncidentStatus(body?.status) ? body.status : undefined;
-      await postIncidentUpdate(env, decodeURIComponent(updateMatch[1]), text, status);
+      if (!(await postIncidentUpdate(env, decodeURIComponent(updateMatch[1]), text, status))) {
+        return json({ error: "resolved" }, 409);
+      }
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.update.post",
@@ -648,6 +653,7 @@ export default {
         `web:${session.user_id}`,
         note,
       );
+      if (!req) return json({ error: "resolved" }, 409);
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.resolve.request",
