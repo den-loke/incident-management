@@ -2,10 +2,10 @@
 //
 //   node scripts/e2e/run.ts                 # all scenarios
 //   node scripts/e2e/run.ts --only sev1-lifecycle,slash-update
-//   node scripts/e2e/run.ts --purge         # purge ALL drill incidents afterwards, failed ones too
+//   node scripts/e2e/run.ts --purge         # purge unkept/expired drills afterwards, failed ones too
 //   node scripts/e2e/run.ts --keep          # keep this run's incidents (by default a passing
 //                                           # scenario's incidents are purged when the run ends)
-//   node scripts/e2e/run.ts --purge-before  # purge earlier drills first (nightly: keeps tonight's for inspection)
+//   node scripts/e2e/run.ts --purge-before  # purge earlier unkept/expired drills first (nightly)
 //   node scripts/e2e/run.ts --retry         # retry a failure once; a pass on retry is "flaky"
 //
 // Writes <reportDir>/<runId>.md and .json, and exits 1 if any scenario failed.
@@ -110,7 +110,8 @@ async function main() {
 
   // Clean up after ourselves: a passing scenario's drills (and their Slack
   // channels) go now. A failing scenario's stay for whoever reads the report;
-  // the next nightly run's --purge-before clears them.
+  // the next nightly run's --purge-before clears them unless retained via keepDrills.
+  // --keep skips this explicit-id cleanup; persistent keeps also need keepDrills.
   if (process.argv.includes("--purge")) {
     console.log("purge:", JSON.stringify(await purgeDrills(cfg)));
   } else if (!process.argv.includes("--keep")) {

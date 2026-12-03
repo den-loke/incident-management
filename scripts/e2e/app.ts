@@ -78,8 +78,24 @@ export async function getIncident(cfg: E2EConfig, id: string): Promise<PracticeI
   return (await res.json()) as PracticeIncident;
 }
 
+/** Retain selected drills across nightly purges (default 7 days, maximum 30). */
+export async function keepDrills(
+  cfg: E2EConfig,
+  ids: string[],
+  days = 7,
+): Promise<{ kept: number; keep_until: string; unknown_ids: string[]; non_drill_ids: string[] }> {
+  const res = await fetch(`${cfg.baseUrl}/api/practice/drills/keep`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${cfg.practiceToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ ids, days }),
+  });
+  if (!res.ok) throw new Error(`keep drills: HTTP ${res.status} ${await res.text()}`);
+  return res.json() as ReturnType<typeof keepDrills>;
+}
+
 /**
- * Purge drill incidents: all of them, or only `ids`. Retries a failed purge:
+ * Purge drill incidents: all unkept/expired drills, or only `ids` (even if kept).
+ * Retries a failed purge:
  * a drill resolved seconds ago may still be getting rows written by post-resolve
  * background work (post-mortem draft, publish suggestion), which can make the
  * first delete fail. The server-side purge is atomic, so a retry is safe.

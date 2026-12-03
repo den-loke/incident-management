@@ -25,7 +25,7 @@ import { getIncidentDetail } from "../incidents/read";
 import { listIncidentMessages, recordIncidentMessage } from "../incidents/messages";
 import { confirmResolve, getResolutionRequest, requestResolve } from "../incidents/jointResolve";
 import { recordAudit } from "../audit/log";
-import { markDrill, purgeDrills } from "../incidents/drills";
+import { keepDrills, markDrill, purgeDrills } from "../incidents/drills";
 import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -137,6 +137,7 @@ async function incidentChannel(env: Env, incidentId: string): Promise<string | n
 
 const PREFIX = "/api/practice/incidents";
 const PURGE_PATH = "/api/practice/drills/purge";
+const KEEP_PATH = "/api/practice/drills/keep";
 const PARTNER_PATH = "/api/practice/partners/status";
 const PARTNER_INDICATORS = ["none", "minor", "major", "critical"];
 
@@ -146,15 +147,41 @@ const PARTNER_INDICATORS = ["none", "minor", "major", "critical"];
  */
 export async function handlePracticeRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
   const isPurge = url.pathname === PURGE_PATH;
+  const isKeep = url.pathname === KEEP_PATH;
   const isPartner = url.pathname === PARTNER_PATH;
-  if (!isPurge && !isPartner && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
+  if (!isPurge && !isKeep && !isPartner && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
 
   const gate = practiceGate(env, request.headers);
   if (!gate.ok) return json({ error: gate.error }, gate.status);
 
-  // POST /api/practice/drills/purge — archive drill channels and delete every
-  // drill incident (practice-API declares and "[E2E]"/"[DRILL]" names). Real
-  // incidents are never touched. Audited as practice:cleanup.
+  // POST /api/practice/drills/keep — preserve selected drills across nightly
+  // purge-all. Unknown/non-drill ids are reported without changing real incidents.
+  if (isKeep) {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readBody(request);
+    if (!Array.isArray(body?.ids) || !body.ids.every((id) => typeof id === "string" && id.trim().length > 0)) {
+      return json({ error: "ids must be an array of non-empty strings" }, 400);
+    }
+    const days = body.days === undefined ? 7 : body.days;
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 30) {
+      return json({ error: "days must be an integer from 1 to 30" }, 400);
+    }
+    const result = await keepDrills(env, body.ids as string[], days);
+    await recordAudit(env, {
+      actor: "practice:cleanup",
+      action: "drills.keep",
+      target_type: "incident",
+      target_id: "drills",
+      source: "system",
+      detail: { ids: [...new Set(body.ids)], ...result },
+    });
+    return json(result);
+  }
+
+  // POST /api/practice/drills/purge — archive channels and delete eligible drills
+  // (practice-API declares and "[E2E]"/"[DRILL]" names). Purge-all skips future
+  // keeps; explicit ids override retention. Real incidents are never touched.
+  // Audited as practice:cleanup.
   if (isPurge) {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
     // Optional {"ids": [...]} narrows the purge to those drills (the E2E runner
