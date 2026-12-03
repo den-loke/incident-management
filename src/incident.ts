@@ -13,6 +13,7 @@ import type { IncidentSeverity, RoutingPath } from "./status/types";
 import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
+import { scaledDurationMs } from "./timeScale";
 import { neutralizeBroadcasts } from "./slack/escape";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
@@ -227,7 +228,7 @@ export class Incident implements DurableObject {
       [KEY.lastMessageCount]: 0,
     });
 
-    await this.state.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
 
     return { incidentId: incident.id, channelId };
   }
@@ -343,7 +344,7 @@ export class Incident implements DurableObject {
     }
 
     // Reschedule while the incident remains open.
-    await this.state.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
   }
 
   private async requireIncidentId(): Promise<string> {

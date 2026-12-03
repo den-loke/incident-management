@@ -236,9 +236,26 @@ test, not the backbone.
 | `TEAM_ENGINEERING_USERGROUP` / `TEAM_SUPPORT_USERGROUP` | Slack usergroup ids linked as the Engineering / Customer Support response teams; membership managed in Slack, resolved via `usergroups.users.list` (needs the `usergroups:read` bot scope); unset or deactivated (`no_such_subteam`, e.g. Slack free plan) = falls back to the app-managed list on the Teams page | ⬜ optional |
 | `TEAM_STAKEHOLDERS_USERGROUP` | Slack usergroup id linked as the Stakeholders team; its members are auto-invited to every new incident channel (unioned with the Home-tab opt-in list); unset = only opt-ins invited | ⬜ optional |
 | MCP agent tokens | Managed on the web **MCP agents** page. Only Engineering team members can create or revoke them. Individual credentials are SHA-256 hashed in D1, shown only on creation, and immediately revocable. A token only works while its creator is still on the Engineering team. `POST /mcp` is disabled until a token exists. Replaces the old shared `MCP_TOKEN` secret. | ✅ managed in app |
-| `DEPLOYMENT_ENV` | Deployment marker var: `test` or `production` (set per env in `wrangler.jsonc`). The practice API only runs when it is exactly `test` | ✅ var |
+| `DEPLOYMENT_ENV` | Deployment marker var: `test` or `production` (set per env in `wrangler.jsonc`). Only exact `test` permits the practice API and time compression; unset = both disabled | ✅ var |
 | `PRACTICE_API_TOKEN` | Bearer token for the practice API at `/api/practice/*`. Set as a secret on the **test** env only, never production; unset = practice API disabled | ⬜ test env only |
 | `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod | ⬜ (E2E only) |
+| `TIME_SCALE` | Test-only response-timer divisor, default 1; configured as `60` in `env.test` only | ⬜ (test only) |
+
+**Test time compression:** `src/timeScale.ts` divides the incident DO update-alarm
+interval, SEV1/2/3 stale-update thresholds and repeat-reminder cooldowns, and the
+configured on-call acknowledgement timeout by `TIME_SCALE`. Only
+`DEPLOYMENT_ENV=test` enables it; missing/unknown/non-test environments force
+scale 1 even if `TIME_SCALE=60`. Missing, non-finite or values below 1 also use 1.
+This guard is independent of `AUTH_MODE`, URLs and request parameters.
+
+At scale 60, the update alarm is due after ~15 seconds, SEV1/2 reminders become
+eligible after 15 seconds, SEV3 after 60 seconds, and the default 10-minute on-call
+ack timeout after 10 seconds. Reminder/escalation delivery is still driven by the
+unchanged once-per-minute cron: the next sweep can add roughly another minute,
+plus scheduler jitter. No sub-minute scheduler is added. Real timestamps, rotation
+and maintenance calendars, partner polling and unrelated timeouts are unchanged.
+Reminder text and escalation-path displays retain their configured (unscaled)
+policy durations; elapsed ages and stored timestamps remain real wall-clock time.
 
 ---
 

@@ -13,6 +13,8 @@ export interface Env {
   ASSETS?: Fetcher;
 
   // --- Secrets / vars (per-deployment) ---
+  DEPLOYMENT_ENV?: string; // explicit Wrangler environment; only "test" permits scaling or practice API
+  TIME_SCALE?: string; // response-timer divisor >= 1; ignored outside test, default 1
   SLACK_TEAM_ID: string; // the one workspace this install serves
   SLACK_BOT_TOKEN: string; // outbound Web API
   SLACK_SIGNING_SECRET: string; // verify inbound Events API signatures
@@ -65,7 +67,6 @@ export interface Env {
 
   // --- Practice API (test env only; see src/practice/api.ts). Fails closed
   // unless DEPLOYMENT_ENV is exactly "test" AND PRACTICE_API_TOKEN is set. ---
-  DEPLOYMENT_ENV?: string;
   PRACTICE_API_TOKEN?: string;
 
   // --- Partner status-page monitor (see ROADMAP "Alert routing" killer case). ---

@@ -8,6 +8,7 @@
 // survives restarts. L2 is terminal. Any allow-listed user may ack (stops the ladder).
 
 import type { Env } from "../env";
+import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
@@ -26,7 +27,7 @@ function nowIso(): string {
 }
 function ackTimeoutMs(env: Env): number {
   const n = Number(env.ONCALL_ACK_TIMEOUT_MIN);
-  return (Number.isFinite(n) && n > 0 ? n : DEFAULT_ACK_TIMEOUT_MIN) * 60_000;
+  return scaledDurationMs(env, (Number.isFinite(n) && n > 0 ? n : DEFAULT_ACK_TIMEOUT_MIN) * 60_000);
 }
 
 /**

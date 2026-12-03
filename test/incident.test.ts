@@ -3,8 +3,11 @@ import {
   runInDurableObject,
   runDurableObjectAlarm,
 } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Env } from "../src/env";
 import {
+  Incident,
+  ALARM_INTERVAL_MS,
   __resetIncidentClientOverrides,
   __setIncidentClientOverrides,
 } from "../src/incident";
@@ -41,9 +44,36 @@ beforeEach(() => {
 
 afterEach(() => {
   __resetIncidentClientOverrides();
+  vi.restoreAllMocks();
 });
 
 describe("Incident DO lifecycle", () => {
+  it.each([
+    ["test", 15_000],
+    ["production", ALARM_INTERVAL_MS],
+    [undefined, ALARM_INTERVAL_MS],
+  ] as const)("arms and reschedules the correct alarm interval in %s", async (deployment, interval) => {
+    const incidentId = `inc_scale_${deployment ?? "missing"}`;
+    const stub = stubFor(incidentId);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const incident = new Incident(state, {
+        ...env, DEPLOYMENT_ENV: deployment, TIME_SCALE: "60",
+      } as Env);
+      const declared = await incident.fetch(command({ cmd: "declare", name: "Scaled alarm", id: incidentId }));
+      const { channelId } = await declared.json() as { channelId: string };
+      expect(await state.storage.getAlarm()).toBe(start + interval);
+      slack.seedMessage(channelId, "U_ONCALL", "Investigating");
+      clock.mockReturnValue(start + interval);
+      await incident.alarm();
+      expect(summarizer.calls).toHaveLength(1);
+      expect(await state.storage.getAlarm()).toBe(start + 2 * interval);
+      await incident.fetch(command({ cmd: "resolve" }));
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+  });
+
   it("declare -> alarm posts an update to D1 + Slack -> resolve stops the loop", async () => {
     const incidentId = "inc_test_1";
     const stub = stubFor(incidentId);

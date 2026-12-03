@@ -137,6 +137,45 @@ npx wrangler deploy --env test
 npx wrangler deploy --env production
 ```
 
+## Test-only time compression
+
+`wrangler.jsonc` sets these **non-secret vars** in `env.test.vars`:
+
+```json
+{
+  "DEPLOYMENT_ENV": "test",
+  "TIME_SCALE": "60"
+}
+```
+
+`env.production.vars` sets `DEPLOYMENT_ENV=production` and does not set
+`TIME_SCALE`. The code ignores `TIME_SCALE` unless `DEPLOYMENT_ENV` is exactly
+`test` — a missing, unknown or production identity always uses scale 1, regardless
+of auth mode, URL or request parameters. Missing, non-finite or below-1 scale
+values also fall back to 1. Do not label a production deployment as `test`.
+
+At scale 60:
+
+| Response timer | Normal | Test eligibility/due time |
+| --- | --- | --- |
+| Incident update alarm (initial and repeat) | 15 min | ~15 sec |
+| SEV1/2 stale-update reminder and repeat cooldown | 15 min | 15 sec |
+| SEV3 stale-update reminder and repeat cooldown | 60 min | 60 sec |
+| On-call acknowledgement timeout (default) | 10 min | 10 sec |
+
+Configured `ONCALL_ACK_TIMEOUT_MIN` values are divided by the same scale. **Cron
+still runs once per minute:** reminders and on-call escalation are delivered on
+the next sweep after eligibility, up to roughly another minute plus scheduler
+jitter. DO alarms do not wait for cron. Real timestamps, on-call rotation/calendar
+schedules, maintenance windows, partner polling and unrelated timeouts stay
+unchanged. Reminder text and escalation-path displays keep the normal policy
+durations, while elapsed ages remain wall-clock time.
+
+To restore normal timing in test, set `env.test.vars.TIME_SCALE` to `"1"` (or
+remove it) and redeploy with `npx wrangler deploy --env test`. Existing DO alarms
+keep their persisted due time until they fire and reschedule; cron sweeps use the
+new thresholds immediately. No database migration is needed.
+
 ## Auth model (recap)
 
 - Dashboard routes (`/`, `/auth/*`) are gated by a signed session cookie minted

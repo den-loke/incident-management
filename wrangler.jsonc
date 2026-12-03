@@ -57,8 +57,9 @@
       "name": "incident-management-test",
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
-        "APP_BASE_URL": "https://incident-management-test.lokeglobal.workers.dev",
         "DEPLOYMENT_ENV": "test",
+        "TIME_SCALE": "60",
+        "APP_BASE_URL": "https://incident-management-test.lokeglobal.workers.dev",
         "SLACK_CLIENT_ID": "11966909474212.11974798087254",
         "SLACK_TEAM_ID": "T0BUESRDY68",
         "OPENAI_MODEL": "gpt-5.6-terra",
@@ -102,8 +103,8 @@
       "name": "incident-management",
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
-        "APP_BASE_URL": "https://incident-management.lokeglobal.workers.dev",
         "DEPLOYMENT_ENV": "production",
+        "APP_BASE_URL": "https://incident-management.lokeglobal.workers.dev",
         "OPENAI_MODEL": "gpt-5.6-terra",
         "ONCALL_TZ": "Australia/Melbourne",
         "ONCALL_ROTATION_DAYS": "7",
