@@ -37,7 +37,7 @@ import { buildInsights } from "./reporting/insights";
 import { listFollowUps, listIncidentHistory } from "./reporting/followups";
 import { runOncallScheduled } from "./oncall/cron";
 import { verifyAlertSignature } from "./oncall/alertVerify";
-import { ingestAlert } from "./oncall/alerts";
+import { getAlert, ingestAlert } from "./oncall/alerts";
 import { mapZendeskWebhook, verifyZendeskSignature, type ZendeskWebhookBody } from "./oncall/zendesk";
 import { resolveTeams, setTeamMember, isTeamKey } from "./teams/service";
 import { StakeholderStore } from "./stakeholders/store";
@@ -46,7 +46,7 @@ import { dispatchMcp, readMcpBearer } from "./mcp/server";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "./mcp/agentTokens";
 import { handlePracticeRequest } from "./practice/api";
 import { handleFeatureRequestRoute } from "./requests/api";
-import { ackAlert, ackAlertBySlackMessage, promoteAlertToIncident } from "./oncall/escalation";
+import { ackAlert, ackAlertBySlackMessage, isRecoveredUnpromoted, promoteAlertToIncident } from "./oncall/escalation";
 import { routeNewAlert } from "./oncall/routing";
 import { setOverride } from "./oncall/rotation";
 import { addResponder, updateResponder, removeResponder, reorderResponders, syncRosterFromEngineering } from "./oncall/roster";
@@ -469,6 +469,9 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       const alertId = decodeURIComponent(promoteMatch[1]);
+      if (isRecoveredUnpromoted(await getAlert(env, alertId))) {
+        return json({ error: "alert_recovered", message: "This alert already recovered. Declare an incident if it's still a problem." }, 409);
+      }
       const res = await promoteAlertToIncident(env, alertId, `web:${session.user_id}`);
       if (res) return json(res);
       // Null is either an unknown alert or a promotion still in flight elsewhere.
