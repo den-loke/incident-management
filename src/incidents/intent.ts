@@ -78,7 +78,11 @@ export function ruleClassify(raw: string): Intent {
   // status — "set status to X" / "mark as X" / a bare status word
   const statusHit = STATUSES.find((s) => lower.includes(s));
   if (statusHit && /\bstatus\b|\bset\b|\bmark\b|\bmove to\b/.test(lower)) {
-    const note = text.replace(/\b(set|status|to|mark(ed)?|as|move)\b/gi, "").replace(statusHit, "").trim();
+    // The note is whatever follows the status word ("set status to identified:
+    // vendor confirmed it" → "vendor confirmed it"). Words before it are the
+    // command itself ("mark this as", "please move the incident to"), never a note.
+    const at = lower.indexOf(statusHit);
+    const note = text.slice(at + statusHit.length).replace(/^[\s:,.;\-—–]+/, "").trim();
     return { action: "status", status: statusHit, text: note || undefined };
   }
 
@@ -127,7 +131,8 @@ export class OpenAiIntentClassifier implements IntentClassifier {
               content:
                 "You map an incident responder's instruction to a JSON intent. " +
                 "Fields: action (one of update|status|severity|escalate|summarize|resolve|unknown), " +
-                "text (string, optional — the update/escalate message), " +
+                "text (string, optional — the update/escalate message; for status, only an explicit note that follows the new status, " +
+                "never words of the command itself such as \"this\" in \"mark this as monitoring\"; omit when there is none), " +
                 "status (investigating|identified|monitoring, optional), " +
                 "severity (sev1|sev2|sev3, optional), " +
                 "target (a Slack user id like U123 parsed from a <@…> mention, optional). " +
