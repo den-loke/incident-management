@@ -416,7 +416,8 @@ Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
   payload the ✅/❌ dispatcher knows how to apply):
   - **Joint-resolve confirm** — Eng requests resolve → ✅ confirms (reactor ≠
     requester still enforced). *Exists today.*
-  - **Post-mortem publish** — auto-draft ready → ✅ publish, ❌ keep as draft. *Exists today.*
+  - **Post-mortem publish** — auto-draft ready → ✅ publish, ❌ keep as draft. **✅ Wired**
+    (`src/postmortem/suggest.ts`: posted once after resolve; a web publish closes it).
   - **Status-page mirror (≥ severity)** — "post this update to the status page?" →
     ✅ mirror, ❌ internal-only. *Deferred (StatuspageSink).*
   - **Severity-change suggestion** — AI/ticket-volume signal suggests a bump
