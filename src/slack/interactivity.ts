@@ -11,9 +11,8 @@ import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
 import { CONFIRM_RESOLVE_ACTION, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
-import { declareIncident, buildDeclareSlack } from "../incidents/commands";
+import { buildDeclareSlack } from "../incidents/commands";
 import {
-  CONFIRM_DECLARE_ACTION,
   CONFIRM_RESOLVE_REQUEST_ACTION,
   DISMISS_TRIGGER_ACTION,
   closePrompt,
@@ -182,24 +181,11 @@ async function applyBlockActions(
     return;
   }
 
-  // Confirm / dismiss for a plain "declare …" or "resolve …" message (#200).
-  // Declare has no incident channel yet, so it's handled before the gate.
+  // Dismiss the "Resolve this incident?" prompt (#200).
   if (action.action_id === DISMISS_TRIGGER_ACTION) {
     await closePrompt(payload.response_url);
     return;
   }
-  if (action.action_id === CONFIRM_DECLARE_ACTION) {
-    const name = (action.value ?? "").trim() || "Unnamed incident";
-    const { incidentId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
-      declaredBy: userId,
-      sourceChannel: payload.channel?.id,
-      dedupe: true,
-    });
-    await closePrompt(payload.response_url);
-    if (!duplicate) await auditSlack(env, userId, "incident.declare", { type: "incident", id: incidentId }, { via: "message" });
-    return;
-  }
-
   const channelId = payload.channel?.id;
   if (!channelId) return;
 

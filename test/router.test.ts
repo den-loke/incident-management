@@ -172,7 +172,7 @@ describe("routeSlackEvent", () => {
         type: "message",
         channel: incidentChannel,
         user: "U2",
-        text: "/incident resolve root cause was a bad deploy",
+        text: "ok let's resolve the incident: root cause was a bad deploy",
       }),
       env,
     );
@@ -208,7 +208,7 @@ describe("routeSlackEvent", () => {
         type: "message",
         channel: declared.channelId!,
         user: "U2",
-        text: "resolve",
+        text: "resolve incident",
       }),
       env,
     );
@@ -233,7 +233,7 @@ describe("routeSlackEvent", () => {
         type: "message",
         channel: declared.channelId!,
         user: "U2",
-        text: "resolve",
+        text: "resolve incident",
       }),
       env,
     );
@@ -319,18 +319,17 @@ describe("routeSlackEvent", () => {
         api_app_id: "A_OURS",
         authorizations: [{ user_id: "U_OURBOT", is_bot: true }],
         event: {
-          type: "message",
+          type: "app_mention",
           channel: "C_PERSONA",
           user: "U_PERSONA",
           bot_id: "B_OTHER",
           app_id: "A_OTHER",
-          text: "declare Persona-declared incident",
+          text: "<@U_OURBOT> declare Persona-declared incident",
         },
       } as any,
       env,
     );
-    // Not dropped as a bot echo: the person gets the declare prompt (#200).
-    expect(res.action).toBe("confirm-prompted");
+    expect(res.action).toBe("declared");
   });
 
   it("invites the declarer and posts a pointer in the source channel", async () => {

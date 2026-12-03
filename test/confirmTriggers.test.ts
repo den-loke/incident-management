@@ -59,42 +59,59 @@ async function click(user: string, channel: string, action_id: string, value?: s
 const countNamed = async (name: string) =>
   (await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents WHERE name = ?").bind(name).first<{ c: number }>())!.c;
 
-describe("plain declare / resolve messages ask first (#200)", () => {
-  it("a chat line starting with 'declare' only prompts the sender", async () => {
-    const res = await routeSlackEvent(ev({ type: "message", channel: "C_CHAT", user: "U_DEV", text: "Declare victory, the deploy went fine" }), env as any);
-    expect(res.action).toBe("confirm-prompted");
-    expect(await countNamed("victory, the deploy went fine")).toBe(0);
-    const prompt = slack.ephemeral.at(-1)!;
-    expect(prompt).toMatchObject({ channel: "C_CHAT", user: "U_DEV" });
-    expect(JSON.stringify(prompt.blocks)).toContain("confirm_declare");
+describe("chat never acts on an incident by itself (#200)", () => {
+  it("outside incident channels, plain chat is ignored, even 'declare an incident'", async () => {
+    for (const text of ["Declare victory, the deploy went fine", "we should declare an incident for checkout"]) {
+      const res = await routeSlackEvent(ev({ type: "message", channel: "C_CHAT", user: "U_DEV", text }), env as any);
+      expect(res.action).toBe("ignored");
+    }
+    expect(slack.ephemeral).toHaveLength(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents").first<{ c: number }>())!.c).toBe(0);
   });
 
-  it("the Declare button declares, as the person who clicked", async () => {
-    await click("U_DEV", "C_CHAT", "confirm_declare", "Checkout 500s via button");
-    const row = await env.DB.prepare("SELECT id FROM incidents WHERE name = ?").bind("Checkout 500s via button").first<{ id: string }>();
-    expect(row?.id).toBeTruthy();
-  });
-
-  it("dismiss does nothing", async () => {
-    await click("U_DEV", "C_CHAT", "dismiss_trigger", "dismiss");
-    expect(await countNamed("dismiss")).toBe(0);
-  });
-
-  it("'@bot declare …' still declares at once", async () => {
+  it("'@bot declare …' declares at once", async () => {
     const res = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Search is down" }), env as any);
     expect(res.action).toBe("declared");
     expect(await countNamed("Search is down")).toBe(1);
   });
 
-  it("a plain 'resolve …' in the incident channel prompts; the click requests resolve with the note", async () => {
+  it("declaring from inside an incident channel says you're already in one", async () => {
     const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow" }), env as any);
+    for (const e of [
+      { type: "app_mention", text: "<@U_BOT> declare Another thing" },
+      { type: "message", text: "should we declare an incident for this too?" },
+    ]) {
+      const res = await routeSlackEvent(ev({ ...e, channel: d.channelId, user: "U_ENG" }), env as any);
+      expect(res.action).toBe("ignored");
+      expect(slack.ephemeral.at(-1)?.text).toContain(`already in ${d.incidentId}`);
+    }
+    expect((await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents").first<{ c: number }>())!.c).toBe(1);
+  });
+
+  it("in an incident channel, 'resolve' without 'incident' is just chat", async () => {
+    const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow 2" }), env as any);
     const res = await routeSlackEvent(ev({ type: "message", channel: d.channelId, user: "U_ENG", text: "resolve might be tricky, the vendor is slow" }), env as any);
+    expect(res.action).toBe("routed");
+    expect(await getResolutionRequest(env as any, d.incidentId!)).toBeNull();
+  });
+
+  it("'… resolve the incident …' prompts; the click requests resolve with the note", async () => {
+    const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow 3" }), env as any);
+    const res = await routeSlackEvent(ev({ type: "message", channel: d.channelId, user: "U_ENG", text: "I think we can resolve the incident: vendor fixed it" }), env as any);
     expect(res.action).toBe("confirm-prompted");
     expect(await getResolutionRequest(env as any, d.incidentId!)).toBeNull();
+    const prompt = slack.ephemeral.at(-1)!;
+    expect(prompt.user).toBe("U_ENG");
+    expect(JSON.stringify(prompt.blocks)).toContain("vendor fixed it");
 
     await click("U_ENG", d.channelId!, "confirm_resolve_request", "vendor fixed it");
-    const req = await getResolutionRequest(env as any, d.incidentId!);
-    expect(req).toMatchObject({ requested_by: "U_ENG", note: "vendor fixed it" });
+    expect(await getResolutionRequest(env as any, d.incidentId!)).toMatchObject({ requested_by: "U_ENG", note: "vendor fixed it" });
+  });
+
+  it("dismiss does nothing", async () => {
+    const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow 4" }), env as any);
+    await click("U_ENG", d.channelId!, "dismiss_trigger", "dismiss");
+    expect(await getResolutionRequest(env as any, d.incidentId!)).toBeNull();
   });
 
   it("the keyword fallback never acts on a question", () => {

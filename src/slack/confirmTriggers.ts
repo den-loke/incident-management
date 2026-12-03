@@ -1,14 +1,15 @@
-// Plain-message triggers ("declare …", "resolve …") ask before they act (#200).
+// Chat never acts on an incident by itself (#200).
 //
-// A chat line that merely starts with "declare" or "resolve" ("Declare victory,
+// A chat line that merely started with "declare" or "resolve" ("Declare victory,
 // the deploy went fine", "resolve might be tricky") used to open an incident or
-// post a resolve request on its own. Now the sender gets an ephemeral prompt
-// with a button; only a click acts. Explicit forms still act at once: an
-// @-mention ("@bot declare …") and the /incident slash command.
+// post a resolve request. Now:
+//  - outside incident channels, plain chat is ignored; only /incident or an
+//    @-mention of the bot does anything;
+//  - inside an incident channel, chat that mentions resolving the incident gets
+//    an ephemeral "Request resolve?" button only the sender sees; the click acts.
 import type { Env } from "../env";
 import { escapeMrkdwn } from "./escape";
 
-export const CONFIRM_DECLARE_ACTION = "confirm_declare";
 export const CONFIRM_RESOLVE_REQUEST_ACTION = "confirm_resolve_request";
 export const DISMISS_TRIGGER_ACTION = "dismiss_trigger";
 
@@ -28,27 +29,13 @@ function confirmBlocks(question: string, actionId: string, label: string, value:
   ];
 }
 
-/** Ephemeral prompt for a plain "declare <name>" message. */
-export function declarePrompt(name: string): { text: string; blocks: unknown[] } {
-  const text = `Declare an incident called "${name}"?`;
-  return {
-    text,
-    blocks: confirmBlocks(
-      `Declare an incident called *${escapeMrkdwn(name)}*? A new channel opens and the incident is tracked from now.\n_Tip: \`/incident declare …\` or @-mentioning me with \`declare …\` skips this question._`,
-      CONFIRM_DECLARE_ACTION,
-      "Declare incident",
-      name,
-    ),
-  };
-}
-
 /** Ephemeral prompt for a plain "resolve …" message in an incident channel. */
 export function resolvePrompt(incidentId: string, note: string | undefined): { text: string; blocks: unknown[] } {
-  const text = `Request resolve for ${incidentId}?`;
+  const text = `Resolve ${incidentId}?`;
   return {
     text,
     blocks: confirmBlocks(
-      `Request resolve for *${incidentId}*${note ? ` with the note "${escapeMrkdwn(note)}"` : ""}? A different person then confirms it.`,
+      `Resolve this incident (*${incidentId}*)${note ? ` with the note "${escapeMrkdwn(note)}"` : ""}? A different person then confirms it.`,
       CONFIRM_RESOLVE_REQUEST_ACTION,
       "Request resolve",
       note ?? "",

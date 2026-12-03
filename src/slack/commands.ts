@@ -162,12 +162,18 @@ export async function handleSlackCommand(
  * (default SEV2, changeable in-channel afterwards). Both paths converge on the
  * shared declareIncident() so behaviour matches the web + message-trigger paths.
  */
-function handleDeclare(
+async function handleDeclare(
   payload: SlashPayload,
   title: string,
   env: Env,
   ctx: ExecutionContext,
-): Response {
+): Promise<Response> {
+  // Already in an incident's channel: don't open another from here (#200).
+  const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
+  if (here) {
+    const { alreadyInIncidentText } = await import("../router");
+    return ephemeral(alreadyInIncidentText(here));
+  }
   if (!title) {
     // Open the SHARED declare modal (same one the Home-tab button opens).
     // views.open needs the trigger_id promptly; do it in waitUntil and ack with
