@@ -6,9 +6,17 @@
 // We are single-tenant and Slack-native: a "team" is just a pointer to a Slack
 // **user group** whose membership is managed IN SLACK. We store one usergroup id
 // per fixed team (Engineering, Support) as config and resolve eligible members on
-// demand via `usergroups.users.list`. No membership CRUD in our app.
+// demand via `usergroups.users.list`.
+//
+// Fallback: when a team's group is unset, deleted or deactivated (Slack's free
+// plan deactivates user groups; usergroups.users.list then says
+// `no_such_subteam`), the team resolves from an app-managed list instead:
+// `team_members` for engineering/support, the Home-tab opt-in list for
+// stakeholders. A readable linked group always wins; the app list is never
+// used to paper over a transient Slack error.
 
 import type { Env } from "../env";
+import { D1Db } from "../status/d1";
 
 export type TeamKey = "engineering" | "support" | "stakeholders";
 
@@ -17,7 +25,9 @@ export interface Team {
   label: string;
   usergroup_id: string | null; // configured Slack usergroup id, or null if unset
   members: string[]; // Slack user ids (empty when unconfigured or on lookup failure)
-  configured: boolean;
+  configured: boolean; // a Slack group is linked, or the app-managed list is in use
+  /** Where `members` came from: the linked Slack group, or the app-managed fallback list. */
+  source: "slack" | "app";
 }
 
 /** Minimal Slack surface this module needs — injectable for tests. */
@@ -84,23 +94,84 @@ function usergroupIdFor(env: Env, key: TeamKey): string | null {
   return id && id.trim() ? id.trim() : null;
 }
 
+/** True when Slack says the group doesn't exist (deleted, or deactivated on a free plan). */
+function isGroupGone(e: unknown): boolean {
+  return /no_such_subteam/.test(String(e));
+}
+
+/** App-managed fallback members for a team. */
+async function appMembers(env: Env, key: TeamKey): Promise<string[]> {
+  const db = new D1Db(env.DB);
+  if (key === "stakeholders") {
+    const { StakeholderStore } = await import("../stakeholders/store");
+    return new StakeholderStore(db).list();
+  }
+  const rows = await db.all<{ slack_user_id: string }>(
+    "SELECT slack_user_id FROM team_members WHERE team_key = ? ORDER BY created_at",
+    [key],
+  );
+  return rows.map((r) => r.slack_user_id);
+}
+
 /**
- * Resolve one team: its configured usergroup id + current members. An unconfigured
- * team (no id) resolves to an empty roster with `configured:false` — never an
- * error. A Slack lookup failure is swallowed to an empty roster (best-effort read;
- * eligibility should not hard-fail incident flows).
+ * Resolve one team. A linked, readable Slack group is the source of truth. When
+ * no group is linked, or Slack says the group is gone (`no_such_subteam`), the
+ * team falls back to the app-managed list (`source: "app"`). Any other Slack
+ * failure is swallowed to an empty roster (best-effort read; eligibility should
+ * not hard-fail incident flows), so a blip never swaps in a stale app list.
  */
 export async function resolveTeam(env: Env, key: TeamKey): Promise<Team> {
   const usergroup_id = usergroupIdFor(env, key);
-  const base: Team = { key, label: TEAM_LABELS[key], usergroup_id, members: [], configured: usergroup_id !== null };
-  if (!usergroup_id) return base;
-  try {
-    base.members = await clientFor(env).listUsers(usergroup_id);
-  } catch (e) {
-    // best-effort: leave members empty on failure, but surface why in logs.
-    console.log(`[teams] listUsers(${usergroup_id}) failed for ${key}: ${String(e)}`);
+  const base: Team = { key, label: TEAM_LABELS[key], usergroup_id, members: [], configured: usergroup_id !== null, source: "slack" };
+  if (usergroup_id) {
+    try {
+      base.members = await clientFor(env).listUsers(usergroup_id);
+      return base;
+    } catch (e) {
+      // best-effort: leave members empty on failure, but surface why in logs.
+      console.log(`[teams] listUsers(${usergroup_id}) failed for ${key}: ${String(e)}`);
+      if (!isGroupGone(e)) return base;
+    }
   }
+  // No usable Slack group → the app-managed list.
+  base.source = "app";
+  base.members = await appMembers(env, key);
+  base.configured = usergroup_id !== null || base.members.length > 0;
   return base;
+}
+
+export type TeamMemberOutcome = "changed" | "noop" | "slack_managed";
+
+/**
+ * Add/remove a user on a team's APP-MANAGED list. Refused (`slack_managed`) while
+ * the team resolves from a readable Slack group: membership then lives in Slack.
+ */
+export async function setTeamMember(
+  env: Env,
+  key: TeamKey,
+  userId: string,
+  member: boolean,
+): Promise<TeamMemberOutcome> {
+  const team = await resolveTeam(env, key);
+  if (team.source === "slack" && team.usergroup_id) return "slack_managed";
+  if (team.members.includes(userId) === member) return "noop";
+  const db = new D1Db(env.DB);
+  if (key === "stakeholders") {
+    const { StakeholderStore } = await import("../stakeholders/store");
+    const store = new StakeholderStore(db);
+    if (member) await store.subscribe(userId);
+    else await store.unsubscribe(userId);
+  } else if (member) {
+    await db.run("INSERT OR IGNORE INTO team_members (team_key, slack_user_id) VALUES (?, ?)", [key, userId]);
+  } else {
+    await db.run("DELETE FROM team_members WHERE team_key = ? AND slack_user_id = ?", [key, userId]);
+  }
+  return "changed";
+}
+
+/** Narrow an untrusted string to a TeamKey. */
+export function isTeamKey(v: unknown): v is TeamKey {
+  return v === "engineering" || v === "support" || v === "stakeholders";
 }
 
 /** All fixed teams, resolved. Used by the web Teams view. */

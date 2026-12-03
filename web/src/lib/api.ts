@@ -350,6 +350,12 @@ export interface TeamsResponse {
   stakeholder_optins: string[];
   user_names?: Record<string, string>;
 }
+export function addTeamMember(team: string, userId: string): Promise<void> {
+  return postJson(`/api/teams/${encodeURIComponent(team)}/members`, { user_id: userId });
+}
+export function removeTeamMember(team: string, userId: string): Promise<void> {
+  return reqJson(`/api/teams/${encodeURIComponent(team)}/members/${encodeURIComponent(userId)}`, "DELETE");
+}
 export function fetchTeams(): Promise<TeamsResponse> {
   return fetch(`/api/teams`, { credentials: "same-origin", headers: { accept: "application/json" } }).then((r) => {
     if (r.status === 401) throw new UnauthorizedError("not signed in");

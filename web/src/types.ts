@@ -26,13 +26,15 @@ export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
   external: "External",
 };
 
-// --- Response teams (GET /api/teams) — linked Slack user groups, read-only ---
+// --- Response teams (GET /api/teams) — linked Slack user groups, or the
+// app-managed fallback list when no Slack group is usable ---
 export interface Team {
   key: "engineering" | "support" | "stakeholders";
   label: string;
   usergroup_id: string | null;
   members: string[];
   configured: boolean;
+  source: "slack" | "app";
 }
 
 export interface Component {

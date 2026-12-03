@@ -198,7 +198,7 @@ into "point at a Slack group" or "one opinionated shape".
 
 | incident.io nav | Our disposition |
 |---|---|
-| **Teams** (Engineering, Support, …) | **✅ Shipped** — linked Slack user groups (config), not a team-mgmt UI (below). |
+| **Teams** (Engineering, Support, …) | **✅ Shipped** — linked Slack user groups (config), with an app-managed fallback list only when no group is usable (below). |
 | On-call › **Alerts** | Have `POST /api/alerts`; **✅ Zendesk webhook receiver** `POST /api/alerts/zendesk` added (below). |
 | On-call › **Alert routing** | **New** — route inbound alerts; **partner status-page monitor** is the killer case (below). |
 | On-call › **Escalations** | **✅ Shipped** — cross-alert escalations list over `oncall_escalations` (below). |
@@ -224,7 +224,14 @@ Detail on the real gaps:
   group's members are auto-invited to every new incident channel, **unioned + de-duped** with
   the Home-tab opt-in list (`incident_stakeholders`). Read-only `GET /api/teams` (returns the
   three teams **plus** the opt-in stakeholder list) + a web **Teams** page listing response
-  teams and opted-in stakeholders. No membership CRUD. *Replaces incident.io "Teams".*
+  teams and opted-in stakeholders. *Replaces incident.io "Teams".*
+  **Fallback (free Slack plans):** Slack's free plan deactivates user groups, and
+  `usergroups.users.list` then returns `no_such_subteam`. When a team's group is unset or
+  gone, the team resolves from an **app-managed list** instead (`team_members`, migration
+  0022, for Engineering/Support; the existing opt-in list for Stakeholders), editable on the
+  Teams page via `POST/DELETE /api/teams/:key/members` (audited). A readable Slack group
+  always wins and edits are refused (409) while it does; a transient Slack error never swaps
+  in the app list. This is a deliberate, narrow exception to "no team-management UI".
 
 - **Routing paths: internal vs external incidents.** *Medium — a real capability.* **✅ SHIPPED.**
   Two fixed incident shapes chosen at declare (`routing_path` on `incidents`, migration
