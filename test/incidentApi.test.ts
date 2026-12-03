@@ -102,6 +102,23 @@ describe("incident management API", () => {
     expect(inc?.status).toBe("identified");
   });
 
+  it("refuses to resolve through an update: that's a two-person sign-off (#195)", async () => {
+    const cookie = await authedCookie();
+    const declared = (await (
+      await post("/api/incidents", cookie, { name: "One-person resolve" })
+    ).json()) as { incidentId: string };
+    const res = await post(`/api/incidents/${declared.incidentId}/updates`, cookie, {
+      body: "all good",
+      status: "resolved",
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("use_resolve_request");
+    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?")
+      .bind(declared.incidentId)
+      .first<{ status: string }>();
+    expect(inc?.status).not.toBe("resolved");
+  });
+
   it("rejects an update with no body", async () => {
     const cookie = await authedCookie();
     const declared = (await (

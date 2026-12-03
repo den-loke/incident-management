@@ -123,6 +123,23 @@ describe("on-call web section (slice 6)", () => {
     expect((await post(`/api/oncall/alerts/alert_missing/promote`, c, {})).status).toBe(404);
   });
 
+  it("refuses maintenance windows that already ended, and over-long titles (#195)", async () => {
+    const c = await cookie();
+    const past = await post("/api/maintenance", c, {
+      title: "Too late",
+      starts_at: "2020-01-01T00:00:00Z",
+      ends_at: "2020-01-01T01:00:00Z",
+    });
+    expect(past.status).toBe(400);
+    expect(((await past.json()) as { error: string }).error).toBe("already_ended");
+    const long = await post("/api/maintenance", c, {
+      title: "x".repeat(201),
+      starts_at: "2030-01-03T00:00:00Z",
+      ends_at: "2030-01-03T01:00:00Z",
+    });
+    expect(long.status).toBe(400);
+  });
+
   it("POST override validates and inserts an is_override shift", async () => {
     const c = await cookie();
     expect((await post("/api/oncall/overrides", null, {})).status).toBe(401);
@@ -130,6 +147,14 @@ describe("on-call web section (slice 6)", () => {
     const start = new Date(Date.now() + 3600_000).toISOString();
     const bad = await post("/api/oncall/overrides", c, { responder: RESP[1], starts_at: start, ends_at: start });
     expect(bad.status).toBe(400); // end not after start
+
+    const ghost = await post("/api/oncall/overrides", c, {
+      responder: "U_NOT_IN_ROTATION",
+      starts_at: start,
+      ends_at: new Date(Date.now() + 7200_000).toISOString(),
+    });
+    expect(ghost.status).toBe(400); // not a 500 from the foreign key (#195)
+    expect(((await ghost.json()) as { error: string }).error).toBe("unknown_responder");
 
     const end = new Date(Date.now() + 7200_000).toISOString();
     const ok = await post("/api/oncall/overrides", c, { responder: RESP[1], starts_at: start, ends_at: end });

@@ -559,6 +559,11 @@ export default {
       if (Date.parse(endsAt) <= Date.parse(startsAt)) {
         return json({ error: "end_before_start" }, 400);
       }
+      const known = await new D1Db(env.DB).get<{ id: string }>(
+        "SELECT id FROM oncall_responders WHERE id = ?",
+        [responder],
+      );
+      if (!known) return json({ error: "unknown_responder" }, 400);
       const id = await setOverride(env, responder, startsAt, endsAt);
       return json({ id }, 201);
     }
@@ -580,11 +585,15 @@ export default {
       if (!title || !startsAt || !endsAt) {
         return json({ error: "title_starts_ends_required" }, 400);
       }
+      if (title.length > 200) return json({ error: "title_too_long" }, 400);
       if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
         return json({ error: "invalid_dates" }, 400);
       }
       if (Date.parse(endsAt) <= Date.parse(startsAt)) {
         return json({ error: "end_before_start" }, 400);
+      }
+      if (Date.parse(endsAt) <= Date.now()) {
+        return json({ error: "already_ended" }, 400);
       }
       const components = Array.isArray(body?.components)
         ? (body.components as unknown[]).filter((c): c is string => typeof c === "string")
@@ -703,6 +712,10 @@ export default {
       const text = typeof body?.body === "string" ? body.body.trim() : "";
       if (!text) return json({ error: "body_required" }, 400);
       const status = isIncidentStatus(body?.status) ? body.status : undefined;
+      // Resolving is a two-person sign-off (invariant 5): an update can't do it.
+      if (status === "resolved") {
+        return json({ error: "use_resolve_request", message: "Request resolve instead; a different person confirms it." }, 400);
+      }
       if (!(await incidentExists(env, decodeURIComponent(updateMatch[1])))) {
         return json({ error: "not_found" }, 404);
       }
@@ -943,8 +956,23 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       const incidentId = decodeURIComponent(pmPublishMatch[1]);
-      const store = new PostmortemStore(new D1Db(env.DB));
+      const db = new D1Db(env.DB);
+      const row = await db.get<{ status: string; has_pm: number }>(
+        `SELECT i.status AS status,
+                EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = i.id) AS has_pm
+           FROM incidents i WHERE i.id = ?`,
+        [incidentId],
+      );
+      if (!row || !row.has_pm) return json({ error: "not_found" }, 404);
+      if (row.status !== "resolved") return json({ error: "not_resolved" }, 409);
+      const store = new PostmortemStore(db);
       await store.publish(incidentId);
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "postmortem.publish",
+        target_type: "incident",
+        target_id: incidentId,
+      });
       // A pending "publish this draft?" ✅/❌ prompt in Slack is now moot.
       try {
         const { closePendingSuggestions } = await import("./incidents/suggestions");
