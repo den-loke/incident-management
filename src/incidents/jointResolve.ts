@@ -225,6 +225,72 @@ async function markRequestConfirmed(
 }
 
 /**
+ * Cancel a pending resolve request: someone rejected it (❌ on the request card)
+ * or the incident's status moved after it was made, so its note no longer
+ * describes reality. Removes the pending request (the Confirm button, ✅ and the
+ * web confirm then find nothing to confirm), closes the card's pending ✅/❌
+ * suggestion, and rewrites the card to say it was cancelled and why.
+ * Returns false when there was no pending request.
+ */
+export async function cancelResolveRequest(
+  env: Env,
+  incidentId: string,
+  reason: { by: string } | { status: string },
+): Promise<boolean> {
+  const req = await getResolutionRequest(env, incidentId);
+  if (!req) return false;
+  // Only the pending request we read is removed; a confirm that won the race
+  // (confirmed_at set) or a newer request (different requested_at) stays.
+  const removed = await env.DB.prepare(
+    "DELETE FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?",
+  )
+    .bind(incidentId, req.requested_at)
+    .run();
+  if (!removed.meta?.changes) return false;
+
+  try {
+    const db = new D1Db(env.DB);
+    const msg = await db.get<{ channel: string; ts: string; status: string }>(
+      `SELECT channel, ts, status FROM incident_suggestions
+         WHERE incident_id = ? AND kind = 'confirm_resolve'
+         ORDER BY created_at DESC LIMIT 1`,
+      [incidentId],
+    );
+    if (!msg) return true;
+    const decidedBy = "by" in reason ? reason.by : "system";
+    await db.run(
+      "UPDATE incident_suggestions SET status = 'rejected', decided_by = COALESCE(decided_by, ?), decided_at = COALESCE(decided_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE channel = ? AND ts = ? AND status = 'pending'",
+      [decidedBy, msg.channel, msg.ts],
+    );
+    const why =
+      "by" in reason
+        ? `rejected by ${mentionOf(reason.by)}`
+        : `the status moved to ${reason.status} after it was made`;
+    const text = `Resolve request cancelled: ${why}. Requested by ${mentionOf(req.requested_by)}.`;
+    await buildSlack(env).updateMessage(msg.channel, msg.ts, text, cancelledResolveBlocks(req, why));
+  } catch {
+    /* non-fatal: the request is gone either way */
+  }
+  return true;
+}
+
+/** Blocks for a cancelled request: no button, who requested and why it was cancelled. */
+export function cancelledResolveBlocks(req: ResolutionRequest, why: string): unknown[] {
+  const detail = req.note ? `\n> ~${neutralizeBroadcasts(req.note)}~` : "";
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text:
+          `:x: *Resolve request cancelled* (${why}). Requested by ${mentionOf(req.requested_by)}.${detail}\n` +
+          "Request a new resolve when the incident is fixed.",
+      },
+    },
+  ];
+}
+
+/**
  * Tell a would-be confirmer why nothing happened (only they see it). Used by the
  * Slack button and ✅ paths, which otherwise fail silently.
  */
@@ -238,7 +304,7 @@ export async function explainConfirmRefusal(
   const text =
     outcome.reason === "same_person"
       ? "You requested this resolve, so someone else needs to confirm it (two-person sign-off)."
-      : "There's no open resolve request for this incident.";
+      : "There's no open resolve request for this incident (it may have been cancelled). Request a new resolve if it's fixed.";
   try {
     await buildSlack(env).postEphemeral(channelId, userId, text);
   } catch {

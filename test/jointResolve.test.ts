@@ -10,6 +10,7 @@ import {
   confirmResolve,
   getResolutionRequest,
 } from "../src/incidents/jointResolve";
+import { applyReaction } from "../src/incidents/suggestions";
 import { __setPostmortemSummarizer } from "../src/postmortem/service";
 import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
@@ -127,6 +128,71 @@ describe("joint sign-off resolve", () => {
     expect(blocks).not.toContain("confirm_resolve");
     expect(blocks).toContain("confirmed by <@U0SUPPORT>");
     expect(blocks).toContain("Requested by <@U0ENGINEER>");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  async function statusOf(id: string): Promise<string | undefined> {
+    const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [id]);
+    return row?.status;
+  }
+
+  it("a ❌ on the request cancels it, and its Confirm button can no longer resolve", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Rejected resolve request");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+
+    const out = await applyReaction(env as any, ch, reqMsg.ts, "x", "U0SUPPORT");
+    expect(out).toEqual({ result: "rejected", kind: "confirm_resolve" });
+    expect(await getResolutionRequest(env as any, id)).toBeNull();
+
+    // The card loses its button and says who rejected it.
+    const upd = slack.updated.find((u) => u.channel === ch && u.ts === reqMsg.ts);
+    const blocks = JSON.stringify(upd?.blocks);
+    expect(blocks).not.toContain("confirm_resolve");
+    expect(blocks).toContain("cancelled");
+    expect(blocks).toContain("rejected by <@U0SUPPORT>");
+
+    // A later click on the stale Confirm button does nothing.
+    expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: false, reason: "no_request" });
+    expect(await statusOf(id)).not.toBe("resolved");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("a status change after the request voids it", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Status moved after request");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+
+    expect(await postIncidentUpdate(env as any, id, "it came back", "investigating")).toBe(true);
+    expect(await getResolutionRequest(env as any, id)).toBeNull();
+    const upd = slack.updated.find((u) => u.channel === ch && u.ts === reqMsg.ts);
+    expect(JSON.stringify(upd?.blocks)).toContain("status moved to Investigating");
+
+    // Neither the button nor a late ✅ on the old card resolves it.
+    expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: false, reason: "no_request" });
+    const late = await applyReaction(env as any, ch, reqMsg.ts, "white_check_mark", "U0SUPPORT");
+    expect(late).toEqual({ result: "ignored", reason: "not_a_suggestion" });
+    expect(await statusOf(id)).toBe("investigating");
+
+    // A fresh request after that works normally.
+    await requestResolve(env as any, id, ch, "U0MANAGER", "really fixed now");
+    expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: true });
+    expect(await statusOf(id)).toBe("resolved");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("an update without a status change keeps the request", async () => {
+    const id = await declare("Plain update keeps request");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0MANAGER", "fixed");
+    expect(await postIncidentUpdate(env as any, id, "still watching graphs")).toBe(true);
+    expect((await getResolutionRequest(env as any, id))?.requested_by).toBe("U0MANAGER");
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
   });
 

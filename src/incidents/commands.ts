@@ -175,6 +175,17 @@ export async function postIncidentUpdate(
   const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, requireOpen: true }));
   const out = (await res.json()) as { ok: boolean };
   if (!out.ok) return false;
+  if (status && status !== "resolved") {
+    // A pending resolve request was made against the incident as it was then;
+    // a status change since (e.g. back to Investigating) makes it stale, so it
+    // must not be confirmable any more.
+    try {
+      const { cancelResolveRequest } = await import("./jointResolve");
+      await cancelResolveRequest(env, incidentId, { status: statusLabel(status) });
+    } catch {
+      /* non-fatal */
+    }
+  }
   if (status) {
     try {
       const { refreshDashboard } = await import("./dashboard");
@@ -184,6 +195,10 @@ export async function postIncidentUpdate(
     }
   }
   return true;
+}
+
+function statusLabel(status: IncidentStatus): string {
+  return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 /** Agent path: change severity only if the incident is still open (serialized with resolve). */

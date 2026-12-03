@@ -10,7 +10,7 @@
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
-import { confirmResolve } from "./jointResolve";
+import { cancelResolveRequest, confirmResolve } from "./jointResolve";
 import { PostmortemStore } from "../postmortem/store";
 
 // The emoji names Slack sends in reaction_added (no colons).
@@ -205,12 +205,14 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
   }
 }
 
-async function dispatchReject(env: Env, sug: Suggestion, _userId: string): Promise<void> {
-  // Rejection is recorded on the suggestion row (status='rejected'); the
-  // producing feature's default state stands (draft stays a draft, resolve stays
-  // unconfirmed). No further action needed for the two v1 producers.
-  void env;
-  void sug;
+async function dispatchReject(env: Env, sug: Suggestion, userId: string): Promise<void> {
+  // Rejection is recorded on the suggestion row (status='rejected'). A rejected
+  // resolve request is cancelled outright, so its Confirm button (or a web
+  // confirm) can't resolve the incident later. Other producers keep their
+  // default state (draft stays a draft, Statuspage text stays unpublished).
+  if (sug.kind === "confirm_resolve") {
+    await cancelResolveRequest(env, sug.incident_id, { by: userId });
+  }
 }
 
 /**
