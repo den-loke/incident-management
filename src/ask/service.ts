@@ -3,9 +3,10 @@
 // that may call the MCP READ tools (reports, insights, incidents, timelines),
 // with an answer grounded in, and citing, the data those calls returned.
 //
-// Spend is bounded: a hard-coded cap of ASK_DAILY_CAP questions per UTC day
-// across the deployment, counted in D1 (the `ask.query` audit rows). Over the
-// cap we reply "daily limit reached" without calling the model.
+// Spend is bounded: each question takes one call from the shared daily model
+// budget (src/ai/budget.ts, AI_DAILY_CAP per UTC day, shared with the Slack
+// bot, #176). Over the cap we reply "daily limit reached" without calling the
+// model.
 //
 // Read-only by construction: only the tools in ASK_TOOLS are offered to the
 // model or callable from here. raise_incident and any future write tools are
@@ -13,9 +14,10 @@
 
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
+import { AI_DAILY_CAP, takeAiCall } from "../ai/budget";
 import { MCP_TOOLS } from "../mcp/server";
 
-export const ASK_DAILY_CAP = 200;
+export const ASK_DAILY_CAP = AI_DAILY_CAP;
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
 const MAX_QUESTION = 500;
 const MAX_TOOL_OUTPUT = 12_000; // chars of JSON fed back per tool call
@@ -183,8 +185,8 @@ export async function askQuestion(
   if (!model) return { ok: false, error: "not_configured", message: "Ask isn't configured on this deployment (no OpenAI key)." };
 
   const cap = opts.cap ?? ASK_DAILY_CAP;
-  const used = await askCallsToday(env, opts.now);
-  if (used >= cap) {
+  const used = await takeAiCall(env, { cap, now: opts.now });
+  if (used === null) {
     return { ok: false, error: "daily_limit_reached", message: `Daily limit reached: Ask answers ${cap} questions a day. Try again tomorrow (UTC).` };
   }
   // Count the question before calling the model, so a failure still counts.
@@ -207,7 +209,7 @@ export async function askQuestion(
       const reply = await model.chat(messages, lastRound ? [] : specs);
       if (!reply.tool_calls?.length || lastRound) {
         const answer = reply.content?.trim() || "I couldn't find an answer in the incident data.";
-        return { ok: true, answer, citations, remaining: Math.max(0, cap - used - 1) };
+        return { ok: true, answer, citations, remaining: Math.max(0, cap - used) };
       }
       messages.push({ role: "assistant", content: reply.content, tool_calls: reply.tool_calls });
       for (const call of reply.tool_calls) {
