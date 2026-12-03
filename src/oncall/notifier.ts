@@ -325,16 +325,40 @@ function slackTime(iso: string): string {
   return `<!date^${secs}^{date_short_pretty} {time}|${iso}>`;
 }
 
-/**
- * Rewrite every Slack message posted for this alert to "Recovered at …" with
- * the Ack / Create incident buttons removed, so nobody acts on a cleared
- * signal (issue #167). Best-effort per message.
- */
-export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, recoveredAt: string): Promise<void> {
+/** Who acked, as Slack mrkdwn: a Slack mention for Slack/web users, "phone" for Twilio. */
+export function ackerLabel(ackedBy: string): string {
+  if (ackedBy.startsWith("twilio:")) return "phone";
+  const id = ackedBy.startsWith("web:") ? ackedBy.slice(4) : ackedBy;
+  if (/^[UW][A-Z0-9]+$/.test(id)) return `<@${id}>`;
+  return escapeMrkdwn(id);
+}
+
+/** The incident an alert was promoted to, with its channel, for linking. */
+async function promotedIncident(env: Env, alert: AlertRow): Promise<{ id: string; channel: string | null } | null> {
+  if (!alert.incident_id) return null;
+  try {
+    const row = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ? LIMIT 1")
+      .bind(alert.incident_id)
+      .first<{ channel: string }>();
+    return { id: alert.incident_id, channel: row?.channel ?? null };
+  } catch {
+    return { id: alert.incident_id, channel: null };
+  }
+}
+
+/** "<#C…> (INC-n, dashboard)" — where the alert is being handled. */
+function incidentRef(env: Env, inc: { id: string; channel: string | null }): string {
+  const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
+  const id = base ? `<${base}/incidents/${encodeURIComponent(inc.id)}|${escapeMrkdwn(inc.id)}>` : escapeMrkdwn(inc.id);
+  return inc.channel ? `<#${inc.channel}> (${id})` : id;
+}
+
+/** Rewrite every Slack message posted for this alert (pages and notices). Best-effort per message. */
+async function rewriteAlertMessages(env: Env, alertId: string, text: string, blocks: unknown[]): Promise<void> {
   let rows: { channel: string; ts: string }[] = [];
   try {
     const res = await env.DB.prepare("SELECT channel, ts FROM oncall_alert_messages WHERE alert_id = ?")
-      .bind(alert.id)
+      .bind(alertId)
       .all<{ channel: string; ts: string }>();
     rows = res.results ?? [];
   } catch {
@@ -342,17 +366,6 @@ export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, reco
   }
   if (rows.length === 0) return;
   const slack = buildSlack(env);
-  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
-  const text = `Recovered: ${escapeMrkdwn(alert.title)}`;
-  const blocks = [
-    {
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: `:white_check_mark: *Recovered${sev}* — ${escapeMrkdwn(alert.title)}\n_The source recovered at ${slackTime(recoveredAt)}. Declare an incident if it's still a problem._`,
-      },
-    },
-  ];
   for (const r of rows) {
     try {
       await slack.updateMessage(r.channel, r.ts, text, blocks);
@@ -360,6 +373,88 @@ export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, reco
       /* non-fatal */
     }
   }
+}
+
+/**
+ * Rewrite every Slack message posted for this alert to "Recovered at …" with
+ * the Ack / Create incident buttons removed, so nobody acts on a cleared
+ * signal (issue #167). If the alert was promoted, point at the incident it
+ * became instead of prompting a new declare (issue #184), and leave out the
+ * alert's own severity (the incident may have moved on from it).
+ */
+export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, recoveredAt: string): Promise<void> {
+  const inc = await promotedIncident(env, alert);
+  const sev = !inc && alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const tail = inc
+    ? `Handled in ${incidentRef(env, inc)}.`
+    : "Declare an incident if it's still a problem.";
+  const text = `Recovered: ${escapeMrkdwn(alert.title)}`;
+  const blocks = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `:white_check_mark: *Recovered${sev}* — ${escapeMrkdwn(alert.title)}\n_The source recovered at ${slackTime(recoveredAt)}. ${tail}_`,
+      },
+    },
+  ];
+  await rewriteAlertMessages(env, alert.id, text, blocks);
+}
+
+/**
+ * Rewrite an open alert's Slack messages to show who acked it and whether it
+ * became an incident (issue #185). Called after an ack and after a promotion.
+ * - acked: "Acked by @x", Ack button gone, Create incident kept until promoted;
+ * - promoted: link to the incident, Create incident gone (Ack kept while the
+ *   alert is still firing, since the ladder still runs until someone acks).
+ * Recovered alerts are left to markAlertMessagesRecovered.
+ */
+export async function refreshAlertMessages(
+  env: Env,
+  alert: AlertRow,
+  ack: { by: string; at: string } | null,
+): Promise<void> {
+  if (alert.status === "resolved") return;
+  const inc = await promotedIncident(env, alert);
+  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const lines: string[] = [];
+  const external = alert.route === "external";
+  if (ack) {
+    lines.push(`:eyes: *Acked${sev}* — ${escapeMrkdwn(alert.title)}`);
+  } else if (external) {
+    lines.push(`:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}`);
+  } else {
+    lines.push(`:rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}`);
+  }
+  if (alert.body) lines.push(escapeMrkdwn(alert.body));
+  const notes: string[] = [];
+  if (ack) notes.push(`Acked by ${ackerLabel(ack.by)} at ${slackTime(ack.at)}. Escalation stopped.`);
+  if (inc) notes.push(`Promoted to ${incidentRef(env, inc)}.`);
+  if (notes.length) lines.push(`_${notes.join(" ")}_`);
+
+  const buttons: unknown[] = [];
+  // External notices never page, so they never had an Ack button.
+  if (!ack && !external) {
+    buttons.push({
+      type: "button",
+      text: { type: "plain_text", text: "Ack" },
+      style: "primary",
+      action_id: `${ACK_ACTION_PREFIX}${alert.id}`,
+      value: alert.id,
+    });
+  }
+  if (!inc) {
+    buttons.push({
+      type: "button",
+      text: { type: "plain_text", text: "Create incident" },
+      action_id: `${CREATE_INCIDENT_ACTION_PREFIX}${alert.id}`,
+      value: alert.id,
+    });
+  }
+  const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: lines.join("\n") } }];
+  if (buttons.length) blocks.push({ type: "actions", elements: buttons });
+  const text = `${ack ? "Acked" : "Alert"}: ${escapeMrkdwn(alert.title)}`;
+  await rewriteAlertMessages(env, alert.id, text, blocks);
 }
 
 /** One plain line into an incident channel about its originating alert. Best-effort. */

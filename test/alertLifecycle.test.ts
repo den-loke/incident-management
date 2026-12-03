@@ -2,7 +2,8 @@ import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
 import { routeNewAlert } from "../src/oncall/routing";
-import { CREATE_INCIDENT_ACTION_PREFIX, __setNotifierSlackClient } from "../src/oncall/notifier";
+import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX, __setNotifierSlackClient } from "../src/oncall/notifier";
+import { ackAlert } from "../src/oncall/escalation";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { mapZendeskWebhook } from "../src/oncall/zendesk";
@@ -198,6 +199,83 @@ describe("alert lifecycle", () => {
         .bind(out.alert.id)
         .first<{ incident_id: string | null }>();
       expect(alert?.incident_id).toBeNull();
+    });
+  });
+  describe("re-fire while the promoted alert is still open (#183)", () => {
+    it("notes the re-fire in the incident channel with the new title", async () => {
+      const key = "test_lc_open_refire";
+      await seedPromoted(key, "inc_lc_open_refire", "C_LC_OPEN_REFIRE");
+      // No recovery in between: the promoted alert is still open.
+      const out = await ingestAlert(env as any, { title: "LC_promoted 14x baseline", dedup_key: key });
+      expect(out).toEqual({ result: "linked", incident_id: "inc_lc_open_refire" });
+      expect(await openCount(key)).toBe(1);
+      const notes = fake.posted.filter((p) => p.channel === "C_LC_OPEN_REFIRE" && p.text.includes("fired again"));
+      expect(notes).toHaveLength(1);
+      expect(notes[0].text).toContain("14x baseline");
+      expect(fake.posted.some((p) => p.channel === FALLBACK)).toBe(false);
+    });
+
+    it("just folds when the incident it was promoted to is already resolved", async () => {
+      const key = "test_lc_open_refire_closed";
+      await seedPromoted(key, "inc_lc_open_closed", "C_LC_OPEN_CLOSED", "resolved");
+      const out = await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
+      expect(out.result).toBe("deduped");
+      expect(fake.posted.some((p) => p.channel === "C_LC_OPEN_CLOSED")).toBe(false);
+    });
+  });
+
+  describe("recovery after promotion (#184)", () => {
+    it("links the incident instead of prompting a new declare", async () => {
+      const key = "test_lc_rec_link";
+      const alert = await seedPromoted(key, "inc_lc_rec_link", "C_LC_REC_LINK");
+      await env.DB.prepare("INSERT INTO oncall_alert_messages (alert_id, channel, ts) VALUES (?, ?, ?)")
+        .bind(alert.id, FALLBACK, "111.222")
+        .run();
+      await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key, status: "resolved" });
+      const upd = fake.updated.find((u) => u.ts === "111.222");
+      const body = JSON.stringify(upd!.blocks);
+      expect(body).toContain("<#C_LC_REC_LINK>");
+      expect(body).toContain("inc_lc_rec_link");
+      expect(body).not.toContain("Declare an incident");
+    });
+  });
+
+  describe("ack shows on the page (#185)", () => {
+    async function pagedAlert(key: string) {
+      const out = await ingestAlert(env as any, { title: "LC_ack", dedup_key: key, severity: "sev3" });
+      if (out.result !== "created") throw new Error("expected created");
+      await routeNewAlert(env as any, out.alert);
+      const page = fake.postedBlocks.find((b) => b.channel === FALLBACK);
+      expect(page).toBeTruthy();
+      return { alert: out.alert, page: page! };
+    }
+
+    it("rewrites the page with who acked and drops the Ack button", async () => {
+      const { alert, page } = await pagedAlert("test_lc_ack");
+      const out = await ackAlert(env as any, alert.id, "UACKER1");
+      expect(out.result).toBe("acked");
+      const upd = fake.updated.find((u) => u.channel === FALLBACK && u.ts === page.ts);
+      expect(upd).toBeTruthy();
+      const body = JSON.stringify(upd!.blocks);
+      expect(body).toContain("Acked by <@UACKER1>");
+      expect(body).not.toContain(ACK_ACTION_PREFIX);
+      expect(body).toContain(CREATE_INCIDENT_ACTION_PREFIX);
+    });
+
+    it("names the web user for a web ack", async () => {
+      const { alert, page } = await pagedAlert("test_lc_ack_web");
+      await ackAlert(env as any, alert.id, "web:UWEBBY1");
+      const upd = fake.updated.find((u) => u.ts === page.ts);
+      expect(JSON.stringify(upd!.blocks)).toContain("<@UWEBBY1>");
+    });
+
+    it("does not rewrite again on a second ack", async () => {
+      const { alert } = await pagedAlert("test_lc_ack_twice");
+      await ackAlert(env as any, alert.id, "U_ONE");
+      const n = fake.updated.length;
+      const again = await ackAlert(env as any, alert.id, "U_TWO");
+      expect(again.result).toBe("ignored");
+      expect(fake.updated.length).toBe(n);
     });
   });
 });

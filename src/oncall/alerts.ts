@@ -81,6 +81,37 @@ async function openIncidentForKey(
   );
 }
 
+/**
+ * Post ":repeat: fired again" in the channel of the incident an alert was
+ * promoted to, if that incident is still open (#166, #183). Returns false when
+ * the incident is already resolved (nothing to tell).
+ */
+async function noteRefireInIncident(
+  env: Env,
+  db: D1Db,
+  incidentId: string,
+  input: AlertInput,
+  dedupKey: string,
+): Promise<boolean> {
+  const inc = await db.get<{ channel: string | null }>(
+    `SELECT c.channel AS channel FROM incidents i
+       LEFT JOIN incident_channels c ON c.incident_id = i.id
+      WHERE i.id = ? AND i.status != 'resolved'`,
+    [incidentId],
+  );
+  if (!inc) return false;
+  if (inc.channel) {
+    const { notifyIncidentOfAlert } = await import("./notifier");
+    await notifyIncidentOfAlert(
+      env,
+      inc.channel,
+      `:repeat: The alert that started this incident fired again: *${escapeMrkdwn(input.title)}*. Not paging on-call while this incident is open.`,
+    );
+  }
+  await auditSystem(env, input.source ?? "http", "alert.refire_linked", { type: "incident", id: incidentId }, { dedup_key: dedupKey });
+  return true;
+}
+
 /** Fold a repeat firing into an existing open alert (records the flap, no page). */
 async function foldInto(db: D1Db, primary: AlertRow): Promise<IngestOutcome> {
   const appended =
@@ -99,7 +130,9 @@ async function foldInto(db: D1Db, primary: AlertRow): Promise<IngestOutcome> {
  *   rewrite their Slack messages to "Recovered", and note it in any open
  *   incident they were promoted to.
  * - status:"firing" (default):
- *     - if an open alert with the same dedup_key exists → dedup (append a note),
+ *     - if an open alert with the same dedup_key exists → dedup (append a note);
+ *       if that alert was promoted to a still-open incident, also note the
+ *       re-fire in the incident channel and return "linked" (#183),
  *     - else if an open incident was promoted from this dedup_key → note the
  *       re-fire in its channel, no new alert and no page,
  *     - else create a new firing alert (the caller/sweep escalates it in slice 3).
@@ -144,19 +177,20 @@ export async function ingestAlert(
   // firing
   if (dedupKey) {
     const open = await openByDedup(db, dedupKey);
-    if (open.length > 0) return foldInto(db, open[0]);
+    if (open.length > 0) {
+      const folded = await foldInto(db, open[0]);
+      // Still open but already promoted: the incident must hear about it (#183).
+      const promoted = open.find((a) => a.incident_id)?.incident_id;
+      if (promoted) {
+        const told = await noteRefireInIncident(env, db, promoted, input, dedupKey);
+        if (told) return { result: "linked", incident_id: promoted };
+      }
+      return folded;
+    }
 
     const linked = await openIncidentForKey(db, dedupKey);
     if (linked) {
-      if (linked.channel) {
-        const { notifyIncidentOfAlert } = await import("./notifier");
-        await notifyIncidentOfAlert(
-          env,
-          linked.channel,
-          `:repeat: The alert that started this incident fired again: *${escapeMrkdwn(input.title)}*. Not paging on-call while this incident is open.`,
-        );
-      }
-      await auditSystem(env, input.source ?? "http", "alert.refire_linked", { type: "incident", id: linked.incident_id }, { dedup_key: dedupKey });
+      await noteRefireInIncident(env, db, linked.incident_id, input, dedupKey);
       return { result: "linked", incident_id: linked.incident_id };
     }
   }
