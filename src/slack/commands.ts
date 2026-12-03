@@ -15,6 +15,7 @@
 //   /incident status <status> [note]
 //                               → advance THIS channel's incident lifecycle status
 //   /incident resolve [note]    → request resolution (joint sign-off) for THIS incident
+//   /incident request <title>   → add a feature request to the board (#164)
 //   /incident help / (unknown)  → usage
 //
 // The bare-declare path reuses the SAME declare modal the Home-tab "Declare
@@ -30,6 +31,8 @@ import { declareIncident, postIncidentUpdate } from "../incidents/commands";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
+import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
+import { escapeMrkdwn } from "./escape";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -81,6 +84,7 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
   "• `/incident escalate <@user> [message]` — page someone for more hands on this incident",
+  "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
 
 /** Look up the incident that owns a Slack channel (null if the channel is unmapped). */
@@ -143,6 +147,9 @@ export async function handleSlackCommand(
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
+    case "request":
+    case "suggest":
+      return handleFeatureRequest(payload, arg, env);
     case "help":
       return ephemeral(USAGE);
     default:
@@ -307,3 +314,26 @@ async function handleEscalate(
   return ephemeral(`Paged <@${targetId}> to help on this incident.`);
 }
 
+
+/**
+ * `/incident request <idea>` — add a feature request to the board (#164), with
+ * the caller's upvote. Works in any channel. Bare, it links to the board.
+ */
+async function handleFeatureRequest(payload: SlashPayload, title: string, env: Env): Promise<Response> {
+  const board = boardUrl(env);
+  if (!title) {
+    return ephemeral(
+      `Usage: \`/incident request <your idea>\`. Everyone's requests are on the board, where you can upvote them: <${board}|Feature requests>`,
+    );
+  }
+  const invalid = validateRequest(title, "");
+  if (invalid === "title_too_long") {
+    return ephemeral(`Keep the title under ${TITLE_MAX} characters, then add details on the board: <${board}|Feature requests>`);
+  }
+  const created = await createRequest(env, { title, createdBy: payload.user_id });
+  await auditSlack(env, payload.user_id, "feature_request.create", { type: "feature_request", id: created.id }, { via: "slash", title });
+  return ephemeral(
+    `Added *${escapeMrkdwn(created.title)}* to the feature request board with your upvote. ` +
+      `<${boardUrl(env, created.id)}|Add details or see what others asked for>`,
+  );
+}

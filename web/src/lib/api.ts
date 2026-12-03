@@ -428,3 +428,70 @@ export function fetchPeople(): Promise<Person[]> {
   }
   return peoplePromise;
 }
+
+// --- Feature request board (#164) ---
+export const REQUEST_STATUSES = ["open", "planned", "in_progress", "done", "declined"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = {
+  open: "Open",
+  planned: "Planned",
+  in_progress: "In progress",
+  done: "Done",
+  declined: "Declined",
+};
+export interface FeatureRequest {
+  id: string;
+  title: string;
+  details: string | null;
+  status: RequestStatus;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  votes: number;
+  voted: boolean;
+}
+export interface FeatureRequestList {
+  requests: FeatureRequest[];
+  user_names: Record<string, string>;
+  can_triage: boolean;
+  viewer: string;
+}
+
+const REQUEST_ERRORS: Record<string, string> = {
+  title_required: "Give your request a title.",
+  title_too_long: "Keep the title under 140 characters. Put the rest in Details.",
+  details_too_long: "Details are limited to 4,000 characters.",
+  forbidden_not_engineering: "Only the Engineering team can change a request's status.",
+  forbidden_not_author: "You can only change your own request, and only while it's Open.",
+  not_found: "That request was deleted.",
+};
+async function requestCall<T>(path: string, method: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) throw new UnauthorizedError("not signed in");
+  const j = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error((j.error && REQUEST_ERRORS[j.error]) || j.error || `request failed (${res.status})`);
+  return j;
+}
+export function listFeatureRequests(): Promise<FeatureRequestList> {
+  return requestCall("/api/feature-requests", "GET");
+}
+export function submitFeatureRequest(title: string, details: string): Promise<FeatureRequest> {
+  return requestCall("/api/feature-requests", "POST", { title, details });
+}
+export function voteFeatureRequest(id: string, voted: boolean): Promise<{ votes: number; voted: boolean }> {
+  return requestCall(`/api/feature-requests/${encodeURIComponent(id)}/vote`, "POST", { voted });
+}
+export function updateFeatureRequest(
+  id: string,
+  patch: { title?: string; details?: string; status?: RequestStatus },
+): Promise<FeatureRequest> {
+  return requestCall(`/api/feature-requests/${encodeURIComponent(id)}`, "PATCH", patch);
+}
+export function deleteFeatureRequest(id: string): Promise<{ ok: true }> {
+  return requestCall(`/api/feature-requests/${encodeURIComponent(id)}`, "DELETE");
+}
