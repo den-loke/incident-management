@@ -168,7 +168,10 @@ function handleDeclare(
   }
   ctx.waitUntil(
     (async () => {
-      const { channelId } = await declareIncident(env, title);
+      const { channelId } = await declareIncident(env, title, undefined, undefined, undefined, {
+        declaredBy: payload.user_id,
+        sourceChannel: payload.channel_id || undefined,
+      });
       await buildSlack(env)
         .postMessage(channelId, `Incident declared by <@${payload.user_id}>.`)
         .catch(() => {});

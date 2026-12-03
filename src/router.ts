@@ -46,6 +46,10 @@ export function buildRouterSlack(env: Env): SlackClient {
 
 interface SlackEventEnvelope {
   type?: string;
+  /** Our own Slack app id (present on every Events API delivery). */
+  api_app_id?: string;
+  /** The installation(s) this event was delivered for; user_id is our bot user. */
+  authorizations?: { user_id?: string; is_bot?: boolean }[];
   event?: SlackEvent;
 }
 interface SlackEvent {
@@ -56,7 +60,34 @@ interface SlackEvent {
   text?: string;
   ts?: string;
   bot_id?: string;
+  app_id?: string;
+  bot_profile?: { app_id?: string; user_id?: string };
   tab?: string;
+}
+
+/**
+ * True when an event must be ignored as a bot echo. We ignore OUR OWN app's
+ * posts (loop protection) and pure bot posts that carry no human `user`.
+ *
+ * We deliberately do NOT ignore every event with a `bot_id`: Slack stamps a
+ * `bot_id` on messages a human posts through another app with their user
+ * token (e.g. the E2E persona app, or any integration acting as a user). Those
+ * are real people talking in the incident and must be captured and acted on.
+ */
+export function isBotEcho(envelope: SlackEventEnvelope, event: SlackEvent): boolean {
+  if (!event.bot_id) return false;
+  if (!event.user) return true; // a bot posting as itself, no human behind it
+  const ourApp = envelope.api_app_id;
+  if (ourApp && (event.app_id === ourApp || event.bot_profile?.app_id === ourApp)) {
+    return true;
+  }
+  const ourBotUsers = (envelope.authorizations ?? [])
+    .filter((a) => a.is_bot !== false)
+    .map((a) => a.user_id)
+    .filter(Boolean);
+  if (event.user && ourBotUsers.includes(event.user)) return true;
+  if (event.bot_profile?.user_id && ourBotUsers.includes(event.bot_profile.user_id)) return true;
+  return false;
 }
 
 const DECLARE_RE = /^(?:\/incident\s+)?declare\b\s*/i;
@@ -91,14 +122,12 @@ function parseResolve(text: string): string | undefined {
 
 /** True for a message we should treat as a declare trigger. */
 function isDeclareTrigger(event: SlackEvent): boolean {
-  if (event.bot_id) return false; // never react to our own posts
   const t = (event.text ?? "").trimStart();
   return DECLARE_RE.test(t);
 }
 
 /** True for a message we should treat as a resolve trigger. */
 function isResolveTrigger(event: SlackEvent): boolean {
-  if (event.bot_id) return false; // never react to our own posts
   const t = (event.text ?? "").trimStart();
   return RESOLVE_RE.test(t);
 }
@@ -123,8 +152,8 @@ export async function routeSlackEvent(
   if (event.type !== "message" && event.type !== "app_mention") {
     return { action: "ignored" };
   }
-  if (event.bot_id || event.subtype) {
-    // Skip bot echoes and edited/joined/left system subtypes.
+  if (event.subtype || isBotEcho(envelope, event)) {
+    // Skip our own bot echoes and edited/joined/left system subtypes.
     return { action: "ignored" };
   }
 
@@ -132,7 +161,10 @@ export async function routeSlackEvent(
 
   if (isDeclareTrigger(event)) {
     const name = parseDeclare(event.text ?? "");
-    const { incidentId, channelId } = await declareIncident(env, name);
+    const { incidentId, channelId } = await declareIncident(env, name, undefined, undefined, undefined, {
+      declaredBy: event.user,
+      sourceChannel: event.channel,
+    });
     return { action: "declared", incidentId, channelId };
   }
 

@@ -43,8 +43,6 @@ export default defineWorkersConfig(async () => {
               // /api/practice/* tests run the real gate.
               DEPLOYMENT_ENV: "test",
               PRACTICE_API_TOKEN: "e2e-practice-token",
-              // MCP connector bearer token so /mcp tests can authenticate.
-              MCP_TOKEN: "e2e-mcp-token",
             },
           },
         },
