@@ -7,10 +7,10 @@ import path from "node:path";
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: { "@": path.resolve(import.meta.dirname, "./src") },
   },
   build: {
-    outDir: path.resolve(__dirname, "../public"),
+    outDir: path.resolve(import.meta.dirname, "../public"),
     emptyOutDir: true,
   },
   server: {

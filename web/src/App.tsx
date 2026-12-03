@@ -4,7 +4,7 @@ import { LoginScreen } from "@/components/LoginScreen";
 import { AppShell } from "@/components/AppShell";
 import { CommandPalette, useCommandPalette } from "@/components/CommandPalette";
 import { DeclareIncidentDialog } from "@/components/IncidentActions";
-import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router";
 import { NavigationBridge } from "@/lib/router";
 import { StatusPageView } from "@/pages/StatusPageView";
 import { IncidentsListPage } from "@/pages/IncidentsListPage";

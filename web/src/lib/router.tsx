@@ -5,7 +5,7 @@
 // navigate) so components don't import react-router directly.
 
 import { useEffect } from "react";
-import { Link as RRLink, useLocation, useNavigate } from "react-router-dom";
+import { Link as RRLink, useLocation, useNavigate } from "react-router";
 
 /**
  * Rewrite legacy URLs in place before the router mounts, so links already
