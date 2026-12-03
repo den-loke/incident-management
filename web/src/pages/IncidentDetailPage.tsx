@@ -162,7 +162,7 @@ function PropertiesRail({
   const d = deriveDurations(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
   const slackUrl = incident.channel
-    ? `https://slack.com/app_redirect?channel=${incident.channel}`
+    ? (incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)
     : null;
 
   return (

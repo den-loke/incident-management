@@ -91,6 +91,8 @@ export interface Incident {
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
   channel: string | null;
+  /** Browser link to the channel in our workspace; prefer this over building one. */
+  channel_url?: string | null;
   external_links?: ExternalLink[];
   messages?: IncidentMessage[];
 }

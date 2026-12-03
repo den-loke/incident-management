@@ -158,3 +158,17 @@ describe("regions on incidents and maintenance", () => {
     expect(await regionsOf(row!.id)).toEqual(["uk", "us"]);
   });
 });
+
+import { slackChannelUrl } from "../src/ui/statusPage";
+describe("slackChannelUrl", () => {
+  it("pins the install's team id so Slack opens the right workspace", () => {
+    expect(slackChannelUrl({ SLACK_TEAM_ID: "T0BUESRDY68" }, "C123")).toBe(
+      "https://app.slack.com/client/T0BUESRDY68/C123",
+    );
+  });
+  it("falls back to app_redirect without a team id", () => {
+    expect(slackChannelUrl({ SLACK_TEAM_ID: "" }, "C123")).toBe(
+      "https://slack.com/app_redirect?channel=C123",
+    );
+  });
+});

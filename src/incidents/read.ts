@@ -11,10 +11,13 @@ import type { Incident, IncidentUpdate } from "../status/types";
 import { PostmortemStore } from "../postmortem/store";
 import type { PostmortemWithItems } from "../postmortem/types";
 import { deriveDurationsSeconds } from "./durations";
+import { slackChannelUrl } from "../ui/statusPage";
 
 export interface IncidentDetail extends Incident {
   updates: IncidentUpdate[];
   channel: string | null;
+  /** Link to the channel in our workspace (team id pinned). */
+  channel_url: string | null;
   /** Affected regions; [] = all regions. */
   regions: string[];
   regions_label: string;
@@ -49,6 +52,7 @@ export async function getIncidentDetail(
     regions_label: regionsLabel(readRegions((incident as { regions?: string }).regions)),
     updates,
     channel: chan?.channel ?? null,
+    channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
     durations: deriveDurationsSeconds(incident),
   };
 }
