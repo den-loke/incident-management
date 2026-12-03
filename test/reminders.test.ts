@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sweepStakeholderReminders, thresholdLabel, __setReminderSlackClient } from "../src/incidents/reminders";
+import { sweepStakeholderReminders, thresholdLabel, elapsedLabel, resolveNudgeTarget, __setReminderSlackClient } from "../src/incidents/reminders";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import type { Env } from "../src/env";
 
@@ -153,6 +153,61 @@ describe("stakeholder-waiting reminders", () => {
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
     // Immediately again: last_reminded_at just set → within window → no-op.
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(0);
+  });
+
+  it("nudges someone other than the requester when a resolve request is pending (#146)", async () => {
+    await seed({ id: "INC-10", severity: "sev1", lastUpdatedMinsAgo: 1, csl: "U_CSL", el: "U0ENGINEER" });
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at) VALUES ('INC-10', 'U0ENGINEER', ?)",
+    ).bind(iso(20)).run();
+    expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
+    const text = fake.posted[0].text;
+    expect(text).toContain("<@U_CSL>");
+    expect(text).toContain("resolve requested by <@U0ENGINEER>");
+    expect(text).toContain("waiting for a second person");
+    expect(text).not.toContain("Post an update for stakeholders");
+    const audit = await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE target_id = 'INC-10' ORDER BY rowid DESC LIMIT 1",
+    ).first<{ action: string }>();
+    expect(audit?.action).toBe("incident.resolve_pending_reminder");
+  });
+
+  it("waits a full threshold after the resolve request before nudging", async () => {
+    // Quiet for 40 min, but the request is only 5 min old: no stakeholder nag either.
+    await seed({ id: "INC-11", severity: "sev1", lastUpdatedMinsAgo: 40, csl: "U_CSL", el: "U_ENG" });
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at) VALUES ('INC-11', 'U_ENG', ?)",
+    ).bind(iso(5)).run();
+    expect((await sweepStakeholderReminders(env as any)).reminded).toBe(0);
+  });
+
+  it("ignores a confirmed resolve request", async () => {
+    await seed({ id: "INC-12", severity: "sev1", lastUpdatedMinsAgo: 20, csl: "U_CSL", el: "U_ENG" });
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at, confirmed_by, confirmed_at) VALUES ('INC-12', 'U_ENG', ?, 'U_CSL', ?)",
+    ).bind(iso(20), iso(1)).run();
+    await sweepStakeholderReminders(env as any);
+    expect(fake.posted[0].text).toContain("Post an update for stakeholders");
+  });
+});
+
+describe("resolveNudgeTarget", () => {
+  it("prefers the CSL, skips the requester (across surfaces), then falls back to @channel", () => {
+    expect(resolveNudgeTarget("U_ENG", "U_CSL", "U_ENG")).toBe("<@U_CSL>");
+    expect(resolveNudgeTarget("web:U_CSL", "U_CSL", "U_ENG")).toBe("<@U_ENG>");
+    expect(resolveNudgeTarget("U_X", null, "U_X")).toBe("<!channel>");
+    expect(resolveNudgeTarget("U_X", null, null)).toBe("<!channel>");
+  });
+});
+
+describe("elapsedLabel", () => {
+  it("reports real minutes when timers are not compressed", () => {
+    expect(elapsedLabel({ DEPLOYMENT_ENV: "production" } as Env, 20 * 60_000)).toBe("~20 min");
+  });
+  it("reports nominal time on compressed test timers", () => {
+    const t = { DEPLOYMENT_ENV: "test", TIME_SCALE: "60" } as Env;
+    expect(elapsedLabel(t, 15_000)).toBe("~15 min");
+    expect(elapsedLabel(t, 4 * 60_000)).toBe("~4 h");
   });
 });
 

@@ -20,6 +20,7 @@ const ACTION_LABEL: Record<string, string> = {
   "incident.summarize": "Asked for a summary",
   "incident.summary.auto": "Posted automatic summary",
   "incident.stakeholder_reminder": "Reminded stakeholders",
+  "incident.resolve_pending_reminder": "Reminded about pending resolve",
   "incident.jira.create": "Created Jira issue",
   "incident.jira.link": "Linked Jira issue",
   "suggestion.accept": "Accepted a suggestion",
