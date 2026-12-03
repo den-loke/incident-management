@@ -363,3 +363,28 @@ export function fetchTeams(): Promise<TeamsResponse> {
     return r.json() as Promise<TeamsResponse>;
   });
 }
+
+export interface AskCitation {
+  tool: string;
+  args: Record<string, unknown>;
+  incident_ids: string[];
+}
+export type AskResponse =
+  | { ok: true; answer: string; citations: AskCitation[]; remaining: number }
+  | { ok: false; error: string; message: string };
+
+/** Cmd+K "Ask": a question answered from the incident data (capped per day). */
+export async function askQuestion(question: string): Promise<AskResponse> {
+  const res = await fetch("/api/ask", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ question }),
+  });
+  if (res.status === 401) throw new UnauthorizedError("not signed in");
+  try {
+    return (await res.json()) as AskResponse;
+  } catch {
+    return { ok: false, error: "bad_response", message: `Ask failed (${res.status}).` };
+  }
+}
