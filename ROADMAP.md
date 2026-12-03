@@ -34,6 +34,13 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   status page. Statuspage.io remains the external mirror if/when its sink is built.
 
 ## Shipped
+- ✅ **Practice API for agent-driven practice runs (test env only)** — #81.
+  `/api/practice/incidents/*` (`src/practice/api.ts`) lets an agent declare,
+  inspect, update, talk in the channel and resolve (real two-person handshake)
+  as one of four fixed personas (`incident_commander`, `engineer`, `support`,
+  `customer_success`), each audited as `practice:<persona>`. Fails closed unless
+  `DEPLOYMENT_ENV=test` and `PRACTICE_API_TOKEN` are both set; production never
+  gets the token. Setup in `docs/DEPLOY.md`.
 - ✅ **Cmd+K command palette (navigation + quick actions)** — a dependency-free
   ⌘K / Ctrl+K overlay (`web/src/components/CommandPalette.tsx`) matching the
   zero-dep hash router. Two tiers: **navigation** (every left-nav page from the

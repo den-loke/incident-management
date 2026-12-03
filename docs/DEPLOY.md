@@ -201,3 +201,34 @@ A token stops working as soon as the person who created it leaves the
 Engineering team (or the workspace), and comes back if they rejoin. Revoke a
 token on the same page to kill it for good. Every incident an agent raises is
 audited as `mcp:<agent name>`.
+
+## Practice API (test env only, optional)
+
+Lets an agent run whole practice incidents against the **test** deployment over
+HTTP. It fails closed: every `/api/practice/*` request returns
+`404 practice_api_disabled` unless `DEPLOYMENT_ENV` is exactly `test` (already set
+in `wrangler.jsonc` for `--env test`; production is `production`) **and**
+`PRACTICE_API_TOKEN` is set. Never put the token on production.
+
+```bash
+openssl rand -hex 32 | wrangler secret put PRACTICE_API_TOKEN --env test
+```
+
+The agent sends `Authorization: Bearer <token>`. Every write names a `persona`,
+one of `incident_commander`, `engineer`, `support`, `customer_success`. A persona
+is a simulated actor label, not a permission: it is recorded as
+`practice:<persona>` in the audit log, shown inline on timeline updates, and
+stored as the author of channel messages.
+
+| Method + path | Body | What it does |
+|---|---|---|
+| `POST /api/practice/incidents` | `persona`, `name`, optional `body`, `severity` (`sev1`–`sev3`), `routing_path` | Declares an incident (real Slack channel in the test workspace). `201 {incidentId, channelId}` |
+| `GET /api/practice/incidents/:id` | none | Incident detail + timeline, channel transcript, pending resolution request |
+| `POST /api/practice/incidents/:id/updates` | `persona`, `body`, optional `status` (`investigating`/`identified`/`monitoring`) | Timeline update. `status: "resolved"` is refused (`use_resolve_flow`) |
+| `POST /api/practice/incidents/:id/messages` | `persona`, `text` | Posts in the incident channel as `[practice:<persona>]` and records it in the transcript |
+| `POST /api/practice/incidents/:id/resolve` | `persona`, optional `body` | Requests resolution |
+| `POST /api/practice/incidents/:id/resolve/confirm` | `persona` | Confirms; `409 same_person` if it is the requesting persona |
+
+Errors: `401 unauthorized` (missing/wrong token), `400 invalid_persona` (lists
+the valid set), `404 not_found` (unknown incident). Responses never echo the
+token. Status-page actions and Slack-interaction emulation are out of scope.
