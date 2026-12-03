@@ -404,10 +404,10 @@ export interface AskCitation {
   incident_ids: string[];
 }
 export type AskResponse =
-  | { ok: true; answer: string; citations: AskCitation[]; remaining: number }
+  | { ok: true; answer: string; citations: AskCitation[] }
   | { ok: false; error: string; message: string };
 
-/** Cmd+K "Ask": a question answered from the incident data (capped per day). */
+/** Cmd+K "Ask": a question answered from the incident data (no daily cap). */
 export async function askQuestion(question: string): Promise<AskResponse> {
   const res = await fetch("/api/ask", {
     method: "POST",

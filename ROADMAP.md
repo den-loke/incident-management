@@ -69,10 +69,10 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   (report, insights, follow-ups, history, incident, timeline, post-mortem data; never
   `raise_incident` or any write tool), at most 4 model turns, and returns the answer
   with the tools it used and the incidents they touched (linked in the palette).
-  Hard-coded cap of **200 model calls per UTC day** across the deployment, shared with
-  the Slack bot (classifier, in-channel answers, auto-summary ticks, #176) and counted
-  in D1 `ai_usage`; over the cap Ask answers "daily limit reached" and the bot falls
-  back to its no-OpenAI paths, without calling the model.
+  **No daily cap** (Den, 2026-12-03: spend is controlled by the budget on the OpenAI
+  API key). Model calls from Ask and the Slack bot (classifier, in-channel answers,
+  auto-summary ticks, #176) are still counted per UTC day in D1 `ai_usage` for
+  reporting, but nothing is blocked or falls back because of the count.
 - ✅ **Full incident-channel conversation capture** — Den: "everything discussed in
   the incident channel should be captured." Previously plain chat was routed but
   NOT persisted (the DO's `message` handler no-op'd; only 15-min AI summaries made

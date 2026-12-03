@@ -828,7 +828,7 @@ export default {
     }
 
     // --- Cmd+K "Ask" (session-gated): a question answered via the MCP read
-    // tools, capped at ASK_DAILY_CAP questions a day. POST /api/ask {question} ---
+    // tools. POST /api/ask {question} ---
     if (request.method === "POST" && url.pathname === "/api/ask") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
@@ -837,7 +837,7 @@ export default {
       const { askQuestion } = await import("./ask/service");
       const out = await askQuestion(env, question, `web:${session.user_id}`);
       if (out.ok) return json(out);
-      const status = out.error === "daily_limit_reached" ? 429 : out.error === "not_configured" ? 503 : out.error === "model_failed" ? 502 : 400;
+      const status = out.error === "not_configured" ? 503 : out.error === "model_failed" ? 502 : 400;
       return json(out, status);
     }
 
