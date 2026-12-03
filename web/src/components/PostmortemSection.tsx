@@ -7,7 +7,7 @@ import * as api from "@/lib/api";
 import type { Postmortem } from "@/lib/api";
 import type { IncidentUpdate } from "@/types";
 import { fmt } from "@/components/incidentUi";
-import { renderMentions } from "@/lib/utils";
+import { SlackText } from "@/components/SlackText";
 
 // Fixed post-incident sections with static per-section guidance (single-tenant:
 // hard-coded, NOT a section builder). The AI draft populates them; a human edits
@@ -117,7 +117,7 @@ export function PostmortemSection({
                   <li key={u.id} className="text-xs">
                     <time className="text-muted-foreground">{fmt(u.created_at)}</time>{" "}
                     <span className="text-muted-foreground">· {u.status}</span>
-                    <div className="text-foreground">{renderMentions(u.body)}</div>
+                    <div className="text-foreground"><SlackText text={u.body} /></div>
                   </li>
                 ))}
               </ol>

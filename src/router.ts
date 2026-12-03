@@ -8,7 +8,13 @@ import {
 } from "./incidents/commands";
 import { requestResolve } from "./incidents/jointResolve";
 import { publishHomeView } from "./stakeholders/service";
-import { buildIntentClassifier, applyIntent, isQuestion } from "./incidents/intent";
+import {
+  buildIntentClassifier,
+  applyIntent,
+  isQuestion,
+  invalidSeverityLevel,
+  invalidSeverityReply,
+} from "./incidents/intent";
 import { answerMention } from "./incidents/answerer";
 import type { SlackClient } from "./clients/slack";
 import { WebApiSlackClient } from "./clients/slack";
@@ -186,6 +192,15 @@ export async function routeSlackEvent(
   // functions — a third surface alongside slash commands + the button panel.
   // (A resolve intent still flows through the joint-resolve requestResolve path.)
   if (event.type === "app_mention") {
+    // "set severity to sev7": there is no such level, so say what the levels
+    // are instead of handing it to the classifier or the question answerer (#149).
+    const badLevel = invalidSeverityLevel(event.text ?? "");
+    if (badLevel) {
+      await buildRouterSlack(env)
+        .postMessage(event.channel, `<@${event.user ?? "there"}> ${invalidSeverityReply(badLevel)}`)
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "invalid-severity" };
+    }
     const intent = await buildIntentClassifier(env).classify(event.text ?? "");
     // A question labelled `summarize` ("what's the status and who's leading?")
     // is still a question: answer the asker rather than post an unaddressed

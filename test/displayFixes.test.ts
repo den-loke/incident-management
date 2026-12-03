@@ -1,0 +1,130 @@
+// Web display + Slack reply fixes from exploratory testing: #159 (raw Slack
+// formatting on the web), #160 (external incidents: no Engineering Lead claim),
+// #149 (reply to an invalid severity level).
+import { env } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { slackToSegments, slackToPlain } from "../web/src/lib/slackText";
+import { invalidSeverityLevel, invalidSeverityReply, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { claimRole, notApplicableText, __setRolesSlackClient } from "../src/roles/service";
+import { RoleStore } from "../src/roles/store";
+import { D1Db } from "../src/status/d1";
+import { FakeSlackClient } from "../src/clients/fakeSlack";
+
+describe("slackToSegments (#159)", () => {
+  it("renders emoji shortcodes and bold", () => {
+    const segs = slackToSegments(":white_check_mark: *Incident resolved.* false alarm");
+    expect(segs).toEqual([
+      { text: "✅ " },
+      { text: "Incident resolved.", bold: true },
+      { text: " false alarm" },
+    ]);
+  });
+
+  it("resolves mentions, falling back to the id", () => {
+    expect(slackToPlain("<@U0BU9BJDUG7> set severity to sev1", { U0BU9BJDUG7: "Incidents" }))
+      .toBe("@Incidents set severity to sev1");
+    expect(slackToPlain("<@U0UNKNOWN1> hi")).toBe("@U0UNKNOWN1 hi");
+  });
+
+  it("handles italic, strike, code, nesting, links, channels and entities", () => {
+    expect(slackToSegments("_maybe_ ~no~ `x*y*z`")).toEqual([
+      { text: "maybe", italic: true },
+      { text: " " },
+      { text: "no", strike: true },
+      { text: " " },
+      { text: "x*y*z", code: true },
+    ]);
+    expect(slackToSegments("*bold _both_*")).toEqual([
+      { text: "bold ", bold: true },
+      { text: "both", bold: true, italic: true },
+    ]);
+    expect(slackToPlain("<https://x.test/a|the runbook> in <#C123|inc-42> &amp; <!here>"))
+      .toBe("the runbook in #inc-42 & @here");
+  });
+
+  it("leaves snake_case, arithmetic and unknown shortcodes alone", () => {
+    expect(slackToPlain("call set_regions_now with 2*3*4 :custom_party:"))
+      .toBe("call set_regions_now with 2*3*4 :custom_party:");
+    expect(slackToSegments("call set_regions_now")).toEqual([{ text: "call set_regions_now" }]);
+  });
+});
+
+describe("invalidSeverityLevel (#149)", () => {
+  it("flags levels that don't exist", () => {
+    expect(invalidSeverityLevel("<@U_BOT> set severity to sev7")).toBe("SEV7");
+    expect(invalidSeverityLevel("<@U_BOT> severity: SEV-0")).toBe("SEV0");
+    expect(invalidSeverityLevel("<@U_BOT> sev 9 please")).toBe("SEV9");
+  });
+
+  it("passes real levels and non-severity text", () => {
+    for (const t of ["set severity to sev1", "severity: SEV-1", "set sev to 3", "this is sev2", "update please", "INC-7 is slow"]) {
+      expect(invalidSeverityLevel(`<@U_BOT> ${t}`)).toBeNull();
+    }
+    // A correction that ends on a real level is left to the classifier.
+    expect(invalidSeverityLevel("<@U_BOT> sev7, no wait, sev2")).toBeNull();
+  });
+
+  it("replies with the real levels in the channel and changes nothing", async () => {
+    const slack = new FakeSlackClient();
+    __setRouterSlackClient(() => slack);
+    const classifier = new FakeIntentClassifier();
+    __setIntentClassifier(() => classifier);
+    try {
+      await env.DB.prepare(
+        "INSERT INTO incidents (id, name, status, severity, created_at) VALUES ('inc_sev7', 'Sev7', 'investigating', 'sev1', ?)",
+      ).bind(new Date().toISOString()).run();
+      await env.DB.prepare("INSERT INTO incident_channels (channel, incident_id, do_id) VALUES ('C_SEV7', 'inc_sev7', 'inc_sev7')").run();
+      const res = await routeSlackEvent(
+        { type: "event_callback", event: { type: "app_mention", channel: "C_SEV7", user: "U_DEN", text: "<@U_BOT> set severity to sev7" } } as Parameters<typeof routeSlackEvent>[0],
+        env as any,
+      );
+      expect(res.action).toBe("answered");
+      expect(res.intent).toBe("invalid-severity");
+      expect(slack.posted).toEqual([
+        expect.objectContaining({ channel: "C_SEV7", text: `<@U_DEN> ${invalidSeverityReply("SEV7")}` }),
+      ]);
+      expect(slack.posted[0].text).toContain("Severity is SEV1, SEV2 or SEV3.");
+      expect(classifier.calls).toHaveLength(0);
+      const updates = await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = 'inc_sev7'").first<{ n: number }>();
+      expect(updates?.n).toBe(0);
+    } finally {
+      __setRouterSlackClient(undefined);
+      __setIntentClassifier(undefined);
+      await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = 'inc_sev7'").run();
+      await env.DB.prepare("DELETE FROM incidents WHERE id = 'inc_sev7'").run();
+    }
+  });
+});
+
+describe("role claims follow the routing path (#160)", () => {
+  let slack: FakeSlackClient;
+  beforeEach(async () => {
+    slack = new FakeSlackClient();
+    __setRolesSlackClient(() => slack);
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, routing_path, created_at) VALUES ('inc_ext', 'Partner down', 'investigating', 'external', ?), ('inc_int', 'Checkout 500s', 'investigating', 'internal', ?)",
+    ).bind(now, now).run();
+  });
+  afterEach(async () => {
+    __setRolesSlackClient(undefined);
+    await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id IN ('inc_ext', 'inc_int')").run();
+    await env.DB.prepare("DELETE FROM incidents WHERE id IN ('inc_ext', 'inc_int')").run();
+  });
+
+  it("refuses an Engineering Lead claim on an external incident, with an ephemeral", async () => {
+    const out = await claimRole(env as any, "inc_ext", "C_EXT", "engineering_lead", "U_ENG");
+    expect(out).toEqual({ kind: "not_applicable" });
+    expect(await new RoleStore(new D1Db(env.DB)).list("inc_ext")).toHaveLength(0);
+    expect(slack.ephemeral).toEqual([
+      { channel: "C_EXT", user: "U_ENG", text: notApplicableText("engineering_lead") },
+    ]);
+  });
+
+  it("still allows the Customer Support Lead on external, and both roles on internal", async () => {
+    expect(await claimRole(env as any, "inc_ext", "C_EXT", "customer_support_lead", "U_SUP")).toEqual({ kind: "claimed" });
+    expect(await claimRole(env as any, "inc_int", "C_INT", "engineering_lead", "U_ENG")).toEqual({ kind: "claimed" });
+    expect(slack.ephemeral).toHaveLength(0);
+  });
+});

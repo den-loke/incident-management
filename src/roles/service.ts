@@ -106,7 +106,14 @@ export async function postRolesPanel(
 export type ClaimOutcome =
   | { kind: "claimed" }
   | { kind: "takeover"; previous: string }
-  | { kind: "unchanged" };
+  | { kind: "unchanged" }
+  /** Refused: the incident's routing path has no such role (#160). */
+  | { kind: "not_applicable" };
+
+/** Ephemeral reply to a claim the routing path doesn't use. Exported for tests. */
+export function notApplicableText(role: IncidentRole): string {
+  return `This is an external incident, so it has no ${ROLE_LABEL[role]}. Only the Customer Support Lead can be claimed.`;
+}
 
 /** Channel line for a takeover. Exported for tests. */
 export function takeoverText(role: IncidentRole, from: string, to: string): string {
@@ -122,11 +129,26 @@ export function takeoverText(role: IncidentRole, from: string, to: string): stri
 export async function claimRole(
   env: Env,
   incidentId: string,
-  _channelId: string,
+  channelId: string,
   role: IncidentRole,
   slackUserId: string,
 ): Promise<ClaimOutcome> {
   const db = new D1Db(env.DB);
+  // Only roles the incident's routing path uses can be claimed: an external
+  // incident has no Engineering Lead, so an old card's button (or a forged
+  // click) must not give it one the Slack card then hides (#160).
+  const path = await db.get<{ routing_path: RoutingPath | null }>(
+    "SELECT routing_path FROM incidents WHERE id = ?",
+    [incidentId],
+  );
+  if (!rolesForPath(path?.routing_path ?? "internal").includes(role)) {
+    try {
+      await buildSlack(env).postEphemeral(channelId, slackUserId, notApplicableText(role));
+    } catch {
+      /* non-fatal */
+    }
+    return { kind: "not_applicable" };
+  }
   // The claim itself (source of truth) must always persist.
   const { previous, changed } = await new RoleStore(db).assign(incidentId, role, slackUserId);
   // Same person clicking again: nothing changed, so no edit and no noise.

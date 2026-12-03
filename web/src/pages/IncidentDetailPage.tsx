@@ -13,7 +13,8 @@ import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
 import type { RegionId } from "@/types";
-import { uname, renderMentions } from "@/lib/utils";
+import { uname } from "@/lib/utils";
+import { SlackText } from "@/components/SlackText";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import * as api from "@/lib/api";
@@ -22,12 +23,10 @@ import {
   ROLE_LABEL,
   SEVERITY_LABEL,
   ROUTING_PATH_LABEL,
+  rolesForPath,
   type Incident,
-  type IncidentRole,
   type StatusResponse,
 } from "@/types";
-
-const ROLE_ORDER: IncidentRole[] = ["engineering_lead", "customer_support_lead"];
 
 /** A labelled value row in the Properties rail. */
 function Prop({ label, children }: { label: string; children: ReactNode }) {
@@ -140,7 +139,7 @@ function ConversationBlock({
                 </span>
               )}
               <div className={m.kind === "bot" ? "text-muted-foreground" : ""}>
-                {renderMentions(m.text, names)}
+                <SlackText text={m.text} names={names} />
               </div>
             </li>
           ))}
@@ -197,7 +196,7 @@ function PropertiesRail({
         <Separator />
         {/* Roles */}
         <div className="space-y-1">
-          {ROLE_ORDER.map((role) => {
+          {rolesForPath(incident.routing_path).map((role) => {
             const uid = byRole.get(role);
             return (
               <div key={role} className="flex items-center justify-between gap-4 py-1 text-sm">
@@ -333,7 +332,7 @@ function ActivityTimeline({
                       {fmt(u.created_at)}
                     </time>
                   </div>
-                  <p className="text-sm">{renderMentions(u.body, names)}</p>
+                  <p className="text-sm"><SlackText text={u.body} names={names} /></p>
                 </li>
               );
             })}
