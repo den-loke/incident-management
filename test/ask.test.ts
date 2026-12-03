@@ -82,6 +82,7 @@ describe("Ask", () => {
     const out = await askQuestion(env as any, "How are we doing this month?", ACTOR, { now: DAY });
     expect(out).toMatchObject({ ok: true, answer: "final" });
     expect(seen).toHaveLength(4);
+    expect(await aiCallsToday(env as any, DAY)).toBe(4); // one per model turn
     expect(seen[3].tools).toEqual([]); // last round: answer only
   });
 
