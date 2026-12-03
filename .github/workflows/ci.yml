@@ -44,3 +44,8 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Browser routing regressions
+        run: |
+          npm --prefix web exec -- playwright install --with-deps chromium
+          npm --prefix web run test:routing

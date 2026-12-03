@@ -290,7 +290,7 @@ export async function notifyPromotion(
 ): Promise<void> {
   const slack = buildSlack(env);
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
-  const dash = base ? ` (<${base}/?incident=${incidentId}|dashboard>)` : "";
+  const dash = base ? ` (<${base}/incidents/${encodeURIComponent(incidentId)}|dashboard>)` : "";
   try {
     await slack.postMessage(
       pagingChannel,

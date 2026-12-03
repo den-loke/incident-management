@@ -137,7 +137,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
   }
 
   if (s.appBaseUrl) {
-    const url = `${s.appBaseUrl.replace(/\/$/, "")}/?incident=${s.incidentId}`;
+    const url = `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${encodeURIComponent(s.incidentId)}`;
     blocks.push({
       type: "context",
       elements: [{ type: "mrkdwn", text: `<${url}|View this incident in the dashboard ↗>` }],

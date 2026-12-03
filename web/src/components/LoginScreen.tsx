@@ -6,6 +6,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
+import { loginPath } from "../../../src/ui/appPaths";
 
 export function LoginScreen() {
   return (
@@ -16,7 +17,7 @@ export function LoginScreen() {
           <CardDescription>Restricted to our Slack workspace.</CardDescription>
         </CardHeader>
         <CardContent className="flex justify-center">
-          <a className={buttonVariants()} href="/auth/login">
+          <a className={buttonVariants()} href={loginPath(new URL(window.location.href))}>
             Sign in with Slack
           </a>
         </CardContent>

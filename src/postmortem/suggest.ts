@@ -43,7 +43,7 @@ export async function suggestPostmortemPublish(
   if (pending) return { posted: false, reason: "already_suggested" };
 
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
-  const link = base ? ` <${base}/?incident=${incidentId}|Review the draft>.` : "";
+  const link = base ? ` <${base}/incidents/${encodeURIComponent(incidentId)}|Review the draft>.` : "";
   const ts = await slack.postMessage(
     ch.channel,
     `:memo: The post-mortem draft for *${incidentId}* is ready.${link} React ✅ to publish it, or ❌ to keep it as a draft.`,

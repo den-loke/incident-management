@@ -3,7 +3,7 @@
 // Flow:
 //   GET  /auth/login    -> 302 to Slack's OIDC authorize endpoint (state cookie set)
 //   GET  /auth/callback -> exchange code for an id_token (JWT), verify the workspace
-//                          matches SLACK_TEAM_ID, mint a signed session cookie, 302 to /
+//                          matches SLACK_TEAM_ID, mint a session, return to the app page
 //   GET  /auth/logout   -> clear the session cookie, 302 to /auth/login
 //
 // The workspace-membership check IS the authorization gate: we accept any member
@@ -14,6 +14,7 @@
 // accept tokens from a less-trusted path.)
 
 import type { Env } from "../env";
+import { canonicalAppPath, localAppPath } from "../ui/appPaths";
 import {
   SESSION_COOKIE,
   clearCookieHeader,
@@ -67,8 +68,12 @@ function redirectUri(url: URL): string {
 // --- Route handlers -------------------------------------------------------
 
 export function handleLogin(url: URL, env: Env): Response {
+  const requested = localAppPath(url.searchParams.get("returnTo"), url.origin);
+  const returnTo = requested
+    ? localAppPath(canonicalAppPath(new URL(requested, url.origin)), url.origin) ?? "/"
+    : "/";
   // In bypass mode there is nothing to authorize against — go straight in.
-  if (isBypass(env)) return redirect(`${url.origin}/`);
+  if (isBypass(env)) return redirect(`${url.origin}${returnTo}`);
 
   const state = crypto.randomUUID();
   const authorize = new URL(SLACK_AUTHORIZE);
@@ -80,7 +85,8 @@ export function handleLogin(url: URL, env: Env): Response {
   if (env.SLACK_TEAM_ID) authorize.searchParams.set("team", env.SLACK_TEAM_ID);
 
   const stateCookie = [
-    `${STATE_COOKIE}=${state}`,
+    // Keep the destination with this login's CSRF state, not in callback input.
+    `${STATE_COOKIE}=${encodeURIComponent(JSON.stringify({ state, returnTo }))}`,
     "Path=/auth",
     "HttpOnly",
     "Secure",
@@ -106,9 +112,15 @@ export async function handleCallback(
 
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
-  const expectedState = readCookie(request.headers.get("Cookie"), STATE_COOKIE);
+  const rawState = readCookie(request.headers.get("Cookie"), STATE_COOKIE);
+  let loginState: { state?: string; returnTo?: string } | null = null;
+  try {
+    loginState = rawState ? JSON.parse(decodeURIComponent(rawState)) : null;
+  } catch {
+    // A malformed/expired login cookie must not bypass CSRF validation.
+  }
   if (!code) return htmlError("Missing authorization code.", 400);
-  if (!state || !expectedState || state !== expectedState) {
+  if (!state || !loginState?.state || state !== loginState.state) {
     return htmlError("Invalid OAuth state. Please try signing in again.", 400);
   }
 
@@ -159,7 +171,8 @@ export async function handleCallback(
   const cookie = sessionCookieHeader(await signSession(session, env.SLACK_SIGNING_SECRET));
   // Clear the transient state cookie too.
   const clearState = `${STATE_COOKIE}=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
-  const headers = new Headers({ Location: `${url.origin}/` });
+  const returnTo = localAppPath(loginState.returnTo ?? null, url.origin) ?? "/";
+  const headers = new Headers({ Location: `${url.origin}${returnTo}` });
   headers.append("Set-Cookie", cookie);
   headers.append("Set-Cookie", clearState);
   return new Response(null, { status: 302, headers });

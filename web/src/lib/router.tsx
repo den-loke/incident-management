@@ -1,51 +1,70 @@
-// Tiny dependency-free hash router. Hash routing (#/path) needs no server-side
-// deep-link fallback — the fragment never reaches the Worker, so the SPA is
-// always served from "/" and the client picks the page. Deliberately minimal:
-// no route params library, no context — just a hook over `location.hash`.
-
+// Tiny dependency-free history router. The Worker serves index.html for deep links.
 import { useEffect, useState } from "react";
+import { canonicalAppPath, localAppPath } from "../../../src/ui/appPaths";
 
-/** Current path from the hash, e.g. "#/on-call" → "/on-call". Defaults to "/". */
+const ROUTE_CHANGE = "app:route-change";
+
+/** Replace old URLs in-place, including before the login screen is rendered. */
+export function normalizeLegacyLocation(): void {
+  const url = new URL(window.location.href);
+  const canonical = canonicalAppPath(url);
+  if (canonical !== url.pathname + url.search + url.hash) {
+    window.history.replaceState(window.history.state, "", canonical);
+  }
+}
+
 function currentPath(): string {
-  const h = window.location.hash.replace(/^#/, "");
-  return h && h.startsWith("/") ? h : "/";
+  normalizeLegacyLocation();
+  return window.location.pathname;
 }
 
-/** Navigate to an in-app path (updates the hash; the hook re-renders). */
+/** Navigate without reloading; native modified-click/new-tab behavior stays intact. */
 export function navigate(path: string): void {
-  const next = path.startsWith("/") ? path : `/${path}`;
-  if (currentPath() !== next) window.location.hash = next;
+  const next = localAppPath(path.startsWith("/") ? path : `/${path}`, window.location.origin);
+  if (!next) return;
+  if (window.location.pathname + window.location.search + window.location.hash !== next) {
+    window.history.pushState(null, "", next);
+    window.dispatchEvent(new Event(ROUTE_CHANGE));
+  }
 }
 
-/** Subscribe to the current route path. Re-renders on hashchange. */
+/** Subscribe to programmatic navigation, Back/Forward, and old hash links. */
 export function useRoute(): string {
   const [path, setPath] = useState(currentPath);
   useEffect(() => {
-    const onHash = () => setPath(currentPath());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    const onRoute = () => setPath(currentPath());
+    window.addEventListener("popstate", onRoute);
+    window.addEventListener("hashchange", onRoute);
+    window.addEventListener(ROUTE_CHANGE, onRoute);
+    onRoute();
+    return () => {
+      window.removeEventListener("popstate", onRoute);
+      window.removeEventListener("hashchange", onRoute);
+      window.removeEventListener(ROUTE_CHANGE, onRoute);
+    };
   }, []);
   return path;
 }
 
-/**
- * Match a route path against a pattern with `:param` segments.
- * Returns the extracted params, or null if no match.
- * e.g. matchRoute("/incidents/abc", "/incidents/:id") → { id: "abc" }
- */
+/** Match a route pattern with :param segments. */
 export function matchRoute(path: string, pattern: string): Record<string, string> | null {
   const pSeg = pattern.split("/").filter(Boolean);
   const aSeg = path.split("/").filter(Boolean);
   if (pSeg.length !== aSeg.length) return null;
   const params: Record<string, string> = {};
   for (let i = 0; i < pSeg.length; i++) {
-    if (pSeg[i].startsWith(":")) params[pSeg[i].slice(1)] = decodeURIComponent(aSeg[i]);
-    else if (pSeg[i] !== aSeg[i]) return null;
+    if (pSeg[i].startsWith(":")) {
+      try {
+        params[pSeg[i].slice(1)] = decodeURIComponent(aSeg[i]);
+      } catch {
+        return null;
+      }
+    } else if (pSeg[i] !== aSeg[i]) return null;
   }
   return params;
 }
 
-/** An in-app link that drives the hash router (plain <a href="#/…">). */
+/** A real path anchor: copy/open-in-new-tab works even without client routing. */
 export function Link({
   to,
   className,
@@ -57,11 +76,18 @@ export function Link({
   children: React.ReactNode;
   onClick?: () => void;
 }) {
+  const href = to.startsWith("/") ? to : `/${to}`;
   return (
     <a
-      href={`#${to.startsWith("/") ? to : `/${to}`}`}
+      href={href}
       className={className}
-      onClick={onClick}
+      onClick={(event) => {
+        onClick?.();
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (!localAppPath(href, window.location.origin)) return;
+        event.preventDefault();
+        navigate(href);
+      }}
     >
       {children}
     </a>

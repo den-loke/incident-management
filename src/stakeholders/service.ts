@@ -190,7 +190,7 @@ export function homeBlocks(
     if (inc.channel) {
       namePart = `<#${inc.channel}> — ${safeName}`;
     } else if (base) {
-      namePart = `<${base}/?incident=${inc.id}|${safeName}>`;
+      namePart = `<${base}/incidents/${encodeURIComponent(inc.id)}|${safeName}>`;
     } else {
       namePart = `*${safeName}*`;
     }
@@ -198,7 +198,7 @@ export function homeBlocks(
     // a small secondary link so the web view is still reachable.
     const dashboardTail =
       inc.channel && base
-        ? ` · <${base}/?incident=${inc.id}|dashboard ↗>`
+        ? ` · <${base}/incidents/${encodeURIComponent(inc.id)}|dashboard ↗>`
         : "";
     blocks.push({
       type: "section",

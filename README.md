@@ -17,7 +17,22 @@ npm run typecheck   # worker + scripts
 npm run test        # vitest (vitest-pool-workers) — deterministic, no network
 ```
 
-CI (`.github/workflows/ci.yml`) runs exactly this gate on every PR and on `main`.
+CI (`.github/workflows/ci.yml`) runs this gate and the browser regressions below
+on every PR and on `main`.
+
+Browser routing regressions (local Worker + built SPA, browser-only API fixtures):
+
+```bash
+npm --prefix web exec -- playwright install chromium  # once
+npm run web:build
+npm --prefix web run test:routing
+```
+
+The app uses path URLs (`/insights`, `/incidents/INC-42`) and browser history.
+Old `/#/path` and `/?incident=INC-42` links are replaced in-place, preserving
+unrelated query parameters; an explicit hash route takes precedence. Sign-in
+returns to the requested local app page. The existing Worker SPA fallback handles
+direct loads/refreshes; API, auth, Slack and health endpoints remain Worker-owned.
 
 ## Local development WITHOUT Slack
 
