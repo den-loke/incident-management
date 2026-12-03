@@ -25,6 +25,8 @@ import { getIncidentDetail } from "../incidents/read";
 import { listIncidentMessages, recordIncidentMessage } from "../incidents/messages";
 import { confirmResolve, getResolutionRequest, requestResolve } from "../incidents/jointResolve";
 import { recordAudit } from "../audit/log";
+import { markDrill, purgeDrills } from "../incidents/drills";
+import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -134,16 +136,71 @@ async function incidentChannel(env: Env, incidentId: string): Promise<string | n
 }
 
 const PREFIX = "/api/practice/incidents";
+const PURGE_PATH = "/api/practice/drills/purge";
+const PARTNER_PATH = "/api/practice/partners/status";
+const PARTNER_INDICATORS = ["none", "minor", "major", "critical"];
 
 /**
  * Handle a request under /api/practice/. Returns null when the path is not a
  * practice route, so the main router can carry on.
  */
 export async function handlePracticeRequest(request: Request, env: Env, url: URL): Promise<Response | null> {
-  if (url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
+  const isPurge = url.pathname === PURGE_PATH;
+  const isPartner = url.pathname === PARTNER_PATH;
+  if (!isPurge && !isPartner && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
 
   const gate = practiceGate(env, request.headers);
   if (!gate.ok) return json({ error: gate.error }, gate.status);
+
+  // POST /api/practice/drills/purge — archive drill channels and delete every
+  // drill incident (practice-API declares and "[E2E]"/"[DRILL]" names). Real
+  // incidents are never touched. Audited as practice:cleanup.
+  if (isPurge) {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    // Optional {"ids": [...]} narrows the purge to those drills (the E2E runner
+    // cleans up after each passing scenario). Non-drill ids are ignored.
+    const body = request.headers.get("content-type")?.includes("json") ? await readBody(request) : null;
+    const ids = Array.isArray(body?.ids) ? body.ids.filter((x): x is string => typeof x === "string") : undefined;
+    const result = await purgeDrills(env, buildSlack(env), ids);
+    await recordAudit(env, {
+      actor: "practice:cleanup",
+      action: "drills.purge",
+      target_type: "incident",
+      target_id: "drills",
+      source: "system",
+      detail: { ...result },
+    });
+    return json(result);
+  }
+
+  // POST /api/practice/partners/status — feed the partner monitor a Statuspage
+  // indicator for a practice partner, through the same reconcile path the cron
+  // poll uses (alert → external route → comms notice; "none" recovers it). Ids
+  // must start with "e2e-" so a practice call can never touch a real partner's
+  // alert. Audited as practice:partner.
+  if (isPartner) {
+    if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+    const body = await readBody(request);
+    const id = text(body?.id);
+    const name = text(body?.name);
+    const indicator = text(body?.indicator).toLowerCase();
+    if (!/^e2e-[a-z0-9-]{1,60}$/.test(id)) return json({ error: "id must match e2e-[a-z0-9-]+" }, 400);
+    if (!name || name.length > MAX_NAME) return json({ error: "name must be between 1 and 200 characters" }, 400);
+    if (!PARTNER_INDICATORS.includes(indicator)) {
+      return json({ error: `indicator must be one of ${PARTNER_INDICATORS.join(", ")}` }, 400);
+    }
+    const description = text(body?.description).slice(0, MAX_NAME);
+    const result = await reconcilePartner(env, { id, name }, indicator, description);
+    await recordAudit(env, {
+      actor: "practice:partner",
+      action: "partner.status",
+      target_type: "alert",
+      target_id: `partner:${id}`,
+      source: "system",
+      detail: { indicator, result },
+    });
+    return json({ result });
+  }
 
   // POST /api/practice/incidents — declare.
   if (url.pathname === PREFIX) {
@@ -158,6 +215,8 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     const severity = isIncidentSeverity(body.severity) ? body.severity : undefined;
     const routingPath = isRoutingPath(body.routing_path) ? body.routing_path : undefined;
     const result = await declareIncident(env, name, note || undefined, severity, routingPath);
+    // Every practice incident is a drill: kept out of analytics, purgeable.
+    await markDrill(env, result.incidentId);
     await recordAudit(env, {
       actor: practiceActor(persona),
       action: "incident.declare",

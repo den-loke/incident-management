@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import type { Env } from "./env";
+import { auditSlack } from "./audit/log";
 import { D1Db } from "./status/d1";
 import {
   commandRequest,
@@ -165,6 +166,7 @@ export async function routeSlackEvent(
       declaredBy: event.user,
       sourceChannel: event.channel,
     });
+    await auditSlack(env, event.user, "incident.declare", { type: "incident", id: incidentId }, { via: "message" });
     return { action: "declared", incidentId, channelId };
   }
 
@@ -199,6 +201,21 @@ export async function routeSlackEvent(
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "answer" };
     }
     const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent);
+    const MENTION_ACTION: Record<string, string> = {
+      update: "incident.update.post",
+      status: "incident.update.post",
+      severity: "incident.severity.set",
+      escalate: "incident.escalate",
+      summarize: "incident.summarize",
+      resolve: "incident.resolve.request",
+    };
+    const audited = MENTION_ACTION[outcome.applied];
+    if (audited) {
+      await auditSlack(env, event.user, audited, { type: "incident", id: row.incident_id }, {
+        via: "mention",
+        intent: outcome.applied,
+      });
+    }
     return {
       action: "mention-actioned",
       incidentId: row.incident_id,
@@ -218,6 +235,7 @@ export async function routeSlackEvent(
       event.user ?? "unknown",
       parseResolve(event.text ?? ""),
     );
+    await auditSlack(env, event.user, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });
     return {
       action: "resolve-requested",
       incidentId: row.incident_id,

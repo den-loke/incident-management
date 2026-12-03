@@ -34,6 +34,11 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   status page. Statuspage.io remains the external mirror if/when its sink is built.
 
 ## Shipped
+- ✅ **Drill incidents (practice / E2E)** — `is_drill` on incidents (migration `0024`).
+  Practice-API declares and names starting `[E2E]`/`[DRILL]` are drills: they run
+  through the real engine but are excluded from Insights, reports/CSV, history and
+  follow-ups. `POST /api/practice/drills/purge` (test env, practice token) archives
+  drill channels and deletes drill rows. See `docs/DEPLOY.md` → Drills.
 - ✅ **Practice API for agent-driven practice runs (test env only)** — #81.
   `/api/practice/incidents/*` (`src/practice/api.ts`) lets an agent declare,
   inspect, update, talk in the channel and resolve (real two-person handshake)
@@ -100,8 +105,11 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   resolve-request / resolve-confirm, attributed to `web:<user>`. Session-gated
   `GET /api/audit` + a nav Audit page (actor names resolved, human action labels,
   target id, source badge). One of the two PCI drivers from the build brief (SSO is
-  the other, still blocked on IdP). Slack-interactivity + system/cron actors can be
-  instrumented at those boundaries later with no schema change.
+  the other, still blocked on IdP). Slack actions (buttons, modals, slash commands,
+  @-mentions, ✅/❌ reactions) are audited as `slack:<user>`, and system actions
+  (alert create/auto-resolve, on-call pages, maintenance start/finish, stakeholder
+  reminders, automatic summaries, shift generation) as `system:<component>`, with
+  no schema change (#96).
 - ✅ **Structured post-incident editor** — the post-mortem editor was already
   sectioned (Summary / Impact / Root cause / Contributing factors + action items);
   added per-section static help text, an embedded read-only incident timeline under
@@ -411,7 +419,8 @@ Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
   payload the ✅/❌ dispatcher knows how to apply):
   - **Joint-resolve confirm** — Eng requests resolve → ✅ confirms (reactor ≠
     requester still enforced). *Exists today.*
-  - **Post-mortem publish** — auto-draft ready → ✅ publish, ❌ keep as draft. *Exists today.*
+  - **Post-mortem publish** — auto-draft ready → ✅ publish, ❌ keep as draft. **✅ Wired**
+    (`src/postmortem/suggest.ts`: posted once after resolve; a web publish closes it).
   - **Status-page mirror (≥ severity)** — "post this update to the status page?" →
     ✅ mirror, ❌ internal-only. *Deferred (StatuspageSink).*
   - **Severity-change suggestion** — AI/ticket-volume signal suggests a bump

@@ -271,3 +271,20 @@ stored as the author of channel messages.
 Errors: `401 unauthorized` (missing/wrong token), `400 invalid_persona` (lists
 the valid set), `404 not_found` (unknown incident). Responses never echo the
 token. Status-page actions and Slack-interaction emulation are out of scope.
+
+## Drills (practice and E2E incidents)
+
+An incident is a **drill** when it's declared through the practice API, or when
+its name starts with `[E2E]` or `[DRILL]` (use this prefix for persona runs
+through real Slack). Drills run through the real engine and Slack channel, but
+they're left out of Insights, reports (and the CSV), history and follow-ups.
+
+After a run, clean up on the test env:
+
+```bash
+curl -X POST -H "Authorization: Bearer $PRACTICE_API_TOKEN" \
+  https://incident-management-test.<subdomain>.workers.dev/api/practice/drills/purge
+```
+
+This archives every drill's Slack channel and deletes the drill rows. Real
+incidents are never touched, and audit log entries are kept.

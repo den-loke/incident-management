@@ -1,0 +1,84 @@
+/// <reference types="@cloudflare/workers-types" />
+// Drill incidents: practice runs and E2E scenarios that go through the real
+// engine but must not pollute analytics.
+//
+// An incident is a drill when it was declared through the practice API, or when
+// its name starts with "[E2E]" or "[DRILL]" (so persona-driven runs through real
+// Slack, which can't set a flag, are still tagged). Drills are excluded from
+// insights, reporting, history and follow-ups, and `purgeDrills` removes them
+// (test env only, via the practice API).
+import type { Env } from "../env";
+import { D1Db } from "../status/d1";
+import type { SlackClient } from "../clients/slack";
+
+const DRILL_PREFIX = /^\s*\[(e2e|drill|test)\]/i;
+
+/** True when a declared name marks the incident as a drill. */
+export function isDrillName(name: string): boolean {
+  return DRILL_PREFIX.test(name);
+}
+
+/** Flag an incident as a drill. Idempotent. */
+export async function markDrill(env: Env, incidentId: string): Promise<void> {
+  await new D1Db(env.DB).run("UPDATE incidents SET is_drill = 1 WHERE id = ?", [incidentId]);
+}
+
+/** Tables keyed by incident_id, deleted before the incident row itself. */
+const CHILD_TABLES = [
+  "incident_updates",
+  "incident_messages",
+  "incident_roles",
+  "incident_resolution_requests",
+  "incident_suggestions",
+  "incident_external_links",
+  "incident_channels",
+] as const;
+
+export interface PurgeResult {
+  incidents: number;
+  channels_archived: number;
+  channels_failed: number;
+}
+
+/**
+ * Archive every drill's Slack channel (best-effort) and delete all drill rows.
+ * Real incidents are never touched: every delete is scoped to drill ids.
+ */
+export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string[]): Promise<PurgeResult> {
+  const db = new D1Db(env.DB);
+  const all = await db.all<{ id: string }>("SELECT id FROM incidents WHERE is_drill = 1");
+  // onlyIds narrows the purge (tests share one D1 and must not purge each other's drills).
+  const drills = onlyIds ? all.filter((d) => onlyIds.includes(d.id)) : all;
+  const result: PurgeResult = { incidents: 0, channels_archived: 0, channels_failed: 0 };
+  for (const { id } of drills) {
+    const channels = await db.all<{ channel: string }>(
+      "SELECT channel FROM incident_channels WHERE incident_id = ?",
+      [id],
+    );
+    for (const { channel } of channels) {
+      try {
+        await slack.archiveChannel(channel);
+        result.channels_archived++;
+      } catch {
+        result.channels_failed++;
+      }
+    }
+    // One batch = one transaction: a purge that fails part-way (e.g. a late row
+    // written by post-resolve background work) rolls back instead of leaving a
+    // half-deleted incident behind. The caller can simply retry.
+    const stmts = [
+      env.DB.prepare(
+        "DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)",
+      ).bind(id),
+      env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id),
+      // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
+      // row and history; only the link to the drill goes, or the FK blocks the delete.
+      env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL WHERE incident_id = ?").bind(id),
+      ...CHILD_TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE incident_id = ?`).bind(id)),
+      env.DB.prepare("DELETE FROM incidents WHERE id = ? AND is_drill = 1").bind(id),
+    ];
+    await env.DB.batch(stmts);
+    result.incidents++;
+  }
+  return result;
+}

@@ -11,6 +11,8 @@ export interface SlackMessage {
 export interface SlackClient {
   /** Create the incident channel; returns its channel id. */
   createChannel(name: string): Promise<string>;
+  /** Archive a channel (conversations.archive). Used to clean up drill channels. */
+  archiveChannel(channel: string): Promise<void>;
   /** Post a message to a channel; returns the posted message ts. */
   postMessage(channel: string, text: string): Promise<string>;
   /** Post a Block Kit message with fallback text; returns the posted message ts. */
@@ -64,6 +66,15 @@ export class WebApiSlackClient implements SlackClient {
       { name },
     );
     return data.channel.id;
+  }
+
+  async archiveChannel(channel: string): Promise<void> {
+    try {
+      await this.call("conversations.archive", { channel });
+    } catch (e) {
+      // Already archived is the outcome we wanted.
+      if (!String(e).includes("already_archived")) throw e;
+    }
   }
 
   async postMessage(channel: string, text: string): Promise<string> {

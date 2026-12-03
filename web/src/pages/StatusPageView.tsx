@@ -9,7 +9,7 @@ import type { StatusResponse } from "@/types";
 import { SEVERITY_LABEL } from "@/types";
 
 export function StatusPageView({ data }: { data: StatusResponse }) {
-  const active = data.incidents.filter((i) => i.status !== "resolved");
+  const active = data.incidents.filter((i) => i.status !== "resolved" && !i.is_drill);
   const line = overallLine(data.components, active.length > 0);
   const healthy = active.length === 0 && data.components.every((c) => c.status === "operational");
 

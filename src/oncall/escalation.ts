@@ -9,6 +9,7 @@
 
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
+import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
 import { getAlert } from "./alerts";
@@ -82,6 +83,12 @@ async function fireLevel(env: Env, alert: AlertRow, level: number): Promise<void
       ],
     );
   }
+  await auditSystem(env, "escalation", "alert.page", { type: "alert", id: alert.id }, {
+    level,
+    target: ladderTarget,
+    delivered: results.filter((r) => r.ok).length,
+    failed: results.filter((r) => !r.ok).length,
+  });
 }
 
 /**

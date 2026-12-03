@@ -8,6 +8,7 @@ import type { SlackClient, SlackMessage } from "./slack";
 export class FakeSlackClient implements SlackClient {
   channels = new Map<string, SlackMessage[]>();
   created: string[] = [];
+  archived: string[] = [];
   posted: { channel: string; text: string; ts: string }[] = [];
   ephemeral: { channel: string; user: string; text: string }[] = [];
   postedBlocks: { channel: string; text: string; blocks: unknown[]; ts: string }[] = [];
@@ -24,6 +25,10 @@ export class FakeSlackClient implements SlackClient {
   private nextTs(): string {
     this.seq += 1;
     return `${1700000000 + this.seq}.000000`;
+  }
+
+  async archiveChannel(channel: string): Promise<void> {
+    this.archived.push(channel);
   }
 
   async createChannel(name: string): Promise<string> {

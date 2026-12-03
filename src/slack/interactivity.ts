@@ -5,6 +5,7 @@
 // See ROADMAP.md and docs/ARCHITECTURE.md §4.
 
 import type { Env } from "../env";
+import { auditSlack } from "../audit/log";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
@@ -143,7 +144,9 @@ async function applyBlockActions(
   // App Home tab: stakeholder opt-in/opt-out. This has no incident channel, so
   // it MUST be handled before the channel-scoped lookup below.
   if (action.action_id === STAKEHOLDER_TOGGLE_ACTION) {
-    await toggleStakeholder(env, userId, action.value !== "off");
+    const on = action.value !== "off";
+    await toggleStakeholder(env, userId, on);
+    await auditSlack(env, userId, on ? "stakeholder.opt_in" : "stakeholder.opt_out", { type: "user", id: userId });
     return;
   }
 
@@ -152,12 +155,16 @@ async function applyBlockActions(
   if (action.action_id.startsWith(ACK_ACTION_PREFIX)) {
     const alertId = action.value ?? action.action_id.slice(ACK_ACTION_PREFIX.length);
     await ackAlert(env, alertId, userId);
+    await auditSlack(env, userId, "alert.ack", { type: "alert", id: alertId });
     return;
   }
   if (action.action_id.startsWith(CREATE_INCIDENT_ACTION_PREFIX)) {
     const alertId =
       action.value ?? action.action_id.slice(CREATE_INCIDENT_ACTION_PREFIX.length);
-    await promoteAlertToIncident(env, alertId);
+    const promoted = await promoteAlertToIncident(env, alertId);
+    await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, {
+      incident_id: promoted?.incidentId ?? null,
+    });
     return;
   }
 
@@ -176,12 +183,17 @@ async function applyBlockActions(
     const role = action.value ?? action.action_id.slice(CLAIM_ACTION_PREFIX.length);
     if (!isIncidentRole(role)) return;
     await claimRole(env, row.incident_id, channelId, role, userId);
+    await auditSlack(env, userId, "incident.role.claim", { type: "incident", id: row.incident_id }, { role });
     return;
   }
 
   // Joint sign-off: confirm resolve.
   if (action.action_id === CONFIRM_RESOLVE_ACTION) {
     const outcome = await confirmResolve(env, row.incident_id, userId);
+    await auditSlack(env, userId, "incident.resolve.confirm", { type: "incident", id: row.incident_id }, {
+      ok: outcome.ok,
+      reason: outcome.ok ? null : outcome.reason,
+    });
     await explainConfirmRefusal(env, channelId, userId, outcome);
     return;
   }

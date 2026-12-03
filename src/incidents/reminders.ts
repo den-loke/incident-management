@@ -13,6 +13,7 @@
 
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
+import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -101,6 +102,7 @@ export async function sweepStakeholderReminders(
     try {
       await buildSlack(env).postMessage(inc.channel, text);
       await db.run("UPDATE incidents SET last_reminded_at = ? WHERE id = ?", [nowIso, inc.id]);
+      await auditSystem(env, "reminders", "incident.stakeholder_reminder", { type: "incident", id: inc.id });
       reminded++;
     } catch {
       /* best-effort: a Slack failure on one incident must not block the others */
