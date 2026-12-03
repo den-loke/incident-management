@@ -91,7 +91,7 @@ export function isBotEcho(envelope: SlackEventEnvelope, event: SlackEvent): bool
   return false;
 }
 
-const DECLARE_RE = /^(?:\/incident\s+)?declare\b\s*/i;
+const DECLARE_RE = /^(?:\/incident\s+)?declare\b[\s:,.\-–—]*/i;
 const RESOLVE_RE = /^(?:\/incident\s+)?resolve\b\s*/i;
 
 export interface RouteResult {
