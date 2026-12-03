@@ -9,7 +9,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 
-export type AuditSource = "web" | "slack" | "system";
+export type AuditSource = "web" | "slack" | "system" | "mcp";
 
 export interface AuditEntry {
   actor: string;

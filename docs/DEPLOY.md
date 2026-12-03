@@ -184,3 +184,20 @@ This is a **webhook**, not mail ingestion — no IMAP/SMTP, no mailbox polling.
 `dedup_key = zendesk:<ticket id>` so re-fires fold and a later solved webhook closes
 the open alert. Defaults to **`route:"external"`** (customer-facing → comms notice +
 Create-incident button, no on-call page); send `"route":"internal"` in the body to page.
+
+## MCP connector: agent tokens
+
+`POST /mcp` authenticates each agent with its own token. There's no shared
+secret any more: the old `MCP_TOKEN` secret is gone and is ignored if still set.
+
+1. Apply migrations (`0023_mcp_agent_tokens.sql` creates the token table).
+2. Sign in to the web UI as an **Engineering team** member and open **MCP agents**.
+3. Create one token per agent (for example `claude-desktop-den`). Copy it straight
+   away, because it's shown once.
+4. Configure the MCP client with `Authorization: Bearer <token>`.
+5. Optionally delete the old secret: `npx wrangler secret delete MCP_TOKEN --env <env>`.
+
+A token stops working as soon as the person who created it leaves the
+Engineering team (or the workspace), and comes back if they rejoin. Revoke a
+token on the same page to kill it for good. Every incident an agent raises is
+audited as `mcp:<agent name>`.
