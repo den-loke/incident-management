@@ -76,33 +76,7 @@ export async function loadStatus(
     ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 1 ${order} LIMIT 10`)),
   ];
   const views: IncidentView[] = [];
-  const roleStore = new RoleStore(db);
-  for (const inc of incidents) {
-    const updates = await db.all<IncidentUpdate>(
-      "SELECT * FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC",
-      [inc.id],
-    );
-    const roles = await roleStore.list(inc.id);
-    const pending = await db.get<PendingResolution>(
-      "SELECT requested_by, requested_at, note FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NULL",
-      [inc.id],
-    );
-    const chan = await db.get<{ channel: string }>(
-      "SELECT channel FROM incident_channels WHERE incident_id = ?",
-      [inc.id],
-    );
-    views.push({
-      ...inc,
-      regions: readRegions((inc as { regions?: string }).regions),
-      updates,
-      roles,
-      pending_resolution: pending ?? null,
-      channel: chan?.channel ?? null,
-      channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
-      external_links: await listIncidentLinks(env, inc.id),
-      messages: await listIncidentMessages(db, inc.id),
-    });
-  }
+  for (const inc of incidents) views.push(await toIncidentView(env, db, inc));
 
   return {
     viewer: { user_id: session.user_id, name: session.name },
@@ -111,4 +85,42 @@ export async function loadStatus(
     maintenance: await listMaintenance(env),
     regions: REGIONS.map((r) => ({ id: r.id, label: r.label })),
   };
+}
+
+/** One incident's full view (timeline, roles, channel, links, messages). */
+async function toIncidentView(env: Env, db: D1Db, inc: Incident): Promise<IncidentView> {
+  const updates = await db.all<IncidentUpdate>(
+    "SELECT * FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC",
+    [inc.id],
+  );
+  const roles = await new RoleStore(db).list(inc.id);
+  const pending = await db.get<PendingResolution>(
+    "SELECT requested_by, requested_at, note FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NULL",
+    [inc.id],
+  );
+  const chan = await db.get<{ channel: string }>(
+    "SELECT channel FROM incident_channels WHERE incident_id = ?",
+    [inc.id],
+  );
+  return {
+    ...inc,
+    regions: readRegions((inc as { regions?: string }).regions),
+    updates,
+    roles,
+    pending_resolution: pending ?? null,
+    channel: chan?.channel ?? null,
+    channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
+    external_links: await listIncidentLinks(env, inc.id),
+    messages: await listIncidentMessages(db, inc.id),
+  };
+}
+
+/**
+ * Load any incident by id, including ones outside the status payload's recent
+ * window (latest 25 real / 10 drills), so links to older incidents still open.
+ */
+export async function loadIncidentView(env: Env, id: string): Promise<IncidentView | null> {
+  const db = new D1Db(env.DB);
+  const inc = await db.get<Incident>("SELECT * FROM incidents WHERE id = ?", [id]);
+  return inc ? toIncidentView(env, db, inc) : null;
 }

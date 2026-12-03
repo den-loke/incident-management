@@ -12,7 +12,7 @@ import {
   handleLogout,
   legacyDashboardRedirect,
 } from "./auth/oidc";
-import { loadStatus } from "./ui/statusPage";
+import { loadIncidentView, loadStatus } from "./ui/statusPage";
 import {
   declareIncident,
   postIncidentUpdate,
@@ -244,6 +244,18 @@ export default {
       const data = await loadStatus(env, session);
       const user_names = await resolveNames(env, collectUserIds(data));
       return json({ ...data, user_names });
+    }
+
+    // --- One incident by id, for detail pages of incidents older than the
+    // status payload's recent window (#154). Session-gated. ---
+    const incMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)$/);
+    if (request.method === "GET" && incMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const incident = await loadIncidentView(env, decodeURIComponent(incMatch[1]));
+      if (!incident) return json({ error: "not_found" }, 404);
+      const user_names = await resolveNames(env, collectUserIds(incident));
+      return json({ incident, user_names });
     }
 
     // --- On-call alert ingestion (public, HMAC-verified). See docs/SPEC_ONCALL.md §4.

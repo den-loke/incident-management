@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { fetchStatus, UnauthorizedError } from "@/lib/api";
+import { fetchIncident, fetchStatus, UnauthorizedError } from "@/lib/api";
 import { LoginScreen } from "@/components/LoginScreen";
 import { AppShell } from "@/components/AppShell";
 import { CommandPalette, useCommandPalette } from "@/components/CommandPalette";
@@ -30,7 +30,42 @@ type State =
 
 function IncidentRoute({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
   const { id = "" } = useParams();
-  return <IncidentDetailPage id={id} data={data} onChange={onChange} />;
+  const inList = data.incidents.some((i) => i.id === id);
+  // Incidents older than the status payload's recent window are fetched by id,
+  // so links to them still open (#154). Refetched whenever the payload changes.
+  const [extra, setExtra] = useState<{ id: string; data: StatusResponse } | "missing" | null>(null);
+  useEffect(() => {
+    if (inList) return;
+    let cancelled = false;
+    setExtra(null);
+    fetchIncident(id)
+      .then((r) => {
+        if (cancelled) return;
+        setExtra(
+          r
+            ? {
+                id,
+                data: {
+                  ...data,
+                  incidents: [...data.incidents, r.incident],
+                  user_names: { ...data.user_names, ...r.user_names },
+                },
+              }
+            : "missing",
+        );
+      })
+      .catch(() => !cancelled && setExtra("missing"));
+    return () => {
+      cancelled = true;
+    };
+  }, [id, inList, data]);
+  if (inList) return <IncidentDetailPage id={id} data={data} onChange={onChange} />;
+  if (extra === null || (extra !== "missing" && extra.id !== id)) {
+    return <p className="text-sm text-muted-foreground">Loading incident…</p>;
+  }
+  return (
+    <IncidentDetailPage id={id} data={extra === "missing" ? data : extra.data} onChange={onChange} />
+  );
 }
 
 function Routed({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
