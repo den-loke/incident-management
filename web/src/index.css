@@ -62,6 +62,11 @@
   * {
     @apply border-border;
   }
+  /* Always reserve the scrollbar's space, so short and long pages lay out at
+     the same width and the centred layout doesn't jump between pages. */
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     @apply bg-surface text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
