@@ -42,6 +42,20 @@ function thresholdMs(env: Env, severity: IncidentSeverity): number {
   return scaledDurationMs(env, (REMINDER_THRESHOLD_MIN[severity] ?? 60) * 60_000);
 }
 
+/**
+ * The threshold as the reminder states it. Under test-time compression the
+ * sweep fires on the scaled window, so say so rather than claim the nominal
+ * 15 min while nudging every minute.
+ */
+export function thresholdLabel(severity: IncidentSeverity, effectiveMs: number): string {
+  const nominal = REMINDER_THRESHOLD_MIN[severity] ?? 60;
+  const sev = severity.toUpperCase();
+  if (Math.abs(effectiveMs - nominal * 60_000) < 1_000) return `${sev} threshold ${nominal} min`;
+  const secs = Math.round(effectiveMs / 1_000);
+  const effective = secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`;
+  return `${sev} threshold ${nominal} min, compressed to ${effective} on test`;
+}
+
 interface OpenIncidentRow {
   id: string;
   severity: IncidentSeverity;
@@ -96,7 +110,7 @@ export async function sweepStakeholderReminders(
     const who = inc.lead ? `<@${inc.lead}>` : "<!channel>";
     const text =
       `:hourglass_flowing_sand: ${who} — no update on this incident for ~${mins} min ` +
-      `(${inc.severity.toUpperCase()} threshold ${REMINDER_THRESHOLD_MIN[inc.severity]} min). ` +
+      `(${thresholdLabel(inc.severity, threshold)}). ` +
       `Post an update for stakeholders — even "no change, still investigating" resets the clock.`;
 
     try {

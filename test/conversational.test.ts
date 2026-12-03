@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { ruleClassify, stripMention, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { ruleClassify, stripMention, isQuestion, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
@@ -54,6 +54,12 @@ describe("intent — ruleClassify", () => {
   });
   it("resolve → resolve", () => {
     expect(ruleClassify("<@U_BOT> resolve please").action).toBe("resolve");
+  });
+  it("isQuestion tells questions from instructions", () => {
+    expect(isQuestion("<@U_BOT> what is the current status and who is leading?")).toBe(true);
+    expect(isQuestion("<@U_BOT> who is the lead")).toBe(true);
+    expect(isQuestion("<@U_BOT> summarize please")).toBe(false);
+    expect(isQuestion("<@U_BOT> post a summary")).toBe(false);
   });
   it("gibberish → unknown", () => {
     expect(ruleClassify("<@U_BOT> asdfghjkl").action).toBe("unknown");
@@ -144,7 +150,7 @@ describe("conversational control — router dispatch", () => {
   it("@bot summarize → posts an on-demand summary", async () => {
     const { channelId } = await declareInChannel("CV summary");
     const postsBefore = slack.posted.length;
-    const res = await routeSlackEvent(mention(channelId, "<@U_BOT> what's the summary?"), env as any);
+    const res = await routeSlackEvent(mention(channelId, "<@U_BOT> summarize please"), env as any);
     expect(res.intent).toBe("summarize");
     expect(slack.posted.length).toBeGreaterThan(postsBefore); // a summary was posted
   });
@@ -163,6 +169,22 @@ describe("conversational control — router dispatch", () => {
     // No status/severity mutation happened.
     const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
     expect(row?.status).toBe("investigating");
+  });
+
+  it("a question the classifier labels summarize is answered to the asker (#171)", async () => {
+    // The OpenAI classifier labelled this summarize in the nightly E2E, which
+    // posted an unaddressed summary; the asker must get an addressed answer.
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "summarize" as const }) }));
+    const { incidentId, channelId } = await declareInChannel("CV status question");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      mention(channelId, "<@U_BOT> what is the current status and who is leading?", "U_SUPPORT"),
+      env as any,
+    );
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === channelId);
+    expect(reply!.text.startsWith("<@U_SUPPORT>")).toBe(true);
+    expect(reply!.text).toContain(incidentId);
   });
 
   it("@bot gibberish → answers instead of a canned help string", async () => {
