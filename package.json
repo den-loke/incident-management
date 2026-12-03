@@ -13,7 +13,8 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
     "test": "vitest run",
-    "test:timeline": "node scripts/collect-timelines.ts"
+    "test:timeline": "node scripts/collect-timelines.ts",
+    "e2e": "node scripts/e2e/run.ts"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.5.0",
