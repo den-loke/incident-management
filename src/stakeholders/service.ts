@@ -30,6 +30,7 @@ import {
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
 import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
+import { escapeMrkdwn } from "../slack/escape";
 
 // Test/bypass seam mirroring the roles service.
 let slackOverride: ((env: Env) => SlackClient) | undefined;
@@ -181,13 +182,14 @@ export function homeBlocks(
     // Primary link is the Slack channel: `<#Cxxx>` renders as a clickable
     // #channel mention that jumps straight into the incident channel. Fall back
     // to the dashboard deep-link (then plain bold) when the channel is unknown.
+    const safeName = escapeMrkdwn(inc.name);
     let namePart: string;
     if (inc.channel) {
-      namePart = `<#${inc.channel}> — ${inc.name}`;
+      namePart = `<#${inc.channel}> — ${safeName}`;
     } else if (base) {
-      namePart = `<${base}/?incident=${inc.id}|${inc.name}>`;
+      namePart = `<${base}/?incident=${inc.id}|${safeName}>`;
     } else {
-      namePart = `*${inc.name}*`;
+      namePart = `*${safeName}*`;
     }
     // When we have BOTH a channel link and a dashboard, offer the dashboard as
     // a small secondary link so the web view is still reachable.

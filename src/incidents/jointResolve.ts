@@ -12,6 +12,7 @@ import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
+import { neutralizeBroadcasts } from "../slack/escape";
 
 export interface ResolutionRequest {
   incident_id: string;
@@ -46,7 +47,7 @@ export async function getResolutionRequest(
 
 /** Build the Slack confirm-resolve button panel. */
 export function confirmResolveBlocks(requestedBy: string, note?: string | null): unknown[] {
-  const detail = note ? `\n> ${note}` : "";
+  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
   return [
     {
       type: "section",
@@ -96,7 +97,7 @@ export async function requestResolve(
     const slack = buildSlack(env);
     const ts = await slack.postBlocks(
       channelId,
-      `Resolve requested by <@${requestedBy}>. A different person should confirm — react ✅ to confirm.`,
+      `Resolve requested by <@${requestedBy}>. A different person should confirm: click Confirm resolve or react ✅.`,
       confirmResolveBlocks(requestedBy, note),
     );
     // Track the message so a ✅ reaction confirms (emoji path alongside the button).
@@ -131,7 +132,11 @@ export async function confirmResolve(
 ): Promise<ConfirmOutcome> {
   const req = await getResolutionRequest(env, incidentId);
   if (!req) return { ok: false, reason: "no_request" };
-  if (req.requested_by === confirmedBy) return { ok: false, reason: "same_person" };
+  // Same person across surfaces too: a Slack request (U123) confirmed from the
+  // web (web:U123) is still one person.
+  if (personOf(req.requested_by) === personOf(confirmedBy)) {
+    return { ok: false, reason: "same_person" };
+  }
 
   const db = new D1Db(env.DB);
   await db.run(
@@ -141,5 +146,95 @@ export async function confirmResolve(
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
   await resolveIncident(env, incidentId, req.note ?? undefined);
+
+  // Close out the request message itself: swap the Confirm button for who
+  // confirmed, so the channel visibly shows the two-person sign-off happened.
+  await markRequestConfirmed(env, incidentId, req, confirmedBy);
   return { ok: true };
+}
+
+/** Strip a surface prefix (`web:`) so the same person compares equal everywhere. */
+function personOf(actor: string): string {
+  return actor.replace(/^web:/, "");
+}
+
+/** Render an actor for Slack: a mention for Slack user ids, plain text otherwise. */
+function mentionOf(actor: string): string {
+  const id = personOf(actor);
+  return /^[UW][A-Z0-9]{6,}$/.test(id) ? `<@${id}>` : id;
+}
+
+/** Blocks for a confirmed (resolved) request: no button, who requested + confirmed. */
+export function confirmedResolveBlocks(
+  requestedBy: string,
+  confirmedBy: string,
+  note?: string | null,
+): unknown[] {
+  const detail = note ? `\n> ${note}` : "";
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text:
+          `:white_check_mark: *Resolved.* Requested by ${mentionOf(requestedBy)}, ` +
+          `confirmed by ${mentionOf(confirmedBy)}.${detail}`,
+      },
+    },
+  ];
+}
+
+async function markRequestConfirmed(
+  env: Env,
+  incidentId: string,
+  req: ResolutionRequest,
+  confirmedBy: string,
+): Promise<void> {
+  try {
+    const db = new D1Db(env.DB);
+    const msg = await db.get<{ channel: string; ts: string }>(
+      `SELECT channel, ts FROM incident_suggestions
+         WHERE incident_id = ? AND kind = 'confirm_resolve'
+         ORDER BY created_at DESC LIMIT 1`,
+      [incidentId],
+    );
+    if (!msg) return;
+    // A button/web confirm leaves the suggestion pending; close it so a late ✅
+    // on the old message is a no-op.
+    await db.run(
+      "UPDATE incident_suggestions SET status = 'accepted', decided_by = COALESCE(decided_by, ?), decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel = ? AND ts = ? AND status = 'pending'",
+      [confirmedBy, msg.channel, msg.ts],
+    );
+    const text = `Resolved. Requested by ${mentionOf(req.requested_by)}, confirmed by ${mentionOf(confirmedBy)}.`;
+    await buildSlack(env).updateMessage(
+      msg.channel,
+      msg.ts,
+      text,
+      confirmedResolveBlocks(req.requested_by, confirmedBy, req.note),
+    );
+  } catch {
+    /* non-fatal: the incident is resolved either way */
+  }
+}
+
+/**
+ * Tell a would-be confirmer why nothing happened (only they see it). Used by the
+ * Slack button and ✅ paths, which otherwise fail silently.
+ */
+export async function explainConfirmRefusal(
+  env: Env,
+  channelId: string,
+  userId: string,
+  outcome: ConfirmOutcome,
+): Promise<void> {
+  if (outcome.ok) return;
+  const text =
+    outcome.reason === "same_person"
+      ? "You requested this resolve, so someone else needs to confirm it (two-person sign-off)."
+      : "There's no open resolve request for this incident.";
+  try {
+    await buildSlack(env).postEphemeral(channelId, userId, text);
+  } catch {
+    /* non-fatal */
+  }
 }

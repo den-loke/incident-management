@@ -13,6 +13,7 @@ import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
+import { neutralizeBroadcasts } from "./slack/escape";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
@@ -142,6 +143,8 @@ export class Incident implements DurableObject {
     channelId: string,
     text: string,
   ): Promise<void> {
+    // Bodies are typed by people (Slack, web) or agents (MCP): defuse broadcasts.
+    text = neutralizeBroadcasts(text);
     await slack.postMessage(channelId, text);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
   }
@@ -265,7 +268,7 @@ export class Incident implements DurableObject {
     await this.state.storage.put(KEY.status, "resolved");
 
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, `:white_check_mark: ${body ?? "Resolved."}`);
+    await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
 
     // Stop the loop: cancel any pending alarm so alarm() never reschedules.
     await this.state.storage.deleteAlarm();
