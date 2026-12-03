@@ -1,3 +1,17 @@
+import {
+  Activity,
+  BarChart3,
+  BellRing,
+  Bot,
+  Compass,
+  ListChecks,
+  ScrollText,
+  Siren,
+  Users,
+  Search,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { DeclareIncidentButton } from "@/components/IncidentActions";
 import { Link, navigate, useRoute } from "@/lib/router";
@@ -7,21 +21,25 @@ import type { Viewer } from "@/types";
 export interface NavItem {
   path: string;
   label: string;
+  group: "Respond" | "Learn" | "Set up";
+  icon: LucideIcon;
 }
 
-// Simpler than incident.io: seven pages, no settings (our config is hard-coded).
+// Simpler than incident.io: no settings pages (our config is hard-coded).
 export const NAV: NavItem[] = [
-  { path: "/", label: "Status" },
-  { path: "/incidents", label: "Incidents" },
-  { path: "/on-call", label: "On-call" },
-  { path: "/maintenance", label: "Maintenance" },
-  { path: "/follow-ups", label: "Follow-ups" },
-  { path: "/insights", label: "Insights" },
-  { path: "/teams", label: "Teams" },
-  { path: "/decision-guide", label: "Decision guide" },
-  { path: "/audit", label: "Audit" },
-  { path: "/mcp-agents", label: "MCP agents" },
+  { path: "/", label: "Status", group: "Respond", icon: Activity },
+  { path: "/incidents", label: "Incidents", group: "Respond", icon: Siren },
+  { path: "/on-call", label: "On-call", group: "Respond", icon: BellRing },
+  { path: "/maintenance", label: "Maintenance", group: "Respond", icon: Wrench },
+  { path: "/follow-ups", label: "Follow-ups", group: "Learn", icon: ListChecks },
+  { path: "/insights", label: "Insights", group: "Learn", icon: BarChart3 },
+  { path: "/decision-guide", label: "Decision guide", group: "Learn", icon: Compass },
+  { path: "/teams", label: "Teams", group: "Set up", icon: Users },
+  { path: "/audit", label: "Audit log", group: "Set up", icon: ScrollText },
+  { path: "/mcp-agents", label: "MCP agents", group: "Set up", icon: Bot },
 ];
+
+const GROUPS: NavItem["group"][] = ["Respond", "Learn", "Set up"];
 
 /** True when `nav` should be highlighted for the current `path`. */
 function isActive(path: string, nav: string): boolean {
@@ -41,65 +59,85 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const path = useRoute();
+  const who = viewer.name || viewer.user_id;
   return (
-    <div className="mx-auto flex min-h-screen max-w-6xl gap-6 px-4 py-5 sm:px-6">
-      {/* Left nav — sits on the app surface as its own panel; no side borders. */}
-      <aside className="hidden w-56 shrink-0 flex-col sm:flex">
-        <div className="mb-5 flex items-center gap-2 px-2">
-          <span className="grid h-6 w-6 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+    <div className="mx-auto flex min-h-screen max-w-7xl gap-10 px-4 sm:px-8">
+      {/* Left nav: its own column on the app surface; no side borders. */}
+      <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col py-6 sm:flex">
+        <Link to="/" className="mb-8 flex items-center gap-2.5 px-2">
+          <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-sm font-bold text-primary-foreground">
             !
           </span>
-          <span className="text-sm font-semibold tracking-tight">Incident Mgmt</span>
-        </div>
-        <nav className="flex flex-col gap-0.5">
-          {NAV.map((item) => {
-            const active = isActive(path, item.path);
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={cn(
-                  "relative rounded-md px-3 py-1.5 text-sm transition-colors",
-                  active
-                    ? "bg-accent font-medium text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                )}
-              >
-                {active && (
-                  <span className="absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded-full bg-primary" />
-                )}
-                {item.label}
-              </Link>
-            );
-          })}
+          <span className="text-sm font-semibold tracking-tight">Incidents</span>
+        </Link>
+        <nav className="flex flex-col gap-6">
+          {GROUPS.map((g) => (
+            <div key={g}>
+              <p className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">{g}</p>
+              <div className="flex flex-col gap-0.5">
+                {NAV.filter((n) => n.group === g).map((item) => {
+                  const active = isActive(path, item.path);
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",
+                        active
+                          ? "bg-card font-medium text-foreground shadow-sm ring-1 ring-border"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
+        <div className="mt-auto flex items-center justify-between gap-2 px-2.5 pt-6 text-sm">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold">
+              {who.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="truncate text-muted-foreground">{who}</span>
+          </span>
+          <a className="shrink-0 text-xs text-muted-foreground hover:text-foreground" href="/auth/logout">
+            Sign out
+          </a>
+        </div>
       </aside>
 
       {/* Content region */}
-      <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-10 -mx-4 mb-6 flex items-center gap-3 bg-surface/80 px-4 py-3 backdrop-blur sm:mx-0 sm:px-0">
+      <div className="min-w-0 flex-1 py-6">
+        <header className="sticky top-0 z-10 -mx-4 mb-8 flex items-center gap-3 bg-surface/85 px-4 py-2 backdrop-blur sm:mx-0 sm:px-0">
           {/* Mobile nav: a compact select fallback under sm */}
           <MobileNav path={path} />
-          <div className="ml-auto flex items-center gap-3 text-sm text-muted-foreground">
+          <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
             {onOpenPalette && (
               <button
                 type="button"
                 onClick={onOpenPalette}
-                className="hidden items-center gap-2 rounded-md px-2.5 py-1 text-xs text-muted-foreground ring-1 ring-border transition-colors hover:bg-accent/50 hover:text-foreground sm:flex"
+                className="hidden h-9 w-56 items-center justify-between gap-2 rounded-md bg-card px-3 text-sm text-muted-foreground shadow-sm ring-1 ring-border transition-colors hover:text-foreground sm:flex"
                 aria-label="Open command palette"
               >
-                Search
-                <kbd className="rounded bg-muted px-1 py-0.5 font-sans text-[10px]">⌘K</kbd>
+                <span className="flex items-center gap-2">
+                  <Search className="h-3.5 w-3.5" aria-hidden />
+                  Search or jump to…
+                </span>
+                <kbd className="rounded bg-muted px-1.5 py-0.5 font-sans text-[10px]">⌘K</kbd>
               </button>
             )}
             <DeclareIncidentButton onDone={onDeclare} />
-            <span className="hidden sm:inline">{viewer.name || viewer.user_id}</span>
-            <a className={buttonVariants({ variant: "ghost", size: "sm" })} href="/auth/logout">
+            <a className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "sm:hidden")} href="/auth/logout">
               Sign out
             </a>
           </div>
         </header>
-        <main className="pb-16">{children}</main>
+        <main className="pb-20">{children}</main>
       </div>
     </div>
   );

@@ -4,12 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { IncidentBadge } from "@/components/StatusBadge";
 import { fmt } from "@/components/incidentUi";
 import { Link } from "@/lib/router";
+import { EmptyState, PageHeader } from "@/components/ui/page";
 import type { Incident, StatusResponse } from "@/types";
 import { SEVERITY_LABEL, ROUTING_PATH_LABEL } from "@/types";
 
 function Row({ inc }: { inc: Incident }) {
   return (
-    <Link to={`/incidents/${inc.id}`} className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-muted/50">
+    <Link to={`/incidents/${inc.id}`} className="flex items-start justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-muted/50">
       <div className="min-w-0">
         <div className="truncate text-sm font-medium">{inc.name}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">
@@ -30,7 +31,9 @@ function Group({ title, items }: { title: string; items: Incident[] }) {
   if (items.length === 0) return null;
   return (
     <section>
-      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</h2>
+      <h2 className="mb-3 text-base font-semibold tracking-tight">
+        {title} <span className="ml-1 font-normal text-muted-foreground">{items.length}</span>
+      </h2>
       <Card>
         <CardContent className="p-0">
           {items.map((inc, i) => (
@@ -51,10 +54,18 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
   const active = real.filter((i) => i.status !== "resolved");
   const resolved = real.filter((i) => i.status === "resolved");
   return (
-    <div className="space-y-8">
-      <h1 className="text-xl font-semibold tracking-tight">Incidents</h1>
+    <div className="space-y-10">
+      <PageHeader
+        title="Incidents"
+        description="Everything declared so far. Open one to post updates, change severity, resolve it or write the post-mortem."
+      />
       {data.incidents.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No incidents recorded.</p>
+        <Card>
+          <EmptyState title="No incidents yet">
+            Declare one with the button at the top right, or in Slack with <code className="rounded bg-muted px-1">/incident declare</code>.
+            Alerts on the On-call page can also be turned into incidents.
+          </EmptyState>
+        </Card>
       ) : (
         <>
           <Group title="Active" items={active} />

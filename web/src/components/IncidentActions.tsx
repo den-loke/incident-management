@@ -1,3 +1,4 @@
+import { Siren } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -97,7 +98,8 @@ export function DeclareIncidentButton({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)}>
+      <Button onClick={() => setOpen(true)}>
+        <Siren className="h-4 w-4" aria-hidden />
         Declare incident
       </Button>
       <DeclareIncidentDialog open={open} onClose={() => setOpen(false)} onDone={onDone} />

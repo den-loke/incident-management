@@ -38,7 +38,7 @@ function BucketChart({ title, kind, buckets }: { title: string; kind: "severity"
   const max = Math.max(1, ...buckets.map((b) => b.count));
   return (
     <div>
-      <h3 className="mb-1 text-xs text-muted-foreground">{title}</h3>
+      <h3 className="mb-2 text-sm font-semibold">{title}</h3>
       {buckets.map((b) => (
         <Bar key={b.key} label={labelFor(kind, b.key)} value={b.count} max={max} />
       ))}
@@ -62,8 +62,8 @@ export function InsightsSection() {
 
   if (err) {
     return (
-      <section className="mb-8">
-        <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Insights</h2>
+      <section className="mb-10">
+        <h2 className="mb-3 text-base font-semibold tracking-tight">Trends</h2>
         <Card><CardContent className="py-4 text-sm text-muted-foreground">Couldn’t load insights: {err}</CardContent></Card>
       </section>
     );
@@ -73,9 +73,12 @@ export function InsightsSection() {
   const monthMax = Math.max(1, ...data.by_month.map((m) => Math.max(m.opened, m.resolved)));
 
   return (
-    <section className="mb-8">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Insights</h2>
+    <section className="mb-10">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="text-base font-semibold tracking-tight">Trends</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">How incidents break down by severity and audience, and how fast we resolve them.</p>
+        </div>
         <Select className="h-8 w-auto" value={period} onChange={(e) => setPeriod(e.target.value)}>
           <option value="30d">Last 30 days</option>
           <option value="90d">Last 90 days</option>
@@ -100,7 +103,7 @@ export function InsightsSection() {
 
       <Card>
         <CardContent className="py-4">
-          <h3 className="mb-1 text-xs text-muted-foreground">Monthly trend (opened ▚ resolved)</h3>
+          <h3 className="mb-2 text-sm font-semibold">Monthly trend (opened ▚ resolved)</h3>
           {data.by_month.length === 0 ? (
             <p className="text-sm text-muted-foreground">No incidents in this window.</p>
           ) : (

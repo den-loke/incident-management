@@ -281,5 +281,7 @@ export interface OncallSection {
   open_alerts: OncallOpenAlert[];
   path: OncallEscalationPath;
   escalation_events: OncallEscalationEvent[];
+  /** Fixed rotation shape (length in days, hand-over time and zone). */
+  rotation?: { days: number; tz: string; changeover: string };
   user_names?: Record<string, string>;
 }

@@ -51,11 +51,14 @@ export function ReportPanel() {
   }, [period]);
 
   return (
-    <section className="mb-8">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Reporting
-        </h2>
+    <section className="mb-10">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="text-base font-semibold tracking-tight">Headline numbers</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            MTTR is time from declared to resolved. MTTA is time to the first update, a stand-in for time to acknowledge.
+          </p>
+        </div>
         <div className="flex items-center gap-2">
           <Select
             className="h-8 w-auto"

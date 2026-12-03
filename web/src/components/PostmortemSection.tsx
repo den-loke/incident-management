@@ -87,7 +87,7 @@ export function PostmortemSection({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <h4 className="text-base font-semibold tracking-tight">
           Post-mortem
         </h4>
         <Badge variant={published ? "default" : "outline"}>

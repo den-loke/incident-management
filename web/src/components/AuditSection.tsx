@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/page";
 import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -76,7 +77,7 @@ export function AuditSection({ names }: { names?: Record<string, string> }) {
     <Card>
       <CardContent className="p-0">
         {entries.length === 0 ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground">No audit entries yet.</p>
+          <EmptyState title="Nothing recorded yet">Changes made in Slack or on this site show up here as they happen.</EmptyState>
         ) : (
           entries.map((e, i) => (
             <div key={e.id}>

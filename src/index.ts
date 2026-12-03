@@ -316,6 +316,14 @@ export default {
       return json({ ...section, user_names });
     }
 
+    // --- Workspace people (humans only) for the web pickers. GET /api/people ---
+    if (request.method === "GET" && url.pathname === "/api/people") {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const { listPeople } = await import("./slack/people");
+      return json({ people: await listPeople(env) });
+    }
+
     // --- Response teams (linked Slack user groups), session-gated. Read-only —
     // membership is managed in Slack. GET /api/teams ---
     if (request.method === "GET" && url.pathname === "/api/teams") {
