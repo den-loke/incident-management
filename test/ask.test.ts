@@ -1,4 +1,4 @@
-// Cmd+K tier 3 "Ask" (#98): read-only tool use, citations, and the daily cap.
+// Cmd+K tier 3 "Ask" (#98): read-only tool use, citations, and usage counting (no cap).
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { aiCallsToday } from "../src/ai/usage";
