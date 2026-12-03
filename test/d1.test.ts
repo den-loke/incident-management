@@ -29,8 +29,7 @@ describe("D1Db + buildStatusSink over real D1", () => {
   });
 
   it("builds an internal-only sink when no Statuspage key is set", async () => {
-    // env has no STATUSPAGE_API_KEY -> MultiSink with just the internal sink;
-    // a write must not throw (which the StatuspageSink stub would).
+    // MultiSink with just the internal sink: a write needs no outbound call.
     const sink = buildStatusSink(new D1Db(env.DB), {});
     const inc = await sink.openIncident({ name: "internal only" });
     expect(inc.id).toBeTruthy();

@@ -17,6 +17,9 @@ export const INCIDENT_STATUSES = [
   "resolved",
 ] as const;
 export type IncidentStatus = (typeof INCIDENT_STATUSES)[number];
+export function isIncidentStatus(v: unknown): v is IncidentStatus {
+  return typeof v === "string" && (INCIDENT_STATUSES as readonly string[]).includes(v);
+}
 
 // Fixed severity scale (single-tenant — not configurable). Orthogonal to status.
 export const INCIDENT_SEVERITIES = ["sev1", "sev2", "sev3"] as const;
