@@ -104,6 +104,13 @@ export const ROLE_LABEL: Record<IncidentRole, string> = {
   customer_support_lead: "Customer Support Lead",
 };
 
+/** The roles an incident on this routing path has, in display order. Mirrors
+ * rolesForPath in src/roles/service.ts: external (upstream/partner) incidents
+ * only have a Customer Support Lead, as the Slack card shows (#160). */
+export function rolesForPath(path: RoutingPath): IncidentRole[] {
+  return path === "external" ? ["customer_support_lead"] : ["engineering_lead", "customer_support_lead"];
+}
+
 export interface RoleAssignment {
   incident_id: string;
   role: IncidentRole;

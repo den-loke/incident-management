@@ -79,6 +79,9 @@ function collectUserIds(payload: unknown): string[] {
       // `web:U…` is the same person acting from the dashboard.
       const id = v.replace(/^web:/, "");
       if (re.test(id)) ids.add(id);
+      // Mentions inside free text (timeline bodies, channel messages), e.g.
+      // "<@U0BOT> set severity to sev1" — the web renders these as names (#159).
+      for (const m of v.matchAll(/<@([UW][A-Z0-9]{6,})(?:\|[^>]*)?>/g)) ids.add(m[1]);
     } else if (Array.isArray(v)) {
       for (const x of v) walk(x);
     } else if (v && typeof v === "object") {

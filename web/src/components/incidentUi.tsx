@@ -6,10 +6,16 @@ import { IncidentActions } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import type { Component, Incident } from "@/types";
-import { ROLE_LABEL, SEVERITY_LABEL, ROUTING_PATH_LABEL, type IncidentRole, type RoleAssignment } from "@/types";
-import { uname, renderMentions } from "@/lib/utils";
-
-const ROLE_ORDER: IncidentRole[] = ["engineering_lead", "customer_support_lead"];
+import {
+  ROLE_LABEL,
+  SEVERITY_LABEL,
+  ROUTING_PATH_LABEL,
+  rolesForPath,
+  type RoleAssignment,
+  type RoutingPath,
+} from "@/types";
+import { uname } from "@/lib/utils";
+import { SlackText } from "@/components/SlackText";
 
 export function fmt(iso: string): string {
   const d = new Date(iso);
@@ -82,11 +88,19 @@ export function overallLine(components: Component[], hasActive: boolean): string
   return worst === "operational" ? "All systems operational" : "Degraded service";
 }
 
-export function RolesLine({ roles, names }: { roles: RoleAssignment[]; names?: Record<string, string> }) {
+export function RolesLine({
+  roles,
+  names,
+  path = "internal",
+}: {
+  roles: RoleAssignment[];
+  names?: Record<string, string>;
+  path?: RoutingPath;
+}) {
   const byRole = new Map(roles.map((r) => [r.role, r.slack_user_id]));
   return (
     <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {ROLE_ORDER.map((role) => (
+      {rolesForPath(path).map((role) => (
         <span key={role}>
           {ROLE_LABEL[role]}:{" "}
           <span className="text-foreground">
@@ -143,7 +157,7 @@ export function IncidentCard({
       </CardHeader>
       {!compact && (
         <CardContent>
-          <RolesLine roles={incident.roles} names={names} />
+          <RolesLine roles={incident.roles} names={names} path={incident.routing_path} />
           {incident.updates.length === 0 ? (
             <p className="text-sm text-muted-foreground">No updates yet.</p>
           ) : (
@@ -154,7 +168,7 @@ export function IncidentCard({
                     <IncidentBadge status={u.status} />
                     <time className="text-xs text-muted-foreground">{fmt(u.created_at)}</time>
                   </div>
-                  <p className="text-sm">{renderMentions(u.body, names)}</p>
+                  <p className="text-sm"><SlackText text={u.body} names={names} /></p>
                 </li>
               ))}
             </ol>

@@ -58,6 +58,25 @@ export function isQuestion(raw: string): boolean {
   return /^(what|what's|whats|who|who's|whos|when|where|why|how|which|is|are|has|have|was|were|do|does|did|any|anything)\b/.test(text);
 }
 
+/**
+ * A severity level that doesn't exist ("set severity to sev7", "sev0"), or null.
+ * Only SEV1-SEV3 exist; without this, "sev7" fell through to the question
+ * answerer, which replied with a confusing note about documented levels (#149).
+ * A message that also names a real level ("sev7, no wait, sev2") is left alone.
+ */
+export function invalidSeverityLevel(raw: string): string | null {
+  const text = stripMention(raw).toLowerCase();
+  const levels = [...text.matchAll(/\bsev(?:erity)?[\s:=-]*(?:(?:level|to)[\s:=-]*)?(\d+)\b/g)].map((m) => m[1]);
+  if (levels.length === 0) return null;
+  if (levels.some((n) => ["1", "2", "3"].includes(String(Number(n))))) return null;
+  return `SEV${Number(levels[0])}`;
+}
+
+/** The reply to an invalid severity level (#149). */
+export function invalidSeverityReply(level: string): string {
+  return `There's no ${level}. Severity is SEV1, SEV2 or SEV3.`;
+}
+
 /** Parse the first `<@U…>` user mention in the text (the escalate target). */
 function firstUserMention(text: string): string | undefined {
   const m = text.match(/<@([A-Z0-9_]+)(?:\|[^>]*)?>/i);
