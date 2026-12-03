@@ -48,7 +48,7 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   gets the token. Setup in `docs/DEPLOY.md`.
 - ✅ **Cmd+K command palette (navigation + quick actions)** — a dependency-free
   ⌘K / Ctrl+K overlay (`web/src/components/CommandPalette.tsx`) matching the
-  zero-dep hash router. Two tiers: **navigation** (every left-nav page from the
+  app router. Two tiers: **navigation** (every left-nav page from the
   `NAV` registry + dynamic "Go to INC-N" for each incident) and **quick actions**
   (Declare opens the shared declare modal directly; Post update / Change severity /
   Resolve on an open incident jump to that incident's detail page where the shared
@@ -161,9 +161,10 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   timeline from D1 via `GET /api/status`. Two-env deploy config (`test` /
   `production`).
 - ✅ **Multi-page web UI** — the SPA was one long scroll; split into a persistent
-  left-nav shell (`AppShell`) + client-side hash routing (`src/lib/router.tsx`, no
-  dependency, no server deep-link fallback needed) across seven pages: **Status,
-  Incidents (list → `#/incidents/:id` detail), On-call, Maintenance, Follow-ups,
+  left-nav shell (`AppShell`) + client-side path routing (React Router in history
+  mode behind `src/lib/router.tsx`; the Worker's SPA asset fallback serves deep
+  links; legacy `#/x` and `/?incident=INC-n` links redirect) across the pages: **Status,
+  Incidents (list → `/incidents/:id` detail), On-call, Maintenance, Follow-ups,
   Insights, Teams**. Simpler than incident.io — no Settings pages (config is
   hard-coded, per stance). Existing sections reused unchanged; shared incident card
   extracted to `src/components/incidentUi.tsx`.

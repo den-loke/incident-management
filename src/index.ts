@@ -9,6 +9,7 @@ import {
   handleCallback,
   handleLogin,
   handleLogout,
+  legacyDashboardRedirect,
 } from "./auth/oidc";
 import { loadStatus } from "./ui/statusPage";
 import {
@@ -873,6 +874,12 @@ export default {
     // The SPA calls /api/status; a 401 there drives it to render the login screen.
     // ASSETS with not_found_handling:"single-page-application" serves index.html
     // for unknown paths so client routing works.
+    // Legacy dashboard deep link (older Slack messages): /?incident=INC-n → /incidents/INC-n.
+    if (request.method === "GET") {
+      const legacy = legacyDashboardRedirect(url);
+      if (legacy) return Response.redirect(legacy, 301);
+    }
+
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }

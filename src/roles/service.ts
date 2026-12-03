@@ -92,7 +92,7 @@ export async function postRolesPanel(
   let text = rolesText(holders, roles);
   // Slack → web deep link back to the dashboard incident view, when configured.
   if (env.APP_BASE_URL) {
-    const url = `${env.APP_BASE_URL.replace(/\/$/, "")}/?incident=${incidentId}`;
+    const url = `${env.APP_BASE_URL.replace(/\/$/, "")}/incidents/${incidentId}`;
     text += `\nView in dashboard: ${url}`;
     blocks.push({
       type: "context",

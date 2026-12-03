@@ -1,31 +1,60 @@
-// Tiny dependency-free hash router. Hash routing (#/path) needs no server-side
-// deep-link fallback — the fragment never reaches the Worker, so the SPA is
-// always served from "/" and the client picks the page. Deliberately minimal:
-// no route params library, no context — just a hook over `location.hash`.
+// Path routing on React Router (history mode): real URLs like /on-call and
+// /incidents/INC-12. The Worker serves index.html for unknown paths
+// (assets.not_found_handling = "single-page-application"), so deep links and
+// refreshes work. This module keeps the app's small routing API (Link, useRoute,
+// navigate) so components don't import react-router directly.
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { Link as RRLink, useLocation, useNavigate } from "react-router-dom";
 
-/** Current path from the hash, e.g. "#/on-call" → "/on-call". Defaults to "/". */
-function currentPath(): string {
-  const h = window.location.hash.replace(/^#/, "");
-  return h && h.startsWith("/") ? h : "/";
+/**
+ * Rewrite legacy URLs in place before the router mounts, so links already
+ * posted in Slack and reports keep working:
+ *   /#/insights          → /insights
+ *   /?incident=INC-12    → /incidents/INC-12
+ * Returns the new path when it rewrote, else null. Pure over `loc` for tests.
+ */
+export function legacyRedirect(loc: { pathname: string; search: string; hash: string }): string | null {
+  if (loc.hash.startsWith("#/")) return loc.hash.slice(1) || "/";
+  const incident = new URLSearchParams(loc.search).get("incident");
+  if (incident && (loc.pathname === "/" || loc.pathname === "")) {
+    return `/incidents/${encodeURIComponent(incident)}`;
+  }
+  return null;
 }
 
-/** Navigate to an in-app path (updates the hash; the hook re-renders). */
+/** Apply `legacyRedirect` to the live location (history.replaceState, no reload). */
+export function applyLegacyRedirect(): void {
+  const next = legacyRedirect(window.location);
+  if (next) window.history.replaceState(null, "", next);
+}
+
+// Imperative navigation for code outside React components (e.g. command
+// builders). Bound to React Router's navigate by <NavigationBridge/>; falls
+// back to a full page load if called before the router mounts.
+let navImpl: ((path: string) => void) | null = null;
+
+export function NavigationBridge() {
+  const nav = useNavigate();
+  useEffect(() => {
+    navImpl = (p) => nav(p);
+    return () => {
+      navImpl = null;
+    };
+  }, [nav]);
+  return null;
+}
+
+/** Navigate to an in-app path. */
 export function navigate(path: string): void {
   const next = path.startsWith("/") ? path : `/${path}`;
-  if (currentPath() !== next) window.location.hash = next;
+  if (navImpl) navImpl(next);
+  else window.location.assign(next);
 }
 
-/** Subscribe to the current route path. Re-renders on hashchange. */
+/** The current route path, e.g. "/on-call". */
 export function useRoute(): string {
-  const [path, setPath] = useState(currentPath);
-  useEffect(() => {
-    const onHash = () => setPath(currentPath());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
-  return path;
+  return useLocation().pathname;
 }
 
 /**
@@ -45,7 +74,7 @@ export function matchRoute(path: string, pattern: string): Record<string, string
   return params;
 }
 
-/** An in-app link that drives the hash router (plain <a href="#/…">). */
+/** An in-app link (client-side navigation, real href for open-in-new-tab). */
 export function Link({
   to,
   className,
@@ -58,12 +87,8 @@ export function Link({
   onClick?: () => void;
 }) {
   return (
-    <a
-      href={`#${to.startsWith("/") ? to : `/${to}`}`}
-      className={className}
-      onClick={onClick}
-    >
+    <RRLink to={to.startsWith("/") ? to : `/${to}`} className={className} onClick={onClick}>
       {children}
-    </a>
+    </RRLink>
   );
 }

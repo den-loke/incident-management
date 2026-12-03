@@ -4,7 +4,8 @@ import { LoginScreen } from "@/components/LoginScreen";
 import { AppShell } from "@/components/AppShell";
 import { CommandPalette, useCommandPalette } from "@/components/CommandPalette";
 import { DeclareIncidentDialog } from "@/components/IncidentActions";
-import { useRoute, matchRoute } from "@/lib/router";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { NavigationBridge } from "@/lib/router";
 import { StatusPageView } from "@/pages/StatusPageView";
 import { IncidentsListPage } from "@/pages/IncidentsListPage";
 import { IncidentDetailPage } from "@/pages/IncidentDetailPage";
@@ -26,36 +27,28 @@ type State =
   | { kind: "error"; message: string }
   | { kind: "ready"; data: StatusResponse };
 
+function IncidentRoute({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
+  const { id = "" } = useParams();
+  return <IncidentDetailPage id={id} data={data} onChange={onChange} />;
+}
+
 function Routed({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
-  const path = useRoute();
-
-  const detail = matchRoute(path, "/incidents/:id");
-  if (detail) return <IncidentDetailPage id={detail.id} data={data} onChange={onChange} />;
-
-  switch (path) {
-    case "/incidents":
-      return <IncidentsListPage data={data} />;
-    case "/on-call":
-      return <OnCallPage />;
-    case "/maintenance":
-      return <MaintenancePage data={data} onChange={onChange} />;
-    case "/follow-ups":
-      return <FollowUpsPage />;
-    case "/insights":
-      return <InsightsPage />;
-    case "/teams":
-      return <TeamsPage />;
-    case "/audit":
-      return <AuditPage data={data} />;
-    case "/mcp-agents":
-      return <McpAgentsPage />;
-    case "/decision-guide":
-      return <DecisionGuidePage />;
-    case "/":
-      return <StatusPageView data={data} />;
-    default:
-      return <StatusPageView data={data} />;
-  }
+  return (
+    <Routes>
+      <Route path="/" element={<StatusPageView data={data} />} />
+      <Route path="/incidents" element={<IncidentsListPage data={data} />} />
+      <Route path="/incidents/:id" element={<IncidentRoute data={data} onChange={onChange} />} />
+      <Route path="/on-call" element={<OnCallPage />} />
+      <Route path="/maintenance" element={<MaintenancePage data={data} onChange={onChange} />} />
+      <Route path="/follow-ups" element={<FollowUpsPage />} />
+      <Route path="/insights" element={<InsightsPage />} />
+      <Route path="/teams" element={<TeamsPage />} />
+      <Route path="/audit" element={<AuditPage data={data} />} />
+      <Route path="/mcp-agents" element={<McpAgentsPage />} />
+      <Route path="/decision-guide" element={<DecisionGuidePage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
 }
 
 export default function App() {
@@ -97,6 +90,7 @@ export default function App() {
   }
   return (
     <>
+      <NavigationBridge />
       <AppShell
         viewer={state.data.viewer}
         onDeclare={load}

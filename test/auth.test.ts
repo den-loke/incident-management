@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleCallback, handleLogin } from "../src/auth/oidc";
+import { handleCallback, handleLogin, legacyDashboardRedirect, safeNext } from "../src/auth/oidc";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import type { Env } from "../src/env";
 import type { StatusPayload } from "../src/ui/statusPage";
@@ -58,6 +58,39 @@ describe("dashboard auth gating", () => {
     const res = await handleCallback(new Request(url.toString()), url, bypassEnv);
     expect(res.status).toBe(302);
     expect(res.headers.get("Set-Cookie")!).toContain(`${SESSION_COOKIE}=`);
+  });
+});
+
+describe("post-login return path", () => {
+  it("accepts same-origin paths and rejects open-redirect tricks", () => {
+    expect(safeNext("/incidents/INC-12")).toBe("/incidents/INC-12");
+    expect(safeNext("/on-call?x=1")).toBe("/on-call?x=1");
+    for (const bad of [null, "", "https://evil.com", "//evil.com", "/\\evil.com", "/\t/evil.com", "evil", "/a\r\nSet-Cookie: x"]) {
+      expect(safeNext(bad)).toBe("/");
+    }
+  });
+
+  it("login stores ?next in a cookie and the callback returns there", async () => {
+    const login = handleLogin(new URL("https://dash.example.com/auth/login?next=%2Fincidents%2FINC-7"), baseEnv());
+    const all = login.headers.get("Set-Cookie") ?? "";
+    const nextCookie = all.slice(all.indexOf("oidc_next="));
+    expect(nextCookie).toContain("Path=/auth");
+    expect(decodeURIComponent(nextCookie.split(";")[0].split("=")[1])).toBe("/incidents/INC-7");
+  });
+
+  it("bypass login honours a safe next and ignores an unsafe one", () => {
+    const ok = handleLogin(new URL("https://dash.example.com/auth/login?next=%2Fteams"), baseEnv({ AUTH_MODE: "bypass" }));
+    expect(ok.headers.get("Location")).toBe("https://dash.example.com/teams");
+    const bad = handleLogin(new URL("https://dash.example.com/auth/login?next=%2F%2Fevil.com"), baseEnv({ AUTH_MODE: "bypass" }));
+    expect(bad.headers.get("Location")).toBe("https://dash.example.com/");
+  });
+
+  it("legacy /?incident= links map to /incidents/:id", () => {
+    expect(legacyDashboardRedirect(new URL("https://example.com/?incident=INC-9"))).toBe(
+      "https://example.com/incidents/INC-9",
+    );
+    expect(legacyDashboardRedirect(new URL("https://example.com/"))).toBeNull();
+    expect(legacyDashboardRedirect(new URL("https://example.com/teams?incident=INC-9"))).toBeNull();
   });
 });
 
