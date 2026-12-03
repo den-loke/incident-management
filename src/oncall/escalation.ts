@@ -165,10 +165,13 @@ export async function promoteAlertToIncident(
   // Claim the promotion atomically. Of several clicks arriving together, one
   // wins and declares; the others wait for its incident and return that.
   const db = new D1Db(env.DB);
+  // A claim older than PROMOTE_CLAIM_TTL_MS is abandoned (the isolate died
+  // between claim and link) and can be re-taken.
+  const now = Date.now();
   const claim = await env.DB.prepare(
-    "UPDATE oncall_alerts SET promote_claimed_at = ? WHERE id = ? AND incident_id IS NULL AND promote_claimed_at IS NULL",
+    "UPDATE oncall_alerts SET promote_claimed_at = ? WHERE id = ? AND incident_id IS NULL AND (promote_claimed_at IS NULL OR promote_claimed_at < ?)",
   )
-    .bind(new Date().toISOString(), alertId)
+    .bind(new Date(now).toISOString(), alertId, new Date(now - PROMOTE_CLAIM_TTL_MS).toISOString())
     .run();
   if (!claim.meta?.changes) return waitForPromotion(env, alertId);
 
@@ -202,6 +205,8 @@ export async function promoteAlertToIncident(
   }
   return { incidentId };
 }
+
+const PROMOTE_CLAIM_TTL_MS = 2 * 60_000;
 
 /** A concurrent promotion is in flight: wait (briefly) for its incident id. */
 async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId: string } | null> {
