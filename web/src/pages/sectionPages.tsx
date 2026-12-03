@@ -8,14 +8,18 @@ import { AuditSection } from "@/components/AuditSection";
 import { DecisionGuideSection } from "@/components/DecisionGuideSection";
 import { McpAgentSettings } from "@/components/McpAgentSettings";
 import type { StatusResponse } from "@/types";
+import { PageHeader } from "@/components/ui/page";
 
 // These sections are self-fetching (own /api call), so the pages are thin.
 // A leading h1 gives each page a title; the section supplies the rest.
 
 export function OnCallPage() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight">On-call</h1>
+    <div>
+      <PageHeader
+        title="On-call"
+        description="Who gets paged when an alert fires, and in what order. Engineering takes turns on a rotation you manage here."
+      />
       <OnCallSection />
     </div>
   );
@@ -42,8 +46,11 @@ export function InsightsPage() {
 
 export function TeamsPage() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight">Teams</h1>
+    <div>
+      <PageHeader
+        title="Teams"
+        description="The fixed teams the incident process uses: who can be on call and lead, who confirms fixes for customers, and who is kept informed."
+      />
       <TeamsSection />
     </div>
   );

@@ -11,6 +11,8 @@
     --surface: 240 30% 98%;
     --card: 0 0% 100%;
     --card-foreground: 240 10% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 12%;
     /* Primary = indigo (buttons, active accents). */
     --primary: 245 58% 51%;
     --primary-foreground: 0 0% 100%;
@@ -38,6 +40,8 @@
     --surface: 240 12% 8%;
     --card: 240 10% 10%;
     --card-foreground: 240 10% 96%;
+    --popover: 240 10% 10%;
+    --popover-foreground: 240 10% 96%;
     --primary: 245 70% 68%;
     --primary-foreground: 240 30% 10%;
     --secondary: 240 8% 16%;

@@ -241,8 +241,17 @@ export function removeResponder(id: string): Promise<void> {
 export function reorderResponders(ids: string[]): Promise<void> {
   return postJson("/api/oncall/responders/reorder", { ids });
 }
-export function syncRosterFromEngineering(): Promise<void> {
-  return postJson("/api/oncall/responders/sync", {});
+/** Add Engineering team members who aren't on the rotation yet. Returns who was added. */
+export async function syncRosterFromEngineering(): Promise<{ added: string[] }> {
+  const res = await fetch("/api/oncall/responders/sync", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  const body = (await res.json().catch(() => ({}))) as { added?: string[]; reason?: string; error?: string };
+  if (!res.ok) throw new Error(body.reason ?? body.error ?? `request failed (${res.status})`);
+  return { added: body.added ?? [] };
 }
 
 export function promoteAlert(alertId: string): Promise<void> {
@@ -387,4 +396,28 @@ export async function askQuestion(question: string): Promise<AskResponse> {
   } catch {
     return { ok: false, error: "bad_response", message: `Ask failed (${res.status}).` };
   }
+}
+
+// --- Workspace people (for pickers) ---
+export interface Person {
+  id: string;
+  name: string;
+}
+let peoplePromise: Promise<Person[]> | null = null;
+/** Everyone in the Slack workspace (humans only). Fetched once per page load. */
+export function fetchPeople(): Promise<Person[]> {
+  if (!peoplePromise) {
+    peoplePromise = fetch("/api/people", { credentials: "same-origin", headers: { accept: "application/json" } })
+      .then((r) => {
+        if (r.status === 401) throw new UnauthorizedError("not signed in");
+        if (!r.ok) throw new Error(`request failed (${r.status})`);
+        return r.json() as Promise<{ people: Person[] }>;
+      })
+      .then((b) => b.people)
+      .catch((e) => {
+        peoplePromise = null; // allow a retry
+        throw e;
+      });
+  }
+  return peoplePromise;
 }
