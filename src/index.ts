@@ -42,6 +42,7 @@ import { StakeholderStore } from "./stakeholders/store";
 import { resolveNames } from "./slack/directory";
 import { dispatchMcp, readMcpBearer } from "./mcp/server";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "./mcp/agentTokens";
+import { handlePracticeRequest } from "./practice/api";
 import { ackAlert, promoteAlertToIncident } from "./oncall/escalation";
 import { routeNewAlert } from "./oncall/routing";
 import { setOverride } from "./oncall/rotation";
@@ -349,6 +350,13 @@ export default {
         });
       }
       return json({ ok: true, outcome });
+    }
+
+    // --- Practice API: agent-driven practice incidents, TEST deployment only.
+    // Fails closed (404) unless DEPLOYMENT_ENV=test and PRACTICE_API_TOKEN set. ---
+    if (url.pathname.startsWith("/api/practice/")) {
+      const practice = await handlePracticeRequest(request, env, url);
+      if (practice) return practice;
     }
 
     // --- MCP agent tokens. Listing is open to any signed-in member (so anyone

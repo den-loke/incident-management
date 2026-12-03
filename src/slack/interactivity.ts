@@ -9,7 +9,7 @@ import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
-import { CONFIRM_RESOLVE_ACTION, confirmResolve } from "../incidents/jointResolve";
+import { CONFIRM_RESOLVE_ACTION, confirmResolve, explainConfirmRefusal } from "../incidents/jointResolve";
 import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX } from "../oncall/notifier";
 import { ackAlert, promoteAlertToIncident } from "../oncall/escalation";
 import {
@@ -181,7 +181,8 @@ async function applyBlockActions(
 
   // Joint sign-off: confirm resolve.
   if (action.action_id === CONFIRM_RESOLVE_ACTION) {
-    await confirmResolve(env, row.incident_id, userId);
+    const outcome = await confirmResolve(env, row.incident_id, userId);
+    await explainConfirmRefusal(env, channelId, userId, outcome);
     return;
   }
 }

@@ -105,6 +105,10 @@ shape". Rough value order:
   MCP-over-HTTP at `POST /mcp`, individually managed, revocable hashed agent tokens;
   `raise_incident` records the authenticated agent in the audit log alongside read-only
   reporting tools. No MCP resolve/close tools are exposed; no SDK dependency).
+- **Practice API (test env only)** — **✅ DONE** (`src/practice/api.ts`:
+  `/api/practice/incidents/*` declare / inspect / update / channel message /
+  two-persona resolve, fixed personas audited as `practice:<persona>`; fails closed
+  unless `DEPLOYMENT_ENV=test` + `PRACTICE_API_TOKEN`; setup in `docs/DEPLOY.md`).
 - **Post-incident flow (surface the fixed checklist)** — **✅ DONE**
   (`src/postmortem/postIncidentFlow.ts`: `buildPostIncidentFlow` derives the fixed
   checklist per incident — resolved → drafted → items captured → items filed → published;

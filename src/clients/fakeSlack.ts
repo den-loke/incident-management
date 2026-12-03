@@ -9,6 +9,7 @@ export class FakeSlackClient implements SlackClient {
   channels = new Map<string, SlackMessage[]>();
   created: string[] = [];
   posted: { channel: string; text: string; ts: string }[] = [];
+  ephemeral: { channel: string; user: string; text: string }[] = [];
   postedBlocks: { channel: string; text: string; blocks: unknown[]; ts: string }[] = [];
   updated: { channel: string; ts: string; text: string; blocks: unknown[] }[] = [];
   pinned: { channel: string; ts: string }[] = [];
@@ -41,6 +42,11 @@ export class FakeSlackClient implements SlackClient {
     this.posted.push({ channel, text, ts });
     if (this.log) console.log(`[fake-slack] postMessage(${channel}): ${text}`);
     return ts;
+  }
+
+  async postEphemeral(channel: string, user: string, text: string): Promise<void> {
+    this.ephemeral.push({ channel, user, text });
+    if (this.log) console.log(`[fake-slack] postEphemeral(${channel}, ${user}): ${text}`);
   }
 
   async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {

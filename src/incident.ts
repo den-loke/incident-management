@@ -267,7 +267,7 @@ export class Incident implements DurableObject {
     await this.state.storage.put(KEY.status, "resolved");
 
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, `:white_check_mark: ${body ?? "Resolved."}`);
+    await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
 
     // Stop the loop: cancel any pending alarm so alarm() never reschedules.
     await this.state.storage.deleteAlarm();

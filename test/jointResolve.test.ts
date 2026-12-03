@@ -109,4 +109,35 @@ describe("joint sign-off resolve", () => {
       reason: "no_request",
     });
   });
+
+  it("confirming swaps the request's button for who requested and confirmed", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Confirm updates request message");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0ENGINEER", "rolled back");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch);
+    expect(JSON.stringify(reqMsg?.blocks)).toContain("confirm_resolve");
+
+    expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: true });
+
+    const upd = slack.updated.find((u) => u.channel === ch && u.ts === reqMsg!.ts);
+    expect(upd).toBeTruthy();
+    const blocks = JSON.stringify(upd!.blocks);
+    expect(blocks).not.toContain("confirm_resolve");
+    expect(blocks).toContain("confirmed by <@U0SUPPORT>");
+    expect(blocks).toContain("Requested by <@U0ENGINEER>");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("treats a web confirm by the Slack requester as the same person", async () => {
+    const id = await declare("Cross-surface self confirm");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0ENGINEER");
+    expect(await confirmResolve(env as any, id, "web:U0ENGINEER")).toEqual({
+      ok: false,
+      reason: "same_person",
+    });
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
 });

@@ -63,6 +63,11 @@ export interface Env {
   // to every new incident channel (in addition to the Home-tab opt-in list).
   TEAM_STAKEHOLDERS_USERGROUP?: string;
 
+  // --- Practice API (test env only; see src/practice/api.ts). Fails closed
+  // unless DEPLOYMENT_ENV is exactly "test" AND PRACTICE_API_TOKEN is set. ---
+  DEPLOYMENT_ENV?: string;
+  PRACTICE_API_TOKEN?: string;
+
   // --- Partner status-page monitor (see ROADMAP "Alert routing" killer case). ---
   // JSON array of watched partners: [{"id","name","url"}] where url is a
   // Statuspage.io-style summary endpoint (…/api/v2/status.json). Unset = disabled.

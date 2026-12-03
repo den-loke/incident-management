@@ -115,7 +115,9 @@ export async function applyReaction(
   // suggestion would then be "decided" so the real confirmer's ✅ did nothing.
   if (accept && sug.kind === "confirm_resolve") {
     const requestedBy = parsePayload(sug.payload)?.requestedBy;
-    if (requestedBy && requestedBy === userId) {
+    if (requestedBy && requestedBy.replace(/^web:/, "") === userId) {
+      const { explainConfirmRefusal } = await import("./jointResolve");
+      await explainConfirmRefusal(env, channel, userId, { ok: false, reason: "same_person" });
       return { result: "ignored", reason: "self_reaction" };
     }
   }
