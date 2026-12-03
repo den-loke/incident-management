@@ -1,3 +1,5 @@
+import { EmptyState, Hint } from "@/components/ui/page";
+import { Link } from "@/lib/router";
 import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -47,11 +49,11 @@ export function McpAgentSettings() {
 
   return (
     <section className="space-y-5">
-      <p className="text-sm text-muted-foreground">
+      <Hint>
         Each MCP agent gets its own token. Tokens are stored as hashes and shown once. Only Engineering team members can
         create or revoke them, and a token stops working as soon as the person who created it leaves the Engineering team.
-      </p>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      </Hint>
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
       {newToken && (
         <Card>
           <CardContent className="p-4">
@@ -64,16 +66,23 @@ export function McpAgentSettings() {
       {data.can_manage ? (
         <form className="flex flex-wrap gap-2" onSubmit={create}>
           <label className="sr-only" htmlFor="agent-name">Agent name</label>
-          <Input id="agent-name" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Agent name" className="max-w-xs" />
+          <Input id="agent-name" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Agent name, e.g. Claude on my laptop" className="max-w-sm" />
           <Button type="submit" disabled={busy}>{busy ? "…" : "Create token"}</Button>
         </form>
       ) : (
-        <p className="text-sm text-muted-foreground">Only Engineering team members can create or revoke agent tokens.</p>
+        <p className="text-sm text-muted-foreground">
+          You’re not in the Engineering team, so you can’t create tokens. Someone can add you on the{" "}
+          <Link to="/teams" className="font-medium text-foreground underline underline-offset-4">Teams page</Link>.
+        </p>
       )}
       <Card>
         <CardContent className="p-0">
           {data.agents.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">No active agent tokens.</p>
+            <EmptyState title="No agent tokens yet">
+              {data.can_manage
+                ? "Name the agent above (e.g. “Claude on Dennis’s laptop”) and create a token. Paste it into the agent’s MCP settings as a Bearer token."
+                : "Someone in the Engineering team can create one."}
+            </EmptyState>
           ) : (
             data.agents.map((agent, i) => (
               <div key={agent.id}>

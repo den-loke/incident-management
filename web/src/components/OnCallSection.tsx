@@ -258,7 +258,7 @@ function EscalationStep({
         <span className="font-medium">{reason}</span>{" "}
         <span className="text-muted-foreground">via {event.channel}</span>
         {event.delivery_status === "failed" ? (
-          <span className="ml-1.5 rounded bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">
+          <span className="ml-1.5 rounded bg-bad/10 px-1.5 py-0.5 text-xs font-medium text-bad">
             Failed
           </span>
         ) : event.delivery_status === "pending" ? (

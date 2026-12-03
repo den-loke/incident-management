@@ -27,8 +27,11 @@ export function OnCallPage() {
 
 export function FollowUpsPage() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight">Follow-ups</h1>
+    <div>
+      <PageHeader
+        title="Follow-ups"
+        description="What we said we’d fix after each incident, and the history of past incidents."
+      />
       <FollowUpsSection />
     </div>
   );
@@ -36,8 +39,11 @@ export function FollowUpsPage() {
 
 export function InsightsPage() {
   return (
-    <div className="space-y-6">
-      <h1 className="text-xl font-semibold tracking-tight">Insights</h1>
+    <div>
+      <PageHeader
+        title="Insights"
+        description="How many incidents we’ve had and how quickly we handled them."
+      />
       <ReportPanel />
       <InsightsSection />
     </div>
@@ -58,24 +64,35 @@ export function TeamsPage() {
 
 export function MaintenancePage({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight">Maintenance</h1>
-      <MaintenanceSection windows={data.maintenance} onChange={onChange} />
+    <div>
+      <PageHeader
+        title="Maintenance"
+        description="Planned work, scheduled ahead so people know it’s not an incident."
+      />
+      <MaintenanceSection windows={data.maintenance} components={data.components} onChange={onChange} />
     </div>
   );
 }
 
 export function McpAgentsPage() {
-  return <div className="space-y-4"><h1 className="text-xl font-semibold tracking-tight">MCP agents</h1><McpAgentSettings /></div>;
+  return (
+    <div>
+      <PageHeader
+        title="MCP agents"
+        description="Tokens that let AI agents (Claude, scripts, bots) read incidents and act on them through the MCP connector at /mcp."
+      />
+      <McpAgentSettings />
+    </div>
+  );
 }
 
 export function AuditPage({ data }: { data: StatusResponse }) {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight">Audit log</h1>
-      <p className="text-sm text-muted-foreground">
-        Append-only record of state-changing actions — who did what, and when.
-      </p>
+    <div>
+      <PageHeader
+        title="Audit log"
+        description="Every change anyone made, in Slack or here, with who did it and when. Entries can’t be edited or deleted."
+      />
       <AuditSection names={data.user_names} />
     </div>
   );
@@ -83,11 +100,11 @@ export function AuditPage({ data }: { data: StatusResponse }) {
 
 export function DecisionGuidePage() {
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight">Decision guide</h1>
-      <p className="text-sm text-muted-foreground">
-        How we classify and route incidents at LOKE — fixed criteria, not a config surface.
-      </p>
+    <div>
+      <PageHeader
+        title="Decision guide"
+        description="Not sure if something is an incident, or how serious? Follow this. It’s the same fixed criteria the Slack flow uses."
+      />
       <DecisionGuideSection />
     </div>
   );

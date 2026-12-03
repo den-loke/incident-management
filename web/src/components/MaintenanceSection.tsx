@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EmptyState, Field } from "@/components/ui/page";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
@@ -6,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/form";
 import * as api from "@/lib/api";
-import type { MaintenanceWindow } from "@/types";
+import type { Component, MaintenanceWindow } from "@/types";
 import { MAINTENANCE_LABEL } from "@/types";
 
 function fmt(iso: string): string {
@@ -21,13 +22,13 @@ function fmt(iso: string): string {
   });
 }
 
-function ScheduleDialog({ onDone }: { onDone: () => void }) {
+function ScheduleDialog({ onDone, components: all }: { onDone: () => void; components: Component[] }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
-  const [components, setComponents] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -40,7 +41,7 @@ function ScheduleDialog({ onDone }: { onDone: () => void }) {
       await api.scheduleMaintenance({
         title: title.trim(),
         body: body.trim() || undefined,
-        components: components.split(",").map((s) => s.trim()).filter(Boolean),
+        components: picked,
         starts_at: new Date(startsAt).toISOString(),
         ends_at: new Date(endsAt).toISOString(),
       });
@@ -49,7 +50,7 @@ function ScheduleDialog({ onDone }: { onDone: () => void }) {
       setBody("");
       setStartsAt("");
       setEndsAt("");
-      setComponents("");
+      setPicked([]);
       onDone();
     } catch (e) {
       setErr(String((e as Error).message));
@@ -60,26 +61,58 @@ function ScheduleDialog({ onDone }: { onDone: () => void }) {
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+      <Button variant="outline" onClick={() => setOpen(true)}>
         Schedule maintenance
       </Button>
       <Dialog open={open} onClose={() => !busy && setOpen(false)} title="Schedule maintenance">
-        {err && <p className="mb-3 text-sm text-muted-foreground">Error: {err}</p>}
-        <div className="space-y-3">
-          <Input autoFocus placeholder="Title (e.g. DB upgrade)" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <Textarea placeholder="Details (optional)" value={body} onChange={(e) => setBody(e.target.value)} />
-          <Input placeholder="Affected component ids (comma-separated, optional)" value={components} onChange={(e) => setComponents(e.target.value)} />
-          <label className="block text-xs text-muted-foreground">
-            Starts
-            <Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
-          </label>
-          <label className="block text-xs text-muted-foreground">
-            Ends
-            <Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
-          </label>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
-            <Button size="sm" onClick={submit} disabled={busy || !valid}>{busy ? "Scheduling…" : "Schedule"}</Button>
+        <p className="mb-5 text-sm text-muted-foreground">
+          Planned work that may affect customers. It shows on the Status page, and the components you tick are marked
+          “Under maintenance” for the window.
+        </p>
+        <div className="space-y-4">
+          <Field label="Title">
+            <Input autoFocus placeholder="e.g. Database upgrade" value={title} onChange={(e) => setTitle(e.target.value)} />
+          </Field>
+          <Field label="Details (optional)" hint="What’s happening and what people might notice.">
+            <Textarea value={body} onChange={(e) => setBody(e.target.value)} />
+          </Field>
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium">Affected components</span>
+            {all.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No components are set up, so nothing will be marked.</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                {all.map((c) => (
+                  <label key={c.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-primary"
+                      checked={picked.includes(c.id)}
+                      onChange={(e) =>
+                        setPicked((p) => (e.target.checked ? [...p, c.id] : p.filter((x) => x !== c.id)))
+                      }
+                    />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Starts">
+              <Input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} />
+            </Field>
+            <Field label="Ends">
+              <Input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} />
+            </Field>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Times are in your browser’s time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).
+          </p>
+          {err && <p className="text-sm text-bad">Couldn’t schedule: {err}</p>}
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+            <Button onClick={submit} disabled={busy || !valid}>{busy ? "Scheduling…" : "Schedule"}</Button>
           </div>
         </div>
       </Dialog>
@@ -89,9 +122,11 @@ function ScheduleDialog({ onDone }: { onDone: () => void }) {
 
 export function MaintenanceSection({
   windows,
+  components = [],
   onChange,
 }: {
   windows: MaintenanceWindow[];
+  components?: Component[];
   onChange: () => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -108,15 +143,24 @@ export function MaintenanceSection({
   }
 
   return (
-    <section className="mb-8">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Scheduled maintenance</h2>
-        <ScheduleDialog onDone={onChange} />
+    <section className="mb-10">
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="text-base font-semibold tracking-tight">Upcoming and in progress</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Affected components switch to “Under maintenance” when a window starts and back to operational when it
+            ends. Cancelling restores them straight away.
+          </p>
+        </div>
+        <ScheduleDialog onDone={onChange} components={components} />
       </div>
       <Card>
         <CardContent className="p-0">
           {visible.length === 0 ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">No maintenance scheduled.</p>
+            <EmptyState title="No maintenance scheduled">
+              Use “Schedule maintenance” to plan downtime, for example a database upgrade. It shows on the Status page
+              while it’s coming up and while it runs.
+            </EmptyState>
           ) : (
             visible.map((w, i) => (
               <div key={w.id}>
