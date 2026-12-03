@@ -157,4 +157,17 @@ describe("incident management API", () => {
     const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string }>();
     expect(inc?.status).toBe("resolved");
   });
+  it("returns 404 not_found for updates and resolve on an unknown incident id (#153)", async () => {
+    const cookie = await authedCookie();
+    const upd = await post("/api/incidents/INC-888888/updates", cookie, { body: "ghost update" });
+    expect(upd.status).toBe(404);
+    expect(await upd.json()).toEqual({ error: "not_found" });
+    const res = await post("/api/incidents/INC-888888/resolve", cookie, { body: "ghost" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+    const req = await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_resolution_requests WHERE incident_id = ?")
+      .bind("INC-888888")
+      .first<{ n: number }>();
+    expect(req?.n).toBe(0);
+  });
 });

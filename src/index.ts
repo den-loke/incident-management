@@ -127,6 +127,13 @@ async function incidentChannel(env: Env, incidentId: string): Promise<string | n
   return row?.channel ?? null;
 }
 
+/** True when the incident id exists in D1. Guards routes that would otherwise
+ * spin up an empty Durable Object (or hit a foreign key) for a bogus id (#153). */
+async function incidentExists(env: Env, incidentId: string): Promise<boolean> {
+  const row = await new D1Db(env.DB).get<{ id: string }>("SELECT id FROM incidents WHERE id = ?", [incidentId]);
+  return row !== null && row !== undefined;
+}
+
 async function handleSlackEvents(
   request: Request,
   env: Env,
@@ -687,6 +694,9 @@ export default {
       const text = typeof body?.body === "string" ? body.body.trim() : "";
       if (!text) return json({ error: "body_required" }, 400);
       const status = isIncidentStatus(body?.status) ? body.status : undefined;
+      if (!(await incidentExists(env, decodeURIComponent(updateMatch[1])))) {
+        return json({ error: "not_found" }, 404);
+      }
       if (!(await postIncidentUpdate(env, decodeURIComponent(updateMatch[1]), text, status))) {
         return json({ error: "resolved" }, 409);
       }
@@ -707,6 +717,7 @@ export default {
       const body = await readJson(request);
       const note = typeof body?.body === "string" ? body.body : undefined;
       const incidentId = decodeURIComponent(resolveMatch[1]);
+      if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
       // Joint sign-off: this REQUESTS resolution; a different person confirms.
       const channel = await incidentChannel(env, incidentId);
       const req = await requestResolve(
