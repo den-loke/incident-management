@@ -7,6 +7,7 @@
 // returns the outcome so the caller/sweep can act on a genuinely new firing.
 
 import type { Env } from "../env";
+import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 
 export interface AlertInput {
@@ -80,6 +81,9 @@ export async function ingestAlert(
     if (open.length === 0) return { result: "noop" };
     for (const a of open) {
       await db.run("UPDATE oncall_alerts SET status = 'resolved' WHERE id = ?", [a.id]);
+      // Recovery from the monitoring source (alert webhook, Zendesk solved,
+      // partner status page) closes the alert with no person involved.
+      await auditSystem(env, input.source ?? "http", "alert.auto_resolve", { type: "alert", id: a.id }, { dedup_key: dedupKey });
     }
     return { result: "resolved", count: open.length };
   }
@@ -118,6 +122,10 @@ export async function ingestAlert(
     ],
   );
   const alert = await db.get<AlertRow>("SELECT * FROM oncall_alerts WHERE id = ?", [id]);
+  await auditSystem(env, input.source ?? "http", "alert.create", { type: "alert", id }, {
+    severity: input.severity ?? null,
+    route: input.route ?? "internal",
+  });
   return { result: "created", alert: alert! };
 }
 

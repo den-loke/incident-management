@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import type { Env } from "./env";
+import { auditSystem } from "./audit/log";
 import type { SlackClient } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
 import { WebApiSlackClient } from "./clients/slack";
@@ -333,6 +334,9 @@ export class Incident implements DurableObject {
       const sink = this.buildSink();
       await sink.appendIncidentUpdate(incidentId, body, "monitoring");
       await this.postAndRecord(slack, incidentId, channelId, body);
+      await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
+        status: "monitoring",
+      });
 
       await this.state.storage.put(KEY.status, "monitoring");
       await this.state.storage.put(KEY.lastMessageCount, messages.length);

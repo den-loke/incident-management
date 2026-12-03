@@ -13,6 +13,7 @@
 // invite config. See migrations/0010_stakeholders.sql.
 
 import type { Env } from "../env";
+import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -433,8 +434,13 @@ export async function submitDeclareModal(
   const routingPath: RoutingPath | undefined = isRoutingPath(pathVal) ? pathVal : undefined;
 
   if (name) {
-    await declareIncident(env, name, undefined, severity, routingPath, {
+    const { incidentId } = await declareIncident(env, name, undefined, severity, routingPath, {
       declaredBy: payload.user?.id,
+    });
+    await auditSlack(env, payload.user?.id, "incident.declare", { type: "incident", id: incidentId }, {
+      severity: severity ?? null,
+      routing_path: routingPath ?? null,
+      via: "modal",
     });
   }
 

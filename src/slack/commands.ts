@@ -28,6 +28,7 @@ import { D1Db } from "../status/d1";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
+import { auditSlack } from "../audit/log";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -168,10 +169,11 @@ function handleDeclare(
   }
   ctx.waitUntil(
     (async () => {
-      const { channelId } = await declareIncident(env, title, undefined, undefined, undefined, {
+      const { incidentId, channelId } = await declareIncident(env, title, undefined, undefined, undefined, {
         declaredBy: payload.user_id,
         sourceChannel: payload.channel_id || undefined,
       });
+      await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash" });
       await buildSlack(env)
         .postMessage(channelId, `Incident declared by <@${payload.user_id}>.`)
         .catch(() => {});
@@ -191,7 +193,10 @@ async function handleUpdate(
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   ctx.waitUntil(
-    postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`),
+    (async () => {
+      await postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`);
+      await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status: null, via: "slash" });
+    })(),
   );
   return ephemeral(`Update posted: “${text}”`);
 }
@@ -220,7 +225,10 @@ async function handleStatus(
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   const body = note || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
-    postIncidentUpdate(env, incidentId, body, status as IncidentStatus),
+    (async () => {
+      await postIncidentUpdate(env, incidentId, body, status as IncidentStatus);
+      await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash" });
+    })(),
   );
   return ephemeral(`Status → *${status}*.`);
 }
@@ -235,13 +243,10 @@ async function handleResolve(
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   ctx.waitUntil(
-    requestResolve(
-      env,
-      incidentId,
-      payload.channel_id,
-      payload.user_id,
-      note || undefined,
-    ),
+    (async () => {
+      await requestResolve(env, incidentId, payload.channel_id, payload.user_id, note || undefined);
+      await auditSlack(env, payload.user_id, "incident.resolve.request", { type: "incident", id: incidentId }, { via: "slash" });
+    })(),
   );
   return ephemeral(
     "Resolution requested — a different person needs to confirm in-channel.",
@@ -292,6 +297,7 @@ async function handleEscalate(
           `<@${payload.user_id}> escalated to <@${targetId}> for more hands${reason}`,
         )
         .catch(() => {});
+      await auditSlack(env, payload.user_id, "incident.escalate", { type: "incident", id: incidentId }, { target: targetId, via: "slash" });
     })(),
   );
   return ephemeral(`Paged <@${targetId}> to help on this incident.`);

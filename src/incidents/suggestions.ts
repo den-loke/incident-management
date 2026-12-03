@@ -8,6 +8,7 @@
 // deliberately not "pin/act on any message".
 
 import type { Env } from "../env";
+import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { confirmResolve } from "./jointResolve";
 import { PostmortemStore } from "../postmortem/store";
@@ -138,6 +139,10 @@ export async function applyReaction(
     return { result: "ignored", reason: "already_decided" };
   }
 
+  await auditSlack(env, userId, accept ? "suggestion.accept" : "suggestion.reject", { type: "incident", id: sug.incident_id }, {
+    kind: sug.kind,
+    via: "reaction",
+  });
   if (accept) {
     await dispatchAccept(env, sug, userId);
     return { result: "accepted", kind: sug.kind };

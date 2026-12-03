@@ -9,6 +9,7 @@
 // window shape, no recurrence builder.
 
 import type { Env } from "../env";
+import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
 
@@ -147,6 +148,7 @@ export async function reconcileMaintenance(
     const w = hydrate(row);
     await activateComponents(env, w);
     await db.run("UPDATE maintenance_windows SET status = 'active' WHERE id = ?", [w.id]);
+    await auditSystem(env, "maintenance", "maintenance.activate", { type: "maintenance", id: w.id });
     activated++;
   }
 
@@ -160,6 +162,7 @@ export async function reconcileMaintenance(
     // If it activated components (or would have), restore them now.
     await restoreComponents(env, w);
     await db.run("UPDATE maintenance_windows SET status = 'completed' WHERE id = ?", [w.id]);
+    await auditSystem(env, "maintenance", "maintenance.complete", { type: "maintenance", id: w.id });
     completed++;
   }
 
