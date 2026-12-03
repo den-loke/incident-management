@@ -37,7 +37,7 @@ import { runOncallScheduled } from "./oncall/cron";
 import { verifyAlertSignature } from "./oncall/alertVerify";
 import { ingestAlert } from "./oncall/alerts";
 import { mapZendeskWebhook, verifyZendeskSignature, type ZendeskWebhookBody } from "./oncall/zendesk";
-import { resolveTeams } from "./teams/service";
+import { resolveTeams, setTeamMember, isTeamKey } from "./teams/service";
 import { StakeholderStore } from "./stakeholders/store";
 import { resolveNames } from "./slack/directory";
 import { dispatchMcp, verifyMcpAuth } from "./mcp/server";
@@ -312,6 +312,39 @@ export default {
       const teamIds = teams.flatMap((t) => t.members);
       const user_names = await resolveNames(env, [...teamIds, ...stakeholder_optins]);
       return json({ teams, stakeholder_optins, user_names });
+    }
+
+    // --- App-managed team membership (fallback when a team has no usable Slack
+    // group, e.g. user groups deactivated on Slack's free plan). Session-gated.
+    // POST /api/teams/:key/members {user_id} · DELETE /api/teams/:key/members/:user_id
+    // Refused with 409 while the team is managed by a readable Slack group. ---
+    const teamMemberMatch = url.pathname.match(/^\/api\/teams\/([^/]+)\/members(?:\/([^/]+))?$/);
+    if (teamMemberMatch && (request.method === "POST" || request.method === "DELETE")) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const key = decodeURIComponent(teamMemberMatch[1]);
+      if (!isTeamKey(key)) return json({ error: "unknown_team" }, 404);
+      let userId = "";
+      if (request.method === "POST") {
+        const body = await readJson(request);
+        userId = typeof body?.user_id === "string" ? body.user_id.trim() : "";
+      } else {
+        userId = teamMemberMatch[2] ? decodeURIComponent(teamMemberMatch[2]) : "";
+      }
+      if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
+      const member = request.method === "POST";
+      const outcome = await setTeamMember(env, key, userId, member);
+      if (outcome === "slack_managed") return json({ error: "slack_managed" }, 409);
+      if (outcome === "changed") {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: member ? "team.member_add" : "team.member_remove",
+          target_type: "team",
+          target_id: key,
+          detail: { user_id: userId },
+        });
+      }
+      return json({ ok: true, outcome });
     }
 
     // --- MCP connector (analytics-first, read-only). MCP-over-HTTP: a client
