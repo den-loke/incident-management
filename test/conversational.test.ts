@@ -23,6 +23,17 @@ describe("intent — ruleClassify", () => {
   it("update please → update", () => {
     expect(ruleClassify("<@U_BOT> update please").action).toBe("update");
   });
+  it("mark this as monitoring → status with no note", () => {
+    const i = ruleClassify("<@U_BOT> mark this as monitoring");
+    expect(i).toMatchObject({ action: "status", status: "monitoring" });
+    expect(i.text).toBeUndefined();
+  });
+
+  it("status note is the text after the status word", () => {
+    const i = ruleClassify("<@U_BOT> set status to identified: vendor confirmed a bad deploy");
+    expect(i).toMatchObject({ action: "status", status: "identified", text: "vendor confirmed a bad deploy" });
+  });
+
   it("set status to identified → status", () => {
     const i = ruleClassify("<@U_BOT> set status to identified");
     expect(i.action).toBe("status");
