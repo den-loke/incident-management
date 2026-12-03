@@ -14,7 +14,7 @@ import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
 import { getAlert } from "./alerts";
 import { whoIsOnCall, nextResponder, type Responder } from "./rotation";
-import { pageAlert, notifyPromotion } from "./notifier";
+import { pageAlert, notifyPromotion, recordAlertMessage } from "./notifier";
 
 const DEFAULT_ACK_TIMEOUT_MIN = 10;
 const MAX_LEVEL = 2;
@@ -61,6 +61,11 @@ async function fireLevel(env: Env, alert: AlertRow, level: number): Promise<void
   if (!channel) return; // nowhere to page; empty-rotation-safe, no error.
   const target = await targetFor(env, level);
   const results = await pageAlert(env, channel, alert, level, target);
+  for (const page of results) {
+    if (page.channel === "slack" && page.ok && page.provider_sid) {
+      await recordAlertMessage(env, alert.id, channel, page.provider_sid);
+    }
+  }
   const db = new D1Db(env.DB);
   // One row per channel that fired, all stamped with the SAME level and instant
   // so the ladder position is the row's `level` (not row count) and the sweep
@@ -204,6 +209,14 @@ export async function promoteAlertToIncident(
     await notifyPromotion(env, pagingChannel, channelId, incidentId);
   }
   return { incidentId };
+}
+
+/**
+ * True when an alert recovered before anyone promoted it. A late Create
+ * incident click on it is refused with a hint instead (issue #167).
+ */
+export function isRecoveredUnpromoted(alert: AlertRow | null): boolean {
+  return !!alert && alert.status === "resolved" && !alert.incident_id;
 }
 
 const PROMOTE_CLAIM_TTL_MS = 2 * 60_000;

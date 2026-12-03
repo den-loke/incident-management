@@ -11,8 +11,9 @@ import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
 import { CONFIRM_RESOLVE_ACTION, confirmResolve, explainConfirmRefusal } from "../incidents/jointResolve";
-import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX } from "../oncall/notifier";
-import { ackAlert, promoteAlertToIncident } from "../oncall/escalation";
+import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX, explainRecoveredAlert } from "../oncall/notifier";
+import { ackAlert, isRecoveredUnpromoted, promoteAlertToIncident } from "../oncall/escalation";
+import { getAlert } from "../oncall/alerts";
 import {
   STAKEHOLDER_TOGGLE_ACTION,
   toggleStakeholder,
@@ -161,6 +162,11 @@ async function applyBlockActions(
   if (action.action_id.startsWith(CREATE_INCIDENT_ACTION_PREFIX)) {
     const alertId =
       action.value ?? action.action_id.slice(CREATE_INCIDENT_ACTION_PREFIX.length);
+    if (isRecoveredUnpromoted(await getAlert(env, alertId))) {
+      if (payload.channel?.id) await explainRecoveredAlert(env, payload.channel.id, userId);
+      await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, { refused: "recovered" });
+      return;
+    }
     const promoted = await promoteAlertToIncident(env, alertId, userId);
     await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, {
       incident_id: promoted?.incidentId ?? null,

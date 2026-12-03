@@ -192,7 +192,16 @@ source is uniform, only the entry point differs.
   `dedup_key` (auto-resolve on recovery).
 - **Dedup / grouping**: incoming `firing` with a `dedup_key` that already has an open
   alert is folded into it (bump a count / append to body) instead of re-paging — simple
-  time+key grouping, no fancy correlation.
+  time+key grouping, no fancy correlation. The insert is conditional on "no open alert
+  with this key" in one statement, so duplicate deliveries arriving together (webhook
+  retries) open one alert and page once.
+- **After promotion**: while the incident an alert was promoted to is open, a re-fire
+  of the same `dedup_key` posts a line in the incident channel instead of opening a new
+  alert (no page), and a recovery posts a "recovered" line there too.
+- **Recovery in Slack**: every Slack message carrying an alert's buttons is recorded
+  (`oncall_alert_messages`) and rewritten to "Recovered at …" with the buttons removed
+  on recovery. A late Create incident click on a recovered, unpromoted alert gets an
+  ephemeral "already recovered" hint instead of an incident.
 - **Optional AI attribute extraction** (deferred, behind the existing `Summarizer`
   abstraction): later, derive a cleaner title/severity from a noisy payload. Not v1.
 

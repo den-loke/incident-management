@@ -270,7 +270,8 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
     },
   ];
   try {
-    await slack.postBlocks(channel, `Upstream alert: ${escapeMrkdwn(alert.title)}`, blocks);
+    const ts = await slack.postBlocks(channel, `Upstream alert: ${escapeMrkdwn(alert.title)}`, blocks);
+    await recordAlertMessage(env, alert.id, channel, ts);
   } catch {
     /* non-fatal */
   }
@@ -295,6 +296,88 @@ export async function notifyPromotion(
     await slack.postMessage(
       pagingChannel,
       `:fire: Alert promoted to incident <#${incidentChannel}>${dash}.`,
+    );
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/**
+ * Remember a Slack message that carries an alert's buttons, so recovery can
+ * rewrite it (issue #167). Best-effort.
+ */
+export async function recordAlertMessage(env: Env, alertId: string, channel: string, ts: string): Promise<void> {
+  if (!ts) return;
+  try {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO oncall_alert_messages (alert_id, channel, ts) VALUES (?, ?, ?)",
+    )
+      .bind(alertId, channel, ts)
+      .run();
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/** Slack date token that renders in each reader's own time zone. */
+function slackTime(iso: string): string {
+  const secs = Math.floor(new Date(iso).getTime() / 1000);
+  return `<!date^${secs}^{date_short_pretty} {time}|${iso}>`;
+}
+
+/**
+ * Rewrite every Slack message posted for this alert to "Recovered at …" with
+ * the Ack / Create incident buttons removed, so nobody acts on a cleared
+ * signal (issue #167). Best-effort per message.
+ */
+export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, recoveredAt: string): Promise<void> {
+  let rows: { channel: string; ts: string }[] = [];
+  try {
+    const res = await env.DB.prepare("SELECT channel, ts FROM oncall_alert_messages WHERE alert_id = ?")
+      .bind(alert.id)
+      .all<{ channel: string; ts: string }>();
+    rows = res.results ?? [];
+  } catch {
+    return;
+  }
+  if (rows.length === 0) return;
+  const slack = buildSlack(env);
+  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const text = `Recovered: ${escapeMrkdwn(alert.title)}`;
+  const blocks = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `:white_check_mark: *Recovered${sev}* — ${escapeMrkdwn(alert.title)}\n_The source recovered at ${slackTime(recoveredAt)}. Declare an incident if it's still a problem._`,
+      },
+    },
+  ];
+  for (const r of rows) {
+    try {
+      await slack.updateMessage(r.channel, r.ts, text, blocks);
+    } catch {
+      /* non-fatal */
+    }
+  }
+}
+
+/** One plain line into an incident channel about its originating alert. Best-effort. */
+export async function notifyIncidentOfAlert(env: Env, channel: string, text: string): Promise<void> {
+  try {
+    await buildSlack(env).postMessage(channel, text);
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/** Ephemeral reply to a late Create incident click on an alert that already recovered. */
+export async function explainRecoveredAlert(env: Env, channel: string, user: string): Promise<void> {
+  try {
+    await buildSlack(env).postEphemeral(
+      channel,
+      user,
+      "This alert already recovered. Declare an incident if it's still a problem.",
     );
   } catch {
     /* non-fatal */

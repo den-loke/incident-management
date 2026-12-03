@@ -9,6 +9,7 @@
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
+import { escapeMrkdwn } from "../slack/escape";
 
 export interface AlertInput {
   title: string;
@@ -39,6 +40,7 @@ export interface AlertRow {
 export type IngestOutcome =
   | { result: "created"; alert: AlertRow } // genuinely new firing → slice 3 pages
   | { result: "deduped"; alert: AlertRow } // folded into an existing open alert
+  | { result: "linked"; incident_id: string } // re-fired while its promoted incident is open: noted there, no page
   | { result: "resolved"; count: number } // recovery closed matching open alerts
   | { result: "noop" }; // resolved with nothing open to close
 
@@ -60,12 +62,53 @@ async function openByDedup(
 }
 
 /**
+ * The open (unresolved) incident an alert with this dedup_key was promoted to,
+ * if any, with its Slack channel. While it is open, the signal belongs to that
+ * incident: a re-fire is noted there instead of paging again (issue #166).
+ */
+async function openIncidentForKey(
+  db: D1Db,
+  dedupKey: string,
+): Promise<{ incident_id: string; channel: string | null } | null> {
+  return db.get<{ incident_id: string; channel: string | null }>(
+    `SELECT a.incident_id AS incident_id, c.channel AS channel
+       FROM oncall_alerts a
+       JOIN incidents i ON i.id = a.incident_id
+       LEFT JOIN incident_channels c ON c.incident_id = i.id
+      WHERE a.dedup_key = ? AND i.status != 'resolved'
+      ORDER BY a.received_at DESC LIMIT 1`,
+    [dedupKey],
+  );
+}
+
+/** Fold a repeat firing into an existing open alert (records the flap, no page). */
+async function foldInto(db: D1Db, primary: AlertRow): Promise<IngestOutcome> {
+  const appended =
+    (primary.body ? primary.body + "\n" : "") + `↻ re-fired at ${nowIso()}`;
+  await db.run("UPDATE oncall_alerts SET body = ? WHERE id = ?", [appended, primary.id]);
+  const refreshed = await db.get<AlertRow>(
+    "SELECT * FROM oncall_alerts WHERE id = ?",
+    [primary.id],
+  );
+  return { result: "deduped", alert: refreshed! };
+}
+
+/**
  * Ingest one alert.
- * - status:"resolved" → close every matching open alert by dedup_key (recovery).
+ * - status:"resolved" → close every matching open alert by dedup_key (recovery),
+ *   rewrite their Slack messages to "Recovered", and note it in any open
+ *   incident they were promoted to.
  * - status:"firing" (default):
  *     - if an open alert with the same dedup_key exists → dedup (append a note),
+ *     - else if an open incident was promoted from this dedup_key → note the
+ *       re-fire in its channel, no new alert and no page,
  *     - else create a new firing alert (the caller/sweep escalates it in slice 3).
  * A firing alert with no dedup_key is always treated as new.
+ *
+ * Duplicate deliveries arriving together (webhook retries) must open ONE alert:
+ * the insert is conditional on no open alert with the same dedup_key, in a
+ * single statement, so of N concurrent requests exactly one creates and the
+ * rest fold into it (issue #152).
  */
 export async function ingestAlert(
   env: Env,
@@ -79,38 +122,54 @@ export async function ingestAlert(
     if (!dedupKey) return { result: "noop" };
     const open = await openByDedup(db, dedupKey);
     if (open.length === 0) return { result: "noop" };
+    const closed: AlertRow[] = [];
     for (const a of open) {
-      await db.run("UPDATE oncall_alerts SET status = 'resolved' WHERE id = ?", [a.id]);
+      // Conditional so two recoveries arriving together close (and announce) once.
+      const res = await env.DB.prepare(
+        "UPDATE oncall_alerts SET status = 'resolved' WHERE id = ? AND status IN ('firing','ack')",
+      )
+        .bind(a.id)
+        .run();
+      if (!res.meta?.changes) continue;
+      closed.push(a);
       // Recovery from the monitoring source (alert webhook, Zendesk solved,
       // partner status page) closes the alert with no person involved.
       await auditSystem(env, input.source ?? "http", "alert.auto_resolve", { type: "alert", id: a.id }, { dedup_key: dedupKey });
     }
-    return { result: "resolved", count: open.length };
+    if (closed.length === 0) return { result: "noop" };
+    await announceRecovery(env, db, closed);
+    return { result: "resolved", count: closed.length };
   }
 
   // firing
   if (dedupKey) {
     const open = await openByDedup(db, dedupKey);
-    if (open.length > 0) {
-      const primary = open[0];
-      // Fold into the existing open alert rather than re-paging. Record the flap
-      // in the body so responders see it recurred.
-      const appended =
-        (primary.body ? primary.body + "\n" : "") + `↻ re-fired at ${nowIso()}`;
-      await db.run("UPDATE oncall_alerts SET body = ? WHERE id = ?", [appended, primary.id]);
-      const refreshed = await db.get<AlertRow>(
-        "SELECT * FROM oncall_alerts WHERE id = ?",
-        [primary.id],
-      );
-      return { result: "deduped", alert: refreshed! };
+    if (open.length > 0) return foldInto(db, open[0]);
+
+    const linked = await openIncidentForKey(db, dedupKey);
+    if (linked) {
+      if (linked.channel) {
+        const { notifyIncidentOfAlert } = await import("./notifier");
+        await notifyIncidentOfAlert(
+          env,
+          linked.channel,
+          `:repeat: The alert that started this incident fired again: *${escapeMrkdwn(input.title)}*. Not paging on-call while this incident is open.`,
+        );
+      }
+      await auditSystem(env, input.source ?? "http", "alert.refire_linked", { type: "incident", id: linked.incident_id }, { dedup_key: dedupKey });
+      return { result: "linked", incident_id: linked.incident_id };
     }
   }
 
   const id = uid("alert");
-  await db.run(
+  const inserted = await env.DB.prepare(
     `INSERT INTO oncall_alerts (id, source, dedup_key, title, body, severity, status, route, received_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'firing', ?, ?)`,
-    [
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'firing', ?7, ?8
+      WHERE ?3 IS NULL OR NOT EXISTS (
+        SELECT 1 FROM oncall_alerts WHERE dedup_key = ?3 AND status IN ('firing','ack')
+      )`,
+  )
+    .bind(
       id,
       input.source ?? "http",
       dedupKey,
@@ -119,14 +178,51 @@ export async function ingestAlert(
       input.severity ?? null,
       input.route ?? "internal",
       nowIso(),
-    ],
-  );
+    )
+    .run();
+  if (!inserted.meta?.changes && dedupKey) {
+    // Another delivery of the same alert won the insert: fold into it.
+    const open = await openByDedup(db, dedupKey);
+    if (open.length > 0) return foldInto(db, open[0]);
+    // The winner already recovered in between: this firing is new again.
+    return ingestAlert(env, input);
+  }
   const alert = await db.get<AlertRow>("SELECT * FROM oncall_alerts WHERE id = ?", [id]);
   await auditSystem(env, input.source ?? "http", "alert.create", { type: "alert", id }, {
     severity: input.severity ?? null,
     route: input.route ?? "internal",
   });
   return { result: "created", alert: alert! };
+}
+
+/**
+ * After recovery: rewrite each closed alert's Slack messages to "Recovered"
+ * (buttons removed, issue #167) and post one line in every still-open incident
+ * they were promoted to (issue #166). Best-effort: Slack failures never undo the
+ * recovery.
+ */
+async function announceRecovery(env: Env, db: D1Db, closed: AlertRow[]): Promise<void> {
+  const { markAlertMessagesRecovered, notifyIncidentOfAlert } = await import("./notifier");
+  const at = nowIso();
+  const told = new Set<string>();
+  for (const a of closed) {
+    await markAlertMessagesRecovered(env, a, at);
+    if (!a.incident_id || told.has(a.incident_id)) continue;
+    told.add(a.incident_id);
+    const inc = await db.get<{ channel: string | null }>(
+      `SELECT c.channel AS channel FROM incidents i
+         LEFT JOIN incident_channels c ON c.incident_id = i.id
+        WHERE i.id = ? AND i.status != 'resolved'`,
+      [a.incident_id],
+    );
+    if (inc?.channel) {
+      await notifyIncidentOfAlert(
+        env,
+        inc.channel,
+        `:white_check_mark: The alert that started this incident recovered: *${escapeMrkdwn(a.title)}*. The incident stays open until you resolve it.`,
+      );
+    }
+  }
 }
 
 /** All open (firing/ack) alerts, newest first — for the web On-call section. */

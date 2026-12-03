@@ -40,8 +40,9 @@ async function postJson(path: string, body: unknown): Promise<void> {
   if (!res.ok) {
     let detail = `request failed (${res.status})`;
     try {
-      const j = (await res.json()) as { error?: string };
-      if (j?.error) detail = j.error;
+      const j = (await res.json()) as { error?: string; message?: string };
+      if (j?.message) detail = j.message;
+      else if (j?.error) detail = j.error;
     } catch {
       /* ignore */
     }
