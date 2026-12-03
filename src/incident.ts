@@ -251,8 +251,23 @@ export class Incident implements DurableObject {
 
     const slack = this.buildSlack();
     await this.postAndRecord(slack, incidentId, channelId, body);
+    await this.proposeStatuspage(slack, incidentId, body, nextStatus);
 
     return { ok: true };
+  }
+
+  /**
+   * Offer a human-written update for Statuspage, behind the 👍 gate (invariant
+   * 6). A no-op unless Statuspage is configured and severity meets the
+   * threshold. Best-effort: never fails the update itself.
+   */
+  private async proposeStatuspage(slack: SlackClient, incidentId: string, body: string, status: IncidentStatus): Promise<void> {
+    try {
+      const { proposeStatuspageUpdate } = await import("./status/statuspageGate");
+      await proposeStatuspageUpdate(this.env, slack, incidentId, { body, status });
+    } catch {
+      /* non-fatal */
+    }
   }
 
   /** Resolve the incident, post a final update, and stop the alarm loop. */
@@ -270,6 +285,7 @@ export class Incident implements DurableObject {
 
     const slack = this.buildSlack();
     await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
+    await this.proposeStatuspage(slack, incidentId, body ?? "This incident has been resolved.", "resolved");
 
     // Stop the loop: cancel any pending alarm so alarm() never reschedules.
     await this.state.storage.deleteAlarm();

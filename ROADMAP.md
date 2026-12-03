@@ -56,8 +56,16 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   Actions/Incidents/Navigation. Declare was refactored into a controlled
   `DeclareIncidentDialog` so the header button and the palette drive ONE modal.
   Discoverable via a header "Search ⌘K" button. Fixed command set, no configurable
-  palette (stance). Tier 3 (agentic "Ask" over the MCP tool surface) is a separate
-  future PR. Frontend-only — no server/D1 change; storybook screenshot-verified.
+  palette (stance). Frontend-only — no server/D1 change; storybook screenshot-verified.
+- ✅ **Cmd+K tier 3: Ask (#98)** — type a question in the palette and pick "Ask:" to
+  get an answer from the incident data. `POST /api/ask` (`src/ask/service.ts`) runs
+  `OPENAI_MODEL` with function calling over the **read-only** MCP tools only
+  (report, insights, follow-ups, history, incident, timeline, post-mortem data; never
+  `raise_incident` or any write tool), at most 4 model turns, and returns the answer
+  with the tools it used and the incidents they touched (linked in the palette).
+  Hard-coded cap of **200 questions per UTC day** across the deployment, counted from
+  the `ask.query` audit rows; over the cap it answers "daily limit reached" without
+  calling the model.
 - ✅ **Full incident-channel conversation capture** — Den: "everything discussed in
   the incident channel should be captured." Previously plain chat was routed but
   NOT persisted (the DO's `message` handler no-op'd; only 15-min AI summaries made
@@ -225,7 +233,7 @@ into "point at a Slack group" or "one opinionated shape".
 | Response › **Post-incident flow** | **✅ Shipped** — read-only view of the hard-coded checklist (below). |
 | Response › **Follow-ups** | **✅ Shipped** — cross-incident action-item view + incident history (below). |
 | Response › **Post-mortems** | **Shipped** — auto-draft + edit/publish + Jira export. |
-| **Status pages** | Internal page **shipped**; public/branded **out of scope**; Statuspage mirror deferred. |
+| **Status pages** | Internal page **shipped**; public/branded **out of scope**; Statuspage mirror **shipped** behind the 👍 gate (#94). |
 | **Nexus › Catalog** | **Parked / likely out of scope** — multi-tenant service-catalog tooling. |
 | **Insights** | **✅ Shipped** — dashboards on `/api/insights`; also exposed read-only over **MCP** (`POST /mcp`, below). |
 
@@ -381,8 +389,13 @@ Detail on the real gaps:
 
 Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
 
-- **Status-page prompt (severity-gated, coupled to StatuspageSink).** *Small, but
-  DEFERRED until StatuspageSink is real.* Internal AI summaries stay **automatic** —
+- **Status-page prompt (severity-gated, coupled to StatuspageSink).** **✅ SHIPPED (#94).**
+  Each human-written update or resolve on an incident at or above
+  `STATUSPAGE_MIN_SEVERITY` (default sev2) is posted to the channel as a proposed
+  customer update, mentioning the Customer Support Lead if claimed; 👍 publishes it
+  through the real `StatuspageSink` (creating and linking the Statuspage incident on
+  the first one), ❌ skips. Config-gated on `STATUSPAGE_API_KEY` + `STATUSPAGE_PAGE_ID`;
+  tested against a fake API. Internal AI summaries stay **automatic** —
   a wrong internal note is cheaply corrected, so no gate there (decided). The only
   place a human 👍 is warranted is the **outbound-to-customers** hop: when a
   qualifying (e.g. ≥ Major) update would mirror to Statuspage.io, prompt "post this
@@ -422,7 +435,7 @@ Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
   - **Post-mortem publish** — auto-draft ready → ✅ publish, ❌ keep as draft. **✅ Wired**
     (`src/postmortem/suggest.ts`: posted once after resolve; a web publish closes it).
   - **Status-page mirror (≥ severity)** — "post this update to the status page?" →
-    ✅ mirror, ❌ internal-only. *Deferred (StatuspageSink).*
+    👍/✅ mirror, ❌ internal-only. **✅ Wired** (`src/status/statuspageGate.ts`, #94).
   - **Severity-change suggestion** — AI/ticket-volume signal suggests a bump
     ("looks like SEV1?") → ✅ applies `setSeverity`, ❌ dismiss.
   - **Auto-drafted status update** — the 15-min AI summary posted as a *suggested*

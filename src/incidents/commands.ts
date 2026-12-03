@@ -31,7 +31,7 @@ let declareSlackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setDeclareSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
   declareSlackOverride = f;
 }
-async function buildDeclareSlack(env: Env): Promise<SlackClient> {
+export async function buildDeclareSlack(env: Env): Promise<SlackClient> {
   if (declareSlackOverride) return declareSlackOverride(env);
   if (env.AUTH_MODE === "bypass") {
     const { FakeSlackClient } = await import("../clients/fakeSlack");

@@ -25,8 +25,10 @@ export interface Env {
   // Optional — falls back to a known-good default in the client when unset.
   OPENAI_MODEL?: string;
 
-  STATUSPAGE_API_KEY?: string; // optional: enables the Statuspage mirror sink
+  STATUSPAGE_API_KEY?: string; // optional: enables the 👍-gated Statuspage mirror
   STATUSPAGE_PAGE_ID?: string;
+  STATUSPAGE_MIN_SEVERITY?: string; // sev1 | sev2 | sev3: lowest severity proposed to Statuspage (default sev2)
+  STATUSPAGE_API_BASE?: string; // override the Statuspage API URL (tests / a fake)
   RECALLAI_API_KEY?: string; // optional: call transcription (later)
 
   // --- Optional: enables Jira action-item export on post-mortem publish ---
