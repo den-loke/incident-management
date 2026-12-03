@@ -10,6 +10,7 @@ import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn } from "../slack/escape";
+import { isDrillName, markDrill } from "./drills";
 
 /** Build an internal command request for a DO stub. */
 export function commandRequest(command: unknown): Request {
@@ -88,6 +89,8 @@ export async function declareIncident(
     "INSERT INTO incident_channels (channel, incident_id, do_id) VALUES (?, ?, ?)",
     [channelId, incidentId, incidentId],
   );
+  // "[E2E] …" / "[DRILL] …" names are practice runs: keep them out of analytics.
+  if (isDrillName(name)) await markDrill(env, incidentId);
 
   // Post the ONE pinned incident "dashboard" — status · severity · roles ·
   // action buttons, all in a single message pinned to the channel and edited in

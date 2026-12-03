@@ -34,6 +34,11 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   status page. Statuspage.io remains the external mirror if/when its sink is built.
 
 ## Shipped
+- ✅ **Drill incidents (practice / E2E)** — `is_drill` on incidents (migration `0024`).
+  Practice-API declares and names starting `[E2E]`/`[DRILL]` are drills: they run
+  through the real engine but are excluded from Insights, reports/CSV, history and
+  follow-ups. `POST /api/practice/drills/purge` (test env, practice token) archives
+  drill channels and deletes drill rows. See `docs/DEPLOY.md` → Drills.
 - ✅ **Practice API for agent-driven practice runs (test env only)** — #81.
   `/api/practice/incidents/*` (`src/practice/api.ts`) lets an agent declare,
   inspect, update, talk in the channel and resolve (real two-person handshake)

@@ -57,7 +57,7 @@ export async function listFollowUps(db: Db, onlyOpen = true): Promise<FollowUp[]
        FROM postmortem_action_items ai
        JOIN postmortems pm ON pm.id = ai.postmortem_id
        JOIN incidents i    ON i.id = pm.incident_id
-      ${onlyOpen ? "WHERE ai.done = 0" : ""}
+      WHERE i.is_drill = 0${onlyOpen ? " AND ai.done = 0" : ""}
       ORDER BY ai.done ASC, i.created_at DESC, ai.created_at ASC`,
   );
   return rows.map((r) => ({
@@ -94,7 +94,7 @@ export async function listIncidentHistory(
   db: Db,
   opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number } = {},
 ): Promise<HistoryIncident[]> {
-  const where: string[] = [];
+  const where: string[] = ["i.is_drill = 0"];
   const params: unknown[] = [];
   if (opts.severity) {
     where.push("i.severity = ?");
