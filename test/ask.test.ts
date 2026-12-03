@@ -1,4 +1,4 @@
-// Cmd+K tier 3 "Ask" (#98): read-only tool use, citations, and the daily cap.
+// Cmd+K tier 3 "Ask" (#98): read-only tool use, citations, and usage counting (no cap).
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { aiCallsToday } from "../src/ai/usage";
@@ -82,6 +82,7 @@ describe("Ask", () => {
     const out = await askQuestion(env as any, "How are we doing this month?", ACTOR, { now: DAY });
     expect(out).toMatchObject({ ok: true, answer: "final" });
     expect(seen).toHaveLength(4);
+    expect(await aiCallsToday(env as any, DAY)).toBe(4); // one per model turn
     expect(seen[3].tools).toEqual([]); // last round: answer only
   });
 

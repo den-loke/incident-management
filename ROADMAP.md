@@ -65,7 +65,7 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   palette (stance). Frontend-only — no server/D1 change; storybook screenshot-verified.
 - ✅ **Cmd+K tier 3: Ask (#98)** — type a question in the palette and pick "Ask:" to
   get an answer from the incident data. `POST /api/ask` (`src/ask/service.ts`) runs
-  `OPENAI_MODEL` with function calling over the **read-only** MCP tools only
+  `OPENAI_MODEL_FAST` with function calling over the **read-only** MCP tools only
   (report, insights, follow-ups, history, incident, timeline, post-mortem data; never
   `raise_incident` or any write tool), at most 4 model turns, and returns the answer
   with the tools it used and the incidents they touched (linked in the palette).

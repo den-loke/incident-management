@@ -21,8 +21,11 @@ export interface Env {
   SLACK_CLIENT_ID: string; // Sign in with Slack (OIDC)
   SLACK_CLIENT_SECRET: string;
   OPENAI_API_KEY: string;
-  // Non-secret var: which OpenAI model to use for summaries + post-mortem drafts.
-  // Optional — falls back to a known-good default in the client when unset.
+  // Non-secret vars choosing OpenAI models (src/ai/models.ts). FAST: classifier,
+  // in-channel answers, web Ask. SMART: auto-summaries, post-mortem drafts.
+  // Both fall back to the legacy OPENAI_MODEL, then gpt-4o-mini.
+  OPENAI_MODEL_FAST?: string;
+  OPENAI_MODEL_SMART?: string;
   OPENAI_MODEL?: string;
 
   STATUSPAGE_API_KEY?: string; // optional: enables the 👍-gated Statuspage mirror

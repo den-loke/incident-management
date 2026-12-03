@@ -13,6 +13,7 @@
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
 import { recordAiCall } from "../ai/usage";
+import { fastModel, noReasoning } from "../ai/models";
 import { MCP_TOOLS } from "../mcp/server";
 
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
@@ -64,11 +65,11 @@ export class OpenAiAskModel implements AskModel {
     const res = await fetch(OPENAI_API, {
       method: "POST",
       headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
-      // Reasoning models (gpt-5.x, o-series) refuse function tools on chat
-      // completions unless reasoning is off; older models reject the field.
+      // Reasoning models refuse function tools on chat completions unless
+      // reasoning is off; older models reject the field (src/ai/models.ts).
       body: JSON.stringify({
         model: this.model,
-        ...(/^(gpt-5|o\d)/.test(this.model) ? { reasoning_effort: "none" } : {}),
+        ...noReasoning(this.model),
         messages,
         tools,
       }),
@@ -113,7 +114,7 @@ function buildModel(env: Env): AskModel | null {
   if (modelOverride) return modelOverride(env);
   if (env.AUTH_MODE === "bypass") return new FakeAskModel();
   if (!env.OPENAI_API_KEY) return null;
-  return new OpenAiAskModel(env.OPENAI_API_KEY, env.OPENAI_MODEL);
+  return new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env));
 }
 
 export interface Citation {
@@ -126,20 +127,6 @@ export interface Citation {
 export type AskResult =
   | { ok: true; answer: string; citations: Citation[] }
   | { ok: false; error: "empty_question" | "question_too_long" | "not_configured" | "model_failed"; message: string };
-
-function utcDayRange(now: Date): [string, string] {
-  const start = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
-  return [start.toISOString(), new Date(start.getTime() + 86_400_000).toISOString()];
-}
-
-/** Questions asked so far today (UTC), across the whole deployment. */
-export async function askCallsToday(env: Env, now = new Date()): Promise<number> {
-  const [from, to] = utcDayRange(now);
-  const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'ask.query' AND at >= ? AND at < ?")
-    .bind(from, to)
-    .first<{ n: number }>();
-  return row?.n ?? 0;
-}
 
 const systemPrompt = (now: Date) =>
   "You answer questions about this company's incidents for an internal incident-management tool. " +
@@ -181,7 +168,6 @@ export async function askQuestion(
   const model = buildModel(env);
   if (!model) return { ok: false, error: "not_configured", message: "Ask isn't configured on this deployment (no OpenAI key)." };
 
-  await recordAiCall(env, opts.now);
   // Count the question before calling the model, so a failure still counts.
   await recordAudit(env, { actor, action: "ask.query", source: "web", detail: { question: question.slice(0, 200) } });
 
@@ -199,6 +185,7 @@ export async function askQuestion(
   try {
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const lastRound = round === MAX_ROUNDS - 1;
+      await recordAiCall(env, opts.now); // one per model turn
       const reply = await model.chat(messages, lastRound ? [] : specs);
       if (!reply.tool_calls?.length || lastRound) {
         const answer = reply.content?.trim() || "I couldn't find an answer in the incident data.";
