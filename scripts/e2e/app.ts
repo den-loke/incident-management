@@ -78,15 +78,26 @@ export async function getIncident(cfg: E2EConfig, id: string): Promise<PracticeI
   return (await res.json()) as PracticeIncident;
 }
 
-/** Purge drill incidents: all of them, or only `ids`. */
+/**
+ * Purge drill incidents: all of them, or only `ids`. Retries a failed purge:
+ * a drill resolved seconds ago may still be getting rows written by post-resolve
+ * background work (post-mortem draft, publish suggestion), which can make the
+ * first delete fail. The server-side purge is atomic, so a retry is safe.
+ */
 export async function purgeDrills(cfg: E2EConfig, ids?: string[]): Promise<unknown> {
-  const res = await fetch(`${cfg.baseUrl}/api/practice/drills/purge`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${cfg.practiceToken}`, "content-type": "application/json" },
-    body: JSON.stringify(ids ? { ids } : {}),
-  });
-  if (!res.ok) throw new Error(`purge drills: HTTP ${res.status}`);
-  return res.json();
+  let status = 0;
+  for (const wait of [0, 5000, 15000]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    const res = await fetch(`${cfg.baseUrl}/api/practice/drills/purge`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${cfg.practiceToken}`, "content-type": "application/json" },
+      body: JSON.stringify(ids ? { ids } : {}),
+    });
+    if (res.ok) return res.json();
+    status = res.status;
+    await res.body?.cancel();
+  }
+  throw new Error(`purge drills: HTTP ${status}`);
 }
 
 /** Feed the partner monitor a Statuspage indicator for an e2e- practice partner. */
