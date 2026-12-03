@@ -121,7 +121,7 @@ shape". Rough value order:
   **Escalation path** diagram).
 - Parked / likely out of scope: **Catalog** (multi-tenant tooling; our fixed component
   list covers it). Still deferred, own effort: real StatuspageSink + ≥severity Statuspage
-  prompt, the not-yet-wired emoji ✅/❌ producers, status-page fixture/preview route,
+  prompt, the remaining emoji ✅/❌ producers (confirm-resolve and post-mortem publish are wired), status-page fixture/preview route,
   Recall.ai, per-env custom domains, dedicated push app.
 
 ## How to work (the loop)
