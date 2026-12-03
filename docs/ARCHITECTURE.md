@@ -125,8 +125,13 @@ DO ──sink.applyIncidentUpdate(...)──▶ MultiSink
 - **`StatuspageSink`** — pushes to statuspage.io. Constructed **only when
   `STATUSPAGE_API_KEY` (+ `STATUSPAGE_PAGE_ID`) is present.** Absent ⇒ internal-only
   (dev, testing, or an un-configured workspace).
-- **Statuspage is a fan-out target, not a replacement.** Every transition writes
-  internal, and *additionally* mirrors to Statuspage when the token exists.
+- **Statuspage is a mirror, not a replacement, and it is gated.** Every transition
+  writes internal automatically. Because the outbound-to-customers hop is the one
+  human 👍 gate (NORTH_STAR invariant 6), `StatuspageSink` is **not** in the
+  automatic `MultiSink` fan-out: `src/status/statuspageGate.ts` posts each
+  human-written update (at or above `STATUSPAGE_MIN_SEVERITY`, default sev2) to the
+  incident channel as a proposal, and a 👍 publishes it through the sink. The
+  Statuspage incident id is kept in `incident_external_links` (provider `statuspage`).
 
 ### Statuspage reliability, isolated in `StatuspageSink`
 - Auth header: `Authorization: OAuth <STATUSPAGE_API_KEY>` (it is an API key,
@@ -219,8 +224,10 @@ test, not the backbone.
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | Sign in with Slack (OIDC) | ✅ |
 | `OPENAI_API_KEY` | Agentic summarization | ✅ |
 | `OPENAI_MODEL` | OpenAI model for summaries + post-mortem drafts (**var**, not secret; default `gpt-4o-mini` when unset) | ⬜ (default) |
-| `STATUSPAGE_API_KEY` | Enables the Statuspage mirror sink | ⬜ optional |
+| `STATUSPAGE_API_KEY` | Enables the 👍-gated Statuspage mirror | ⬜ optional |
 | `STATUSPAGE_PAGE_ID` | Target Statuspage page | ⬜ (with key) |
+| `STATUSPAGE_MIN_SEVERITY` | Lowest severity proposed to Statuspage (`sev1`/`sev2`/`sev3`, default `sev2`) | ⬜ optional |
+| `STATUSPAGE_API_BASE` | Override the Statuspage API URL (a fake, in tests) | ⬜ optional |
 | `RECALLAI_API_KEY` + region | Call transcription (later) | ⬜ optional |
 | `JIRA_BASE_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` / `JIRA_PROJECT_KEY` | Post-mortem action-item export to Jira | ⬜ optional |
 | `ONCALL_TZ` | Rotation changeover timezone (default `Australia/Melbourne`) | ⬜ (default) |

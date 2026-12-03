@@ -17,7 +17,7 @@ import { PostmortemStore } from "../postmortem/store";
 export const ACCEPT_EMOJI = new Set(["white_check_mark", "heavy_check_mark", "+1"]);
 export const REJECT_EMOJI = new Set(["x", "negative_squared_cross_mark", "-1"]);
 
-export type SuggestionKind = "confirm_resolve" | "publish_postmortem";
+export type SuggestionKind = "confirm_resolve" | "publish_postmortem" | "statuspage_update";
 
 export interface Suggestion {
   id: string;
@@ -174,6 +174,32 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
       } catch {
         /* non-fatal */
       }
+      break;
+    }
+    case "statuspage_update": {
+      // The outbound-to-customers 👍 gate (invariant 6): publish the approved text.
+      let payload: { body?: string; status?: string } = {};
+      try {
+        payload = sug.payload ? JSON.parse(sug.payload) : {};
+      } catch {
+        /* malformed payload: nothing to publish */
+      }
+      const { isIncidentStatus } = await import("../status/types");
+      if (!payload.body || !isIncidentStatus(payload.status)) break;
+      const { publishStatuspageUpdate } = await import("../status/statuspageGate");
+      const { buildDeclareSlack } = await import("./commands");
+      const out = await publishStatuspageUpdate(
+        env,
+        await buildDeclareSlack(env),
+        sug.incident_id,
+        { body: payload.body, status: payload.status },
+        userId,
+        { channel: sug.channel, ts: sug.ts },
+      );
+      await auditSlack(env, userId, "statuspage.publish", { type: "incident", id: sug.incident_id }, {
+        status: payload.status,
+        ok: out.ok,
+      });
       break;
     }
   }
