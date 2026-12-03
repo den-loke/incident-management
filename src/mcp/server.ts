@@ -1,9 +1,8 @@
 /// <reference types="@cloudflare/workers-types" />
-// MCP connector (incident raising + analytics). See ROADMAP → "MCP connector for
-// Claude". Exposes reporting tools and a narrowly scoped raise action over MCP-over-HTTP so
-// Claude (or any MCP client) can query it in natural language: "how many
-// incidents last quarter?", "which severities dominate?", "what's the action-item
-// backlog?", "show me open follow-ups / past incidents".
+// MCP connector (live response + analytics). See ROADMAP → "MCP connector for
+// Claude". Exposes reporting tools and narrowly scoped incident actions over
+// MCP-over-HTTP. Any MCP client can query incident history and follow-ups, raise
+// incidents, post updates, or change non-terminal status and severity.
 //
 // Deliberately minimal & self-contained: a small JSON-RPC 2.0 handler for the
 // core MCP methods (initialize / tools/list / tools/call) over a single POST /mcp

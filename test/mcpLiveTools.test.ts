@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createAgentToken } from "../src/mcp/agentTokens";
+import { createAgentToken, revokeAgentToken } from "../src/mcp/agentTokens";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
@@ -13,14 +13,23 @@ let TOKEN = "";
 let slack: FakeSlackClient;
 const raised: string[] = [];
 
+function engineeringMember() {
+  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+}
+
 type ToolResult = { isError: boolean; content: { text: string }[] };
 
-async function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-  const res = await SELF.fetch("https://x/mcp", {
+async function request(name: string, args: Record<string, unknown>, token: string | null = TOKEN) {
+  return SELF.fetch("https://x/mcp", {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
+}
+
+async function call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const res = await request(name, args);
+  expect(res.status).toBe(200);
   return ((await res.json()) as { result: ToolResult }).result;
 }
 
@@ -37,11 +46,28 @@ async function audit(id: string, action: string) {
     .bind(id, action).first<{ actor: string; source: string; detail: string }>();
 }
 
+// Assert failures leave the incident, timeline, audit log AND Slack untouched.
+async function snapshot(id: string) {
+  return {
+    incident: await env.DB.prepare("SELECT * FROM incidents WHERE id = ?").bind(id).first(),
+    updates: (await env.DB.prepare("SELECT * FROM incident_updates WHERE incident_id = ? ORDER BY rowid").bind(id).all()).results,
+    audits: (await env.DB.prepare("SELECT * FROM audit_log WHERE target_id = ? ORDER BY rowid").bind(id).all()).results,
+    slackMessages: slack.posted.length,
+  };
+}
+
+const mutations = [
+  { name: "post_update", args: { body: "Progress report" } },
+  { name: "set_status", args: { status: "monitoring" } },
+  { name: "set_severity", args: { severity: "sev1" } },
+];
+
 beforeAll(async () => {
-  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+  engineeringMember();
   TOKEN = (await createAgentToken(env as any, AGENT, CREATOR)).token;
 });
 beforeEach(() => {
+  engineeringMember();
   slack = new FakeSlackClient(true);
   __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer(true) });
 });
@@ -49,7 +75,7 @@ afterEach(() => __resetIncidentClientOverrides());
 afterAll(async () => {
   __setUsergroupClient(null);
   for (const id of raised) {
-    for (const t of ["incident_updates", "incident_channels"]) {
+    for (const t of ["incident_updates", "incident_channels", "incident_messages"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
     }
     await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
@@ -70,61 +96,139 @@ describe("MCP live-response tools", () => {
     expect(names.some((n) => /resolve|close/.test(n))).toBe(false);
   });
 
-  it("post_update appends an attributed update, defuses broadcasts, and audits the agent", async () => {
+  it("post_update preserves status, appends an attributed update, defuses broadcasts, and audits the token identity", async () => {
     const id = await raise();
-    const r = await call("post_update", { incident_id: id, body: "Rolled back the deploy <!channel>" });
+    expect((await call("set_status", { incident_id: id, status: "identified" })).isError).toBe(false);
+    const r = await call("post_update", {
+      incident_id: id, body: "Rolled back the deploy <!channel> <!here> <!everyone>", actor: "human-spoof", agent_name: "other-agent",
+      status: "resolved",
+    });
     expect(r.isError).toBe(false);
-    const row = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE '%Rolled back%'")
-      .bind(id).first<{ body: string }>();
+    expect(JSON.parse(r.content[0].text)).toEqual({ incident_id: id, posted: true });
+    const row = await env.DB.prepare("SELECT body, status FROM incident_updates WHERE incident_id = ? AND body LIKE '%Rolled back%'")
+      .bind(id).first<{ body: string; status: string }>();
+    expect(row!.body).toContain(`${AGENT} (agent)`);
+    expect(row!.body).not.toMatch(/<!(channel|here|everyone)>/);
+    expect(row!.status).toBe("identified");
+    expect(await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first()).toEqual({ status: "identified" });
+    expect(slack.posted.some((m) => m.text === row!.body)).toBe(true);
+    expect(await audit(id, "incident.update.post")).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp", detail: '{"status":null}' });
+  });
+
+  it.each(["investigating", "identified", "monitoring"])("set_status accepts %s and audits the token identity", async (status) => {
+    const id = await raise();
+    const r = await call("set_status", { incident_id: id, status, note: "Bad config push <!channel>", actor: "human-spoof" });
+    expect(r.isError).toBe(false);
+    expect(JSON.parse(r.content[0].text)).toEqual({ incident_id: id, status });
+    expect(await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first()).toEqual({ status });
+    const row = await env.DB.prepare("SELECT body, status FROM incident_updates WHERE incident_id = ? ORDER BY rowid DESC").bind(id)
+      .first<{ body: string; status: string }>();
     expect(row!.body).toContain(`${AGENT} (agent)`);
     expect(row!.body).not.toContain("<!channel>");
-    expect(slack.posted.some((m) => m.text.includes("Rolled back the deploy"))).toBe(true);
+    expect(row!.status).toBe(status);
+    expect(slack.posted.some((m) => m.text === row!.body)).toBe(true);
     const a = await audit(id, "incident.update.post");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
+    expect(JSON.parse(a!.detail)).toEqual({ status });
   });
 
-  it("post_update rejects an empty body and an unknown incident", async () => {
+  it("set_status supplies an attributed note when no note is provided", async () => {
     const id = await raise();
-    expect((await call("post_update", { incident_id: id, body: "   " })).isError).toBe(true);
-    expect((await call("post_update", { incident_id: "INC-mcplive-nope", body: "x" })).isError).toBe(true);
+    expect((await call("set_status", { incident_id: id, status: "monitoring" })).isError).toBe(false);
+    expect(slack.posted.some((m) => m.text.includes("Status set to *monitoring*") && m.text.includes(`${AGENT} (agent)`))).toBe(true);
   });
 
-  it("set_status moves the incident and audits the new status", async () => {
+  it.each(["sev1", "sev2", "sev3"])("set_severity accepts %s and audits the token identity", async (severity) => {
     const id = await raise();
-    const r = await call("set_status", { incident_id: id, status: "identified", note: "Bad config push" });
+    const r = await call("set_severity", { incident_id: id, severity, actor: "human-spoof" });
     expect(r.isError).toBe(false);
-    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first<{ status: string }>();
-    expect(inc!.status).toBe("identified");
-    const a = await audit(id, "incident.update.post");
-    expect(a!.actor).toBe(`mcp:${AGENT}`);
-    expect(JSON.parse(a!.detail)).toEqual({ status: "identified" });
-  });
-
-  it("set_status refuses resolved: resolve stays human-only", async () => {
-    const id = await raise();
-    const r = await call("set_status", { incident_id: id, status: "resolved" });
-    expect(r.isError).toBe(true);
-    expect(r.content[0].text).toContain("human-only");
-    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first<{ status: string }>();
-    expect(inc!.status).not.toBe("resolved");
-  });
-
-  it("set_severity changes severity and audits it", async () => {
-    const id = await raise();
-    const r = await call("set_severity", { incident_id: id, severity: "sev1" });
-    expect(r.isError).toBe(false);
-    const inc = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first<{ severity: string }>();
-    expect(inc!.severity).toBe("sev1");
+    expect(JSON.parse(r.content[0].text)).toEqual({ incident_id: id, severity });
+    expect(await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first()).toEqual({ severity });
+    const row = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY rowid DESC").bind(id)
+      .first<{ body: string }>();
+    expect(row!.body).toContain("Severity set to");
     const a = await audit(id, "incident.severity.set");
-    expect(a!.actor).toBe(`mcp:${AGENT}`);
-    expect((await call("set_severity", { incident_id: id, severity: "sev9" })).isError).toBe(true);
+    expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
+    expect(JSON.parse(a!.detail)).toEqual({ severity });
   });
 
-  it("refuses to change a resolved incident", async () => {
+  it.each([
+    ["post_update", {}],
+    ["post_update", { body: "   " }],
+    ["post_update", { body: 42 }],
+    ["post_update", { body: "x".repeat(4001) }],
+    ["set_status", {}],
+    ["set_status", { status: "resolved" }],
+    ["set_status", { status: "closed" }],
+    ["set_status", { status: "unknown" }],
+    ["set_status", { status: "monitoring", note: 42 }],
+    ["set_status", { status: "monitoring", note: "x".repeat(4001) }],
+    ["set_severity", {}],
+    ["set_severity", { severity: "sev9" }],
+    ["set_severity", { severity: 1 }],
+  ] as [string, Record<string, unknown>][])("rejects invalid %s input without mutation (case %#)", async (name, args) => {
+    const id = await raise();
+    const before = await snapshot(id);
+    const r = await call(name, { incident_id: id, ...args });
+    expect(r.isError).toBe(true);
+    if (args.status === "resolved") expect(r.content[0].text).toContain("human-only");
+    expect(await snapshot(id)).toEqual(before);
+  });
+
+  it.each(mutations)("$name refuses missing, malformed and unknown incident ids without mutation", async ({ name, args }) => {
+    const id = await raise();
+    const before = await snapshot(id);
+    const unknown = "INC-mcplive-nope";
+    const missingBefore = await snapshot(unknown);
+    for (const incident_id of [undefined, 42, "   ", unknown]) {
+      expect((await call(name, { incident_id, ...args })).isError).toBe(true);
+    }
+    expect(await snapshot(id)).toEqual(before);
+    expect(await snapshot(unknown)).toEqual(missingBefore);
+  });
+
+  it("refuses all changes to a resolved incident without mutation", async () => {
     const id = await raise();
     await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(id).run();
-    expect((await call("post_update", { incident_id: id, body: "late" })).isError).toBe(true);
-    expect((await call("set_status", { incident_id: id, status: "monitoring" })).isError).toBe(true);
-    expect((await call("set_severity", { incident_id: id, severity: "sev2" })).isError).toBe(true);
+    const before = await snapshot(id);
+    for (const { name, args } of mutations) {
+      expect((await call(name, { incident_id: id, ...args })).isError).toBe(true);
+      expect(await snapshot(id)).toEqual(before);
+    }
   });
+
+  it("rejects attempts to call resolve/close tools without mutation", async () => {
+    const id = await raise();
+    const before = await snapshot(id);
+    for (const name of ["resolve_incident", "close_incident"]) {
+      const res = await request(name, { incident_id: id });
+      expect(await res.json()).toMatchObject({ error: { code: -32602 } });
+    }
+    expect(await snapshot(id)).toEqual(before);
+  });
+
+  it.each(["missing", "invalid", "revoked", "offboarded", "membership-unavailable"])(
+    "refuses every live mutation for %s credentials without mutation", async (mode) => {
+      const id = await raise();
+      const before = await snapshot(id);
+      let token: string | null = TOKEN;
+      if (mode === "missing") token = null;
+      if (mode === "invalid") token = "not-an-agent-token";
+      if (mode === "revoked") {
+        const created = await createAgentToken(env as any, AGENT, CREATOR);
+        await revokeAgentToken(env as any, created.agent.id);
+        token = created.token;
+      }
+      if (mode === "offboarded") {
+        __setUsergroupClient({ listUsers: async () => [], setUsers: async () => {} });
+      }
+      if (mode === "membership-unavailable") {
+        __setUsergroupClient({ listUsers: async () => { throw new Error("Slack unavailable"); }, setUsers: async () => {} });
+      }
+      for (const { name, args } of mutations) {
+        expect((await request(name, { incident_id: id, ...args }, token)).status).toBe(401);
+        expect(await snapshot(id)).toEqual(before);
+      }
+    },
+  );
 });
