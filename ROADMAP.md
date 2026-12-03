@@ -105,8 +105,11 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   resolve-request / resolve-confirm, attributed to `web:<user>`. Session-gated
   `GET /api/audit` + a nav Audit page (actor names resolved, human action labels,
   target id, source badge). One of the two PCI drivers from the build brief (SSO is
-  the other, still blocked on IdP). Slack-interactivity + system/cron actors can be
-  instrumented at those boundaries later with no schema change.
+  the other, still blocked on IdP). Slack actions (buttons, modals, slash commands,
+  @-mentions, ✅/❌ reactions) are audited as `slack:<user>`, and system actions
+  (alert create/auto-resolve, on-call pages, maintenance start/finish, stakeholder
+  reminders, automatic summaries, shift generation) as `system:<component>`, with
+  no schema change (#96).
 - ✅ **Structured post-incident editor** — the post-mortem editor was already
   sectioned (Summary / Impact / Root cause / Contributing factors + action items);
   added per-section static help text, an embedded read-only incident timeline under

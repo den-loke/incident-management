@@ -14,13 +14,37 @@ const ACTION_LABEL: Record<string, string> = {
   "incident.severity.set": "Changed severity",
   "incident.resolve.request": "Requested resolve",
   "incident.resolve.confirm": "Confirmed resolve",
+  "incident.role.claim": "Claimed a role",
+  "incident.escalate": "Escalated to someone",
+  "incident.summarize": "Asked for a summary",
+  "incident.summary.auto": "Posted automatic summary",
+  "incident.stakeholder_reminder": "Reminded stakeholders",
+  "incident.jira.create": "Created Jira issue",
+  "incident.jira.link": "Linked Jira issue",
+  "suggestion.accept": "Accepted a suggestion",
+  "suggestion.reject": "Rejected a suggestion",
+  "stakeholder.opt_in": "Opted in as stakeholder",
+  "stakeholder.opt_out": "Opted out as stakeholder",
+  "alert.create": "Alert fired",
+  "alert.auto_resolve": "Alert recovered",
+  "alert.ack": "Acknowledged alert",
+  "alert.page": "Paged on-call",
+  "alert.promote": "Created incident from alert",
+  "maintenance.activate": "Maintenance started",
+  "maintenance.complete": "Maintenance finished",
+  "oncall.shifts.generate": "Generated on-call shifts",
 };
 
-/** Render the actor: "web:U123" → the person's name; "system" stays as-is. */
+/**
+ * Render the actor: "web:U123" / "slack:U123" → the person's name;
+ * "system:<component>" → "System (component)"; anything else as-is.
+ */
 function actorLabel(actor: string, names?: Record<string, string>): string {
-  const m = actor.match(/^web:(.+)$/);
+  const m = actor.match(/^(?:web|slack):(.+)$/);
   if (m) return uname(m[1], names).replace(/^@/, "");
   if (actor === "system") return "System";
+  const sys = actor.match(/^system:(.+)$/);
+  if (sys) return `System (${sys[1]})`;
   return uname(actor, names).replace(/^@/, "");
 }
 

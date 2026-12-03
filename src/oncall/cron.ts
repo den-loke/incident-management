@@ -7,6 +7,7 @@
 // Dispatch is by the fired cron expression so one Worker serves both cadences.
 
 import type { Env } from "../env";
+import { auditSystem } from "../audit/log";
 import { generateShifts } from "./rotation";
 import { sweepEscalations } from "./escalation";
 import { pollPartnerStatus } from "./partnerMonitor";
@@ -22,9 +23,13 @@ export async function runOncallScheduled(
   env: Env,
 ): Promise<void> {
   switch (event.cron) {
-    case SHIFT_GEN_CRON:
-      await generateShifts(env);
+    case SHIFT_GEN_CRON: {
+      const { inserted } = await generateShifts(env);
+      if (inserted > 0) {
+        await auditSystem(env, "cron", "oncall.shifts.generate", null, { inserted });
+      }
       break;
+    }
     case ESCALATION_SWEEP_CRON:
       await sweepEscalations(env);
       // Scheduled maintenance: activate/complete windows on the minute tick.

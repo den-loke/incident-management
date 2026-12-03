@@ -88,3 +88,45 @@ export async function listAudit(
     detail: r.detail ? (JSON.parse(r.detail) as Record<string, unknown>) : null,
   }));
 }
+
+/**
+ * Audit an action a person took in Slack (button, modal, slash command,
+ * @-mention, reaction). Actor is `slack:<user id>`, source `slack`.
+ */
+export function auditSlack(
+  env: Env,
+  userId: string | undefined,
+  action: string,
+  target: { type: string; id: string } | null,
+  detail?: Record<string, unknown>,
+): Promise<void> {
+  return recordAudit(env, {
+    actor: `slack:${userId ?? "unknown"}`,
+    action,
+    target_type: target?.type ?? null,
+    target_id: target?.id ?? null,
+    detail: detail ?? null,
+    source: "slack",
+  });
+}
+
+/**
+ * Audit an action the system took on its own (cron sweep, DO alarm, alert
+ * auto-resolve). Actor is `system:<component>`, source `system`.
+ */
+export function auditSystem(
+  env: Env,
+  component: string,
+  action: string,
+  target: { type: string; id: string } | null,
+  detail?: Record<string, unknown>,
+): Promise<void> {
+  return recordAudit(env, {
+    actor: `system:${component}`,
+    action,
+    target_type: target?.type ?? null,
+    target_id: target?.id ?? null,
+    detail: detail ?? null,
+    source: "system",
+  });
+}

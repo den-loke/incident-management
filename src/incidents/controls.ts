@@ -11,6 +11,7 @@
 // configurable action builder.
 
 import type { Env } from "../env";
+import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -242,6 +243,7 @@ export async function handleControlAction(
     case CONTROL_RESOLVE_ACTION:
       // Request resolution directly (joint sign-off: a different person confirms).
       await requestResolve(env, incidentId, channelId, userId, undefined);
+      await auditSlack(env, userId, "incident.resolve.request", { type: "incident", id: incidentId });
       return true;
     default:
       return false;
@@ -284,7 +286,10 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
   switch (cb) {
     case UPDATE_MODAL_CALLBACK: {
       const body = val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value?.trim() ?? "";
-      if (body) await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`);
+      if (body) {
+        await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`);
+        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status: null });
+      }
       return true;
     }
     case STATUS_MODAL_CALLBACK: {
@@ -295,6 +300,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
         const body = note || `Status set to *${status}* by <@${userId}>.`;
         await postIncidentUpdate(env, incidentId, body, status);
+        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status });
       }
       return true;
     }
@@ -317,6 +323,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
             .postMessage(chan.channel, `<@${userId}> escalated to <@${target}> for more hands${reason}`)
             .catch(() => {});
         }
+        await auditSlack(env, userId, "incident.escalate", { type: "incident", id: incidentId }, { target });
       }
       return true;
     }
@@ -324,6 +331,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const sev = val(sub, SEV_SELECT_BLOCK, SEV_SELECT_ACTION)?.selected_option?.value;
       if ((INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")) {
         await setSeverity(env, incidentId, sev as IncidentSeverity);
+        await auditSlack(env, userId, "incident.severity.set", { type: "incident", id: incidentId }, { severity: sev });
       }
       return true;
     }
