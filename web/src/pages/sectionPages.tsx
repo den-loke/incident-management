@@ -7,6 +7,7 @@ import { MaintenanceSection } from "@/components/MaintenanceSection";
 import { AuditSection } from "@/components/AuditSection";
 import { DecisionGuideSection } from "@/components/DecisionGuideSection";
 import { McpAgentSettings } from "@/components/McpAgentSettings";
+import { FeatureRequestsSection } from "@/components/FeatureRequestsSection";
 import type { StatusResponse } from "@/types";
 import { PageHeader } from "@/components/ui/page";
 
@@ -106,6 +107,18 @@ export function DecisionGuidePage() {
         description="Not sure if something is an incident, or how serious? Follow this. It’s the same fixed criteria the Slack flow uses."
       />
       <DecisionGuideSection />
+    </div>
+  );
+}
+
+export function FeatureRequestsPage() {
+  return (
+    <div>
+      <PageHeader
+        title="Feature requests"
+        description="Ideas and improvements for this incident tool. See what others have asked for, upvote what you want, and add your own."
+      />
+      <FeatureRequestsSection />
     </div>
   );
 }

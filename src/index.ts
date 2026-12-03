@@ -45,6 +45,7 @@ import { resolveNames } from "./slack/directory";
 import { dispatchMcp, readMcpBearer } from "./mcp/server";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "./mcp/agentTokens";
 import { handlePracticeRequest } from "./practice/api";
+import { handleFeatureRequestRoute } from "./requests/api";
 import { ackAlert, ackAlertBySlackMessage, promoteAlertToIncident } from "./oncall/escalation";
 import { routeNewAlert } from "./oncall/routing";
 import { setOverride } from "./oncall/rotation";
@@ -373,6 +374,12 @@ export default {
         });
       }
       return json({ ok: true, outcome });
+    }
+
+    // --- Feature request board (#164), session-gated. See src/requests/api.ts. ---
+    if (url.pathname.startsWith("/api/feature-requests")) {
+      const fr = await handleFeatureRequestRoute(request, env, url, ctx);
+      if (fr) return fr;
     }
 
     // --- Practice API: agent-driven practice incidents, TEST deployment only.
