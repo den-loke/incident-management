@@ -127,11 +127,12 @@ export async function syncRosterFromEngineering(
   env: Env,
 ): Promise<{ added: string[]; responders: Responder[]; reason?: string }> {
   const { resolveTeam } = await import("../teams/service");
-  // Engineering group must be linked (TEAM_ENGINEERING_USERGROUP).
-  if (!env.TEAM_ENGINEERING_USERGROUP || !env.TEAM_ENGINEERING_USERGROUP.trim()) {
+  // Engineering must be linked to a Slack group (TEAM_ENGINEERING_USERGROUP) or
+  // have members on its app-managed fallback list.
+  const team = await resolveTeam(env, "engineering");
+  if (!team.configured) {
     return { added: [], responders: await listResponders(env), reason: "engineering_group_unconfigured" };
   }
-  const team = await resolveTeam(env, "engineering");
   const existing = new Set((await listResponders(env)).map((r) => r.id));
   const toAdd = team.members.filter((id) => !existing.has(id));
   const added: string[] = [];

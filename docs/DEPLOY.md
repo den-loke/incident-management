@@ -74,6 +74,9 @@ forces a **reinstall** (which re-mints the `xoxb-` bot token — reset the
 `SLACK_BOT_TOKEN` secret afterward). Without
 `usergroups:read`, a linked team resolves to an **empty roster** (never an error);
 without `usergroups:write`, the Home-tab button falls back to a local opt-in list.
+On Slack's **free plan** user groups are deactivated (`no_such_subteam`); the app
+then falls back to member lists managed on the web **Teams** page, so on-call and
+stakeholder invites still work without a paid plan.
 
 Then set the usergroup ids as `vars` (they're config, not secrets) for the env —
 find an id via Slack's `usergroups.list` (each entry has an `id` like `S0…`):
