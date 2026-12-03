@@ -212,9 +212,11 @@ export async function applyIntent(
   // Lazy imports avoid a module cycle (commands.ts → … → intent.ts).
   const { postIncidentUpdate } = await import("./commands");
   const refuse = async (): Promise<IntentOutcome> => {
-    const { resolvedNotice } = await import("./openGuard");
+    // Visible in the channel (#157): an ephemeral was easy to miss, and the
+    // rest of the channel should also learn the incident is closed.
+    const { resolvedReply } = await import("./openGuard");
     const { buildRouterSlack } = await import("../router");
-    await buildRouterSlack(env).postEphemeral(channelId, userId, resolvedNotice(incidentId)).catch(() => {});
+    await buildRouterSlack(env).postMessage(channelId, resolvedReply(incidentId, userId)).catch(() => {});
     return { applied: "refused_resolved" };
   };
 
@@ -246,6 +248,10 @@ export async function applyIntent(
       return { applied: "escalate" };
     }
     case "summarize": {
+      // A summary never writes to a resolved incident (#156); the router answers
+      // those as a read instead, so this is only a backstop.
+      const { isIncidentResolved } = await import("./openGuard");
+      if (await isIncidentResolved(env, incidentId)) return refuse();
       const { summarizeIncidentNow } = await import("./commands");
       await summarizeIncidentNow(env, incidentId);
       return { applied: "summarize" };

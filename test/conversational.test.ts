@@ -8,7 +8,7 @@ import {
   __resetIncidentClientOverrides,
   __setIncidentClientOverrides,
 } from "../src/incident";
-import { __setJointResolveSlackClient, getResolutionRequest } from "../src/incidents/jointResolve";
+import { __setJointResolveSlackClient, confirmResolve, getResolutionRequest, requestResolve } from "../src/incidents/jointResolve";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setControlsSlackClient } from "../src/incidents/controls";
@@ -185,6 +185,57 @@ describe("conversational control — router dispatch", () => {
     const reply = slack.posted.find((p) => p.channel === channelId);
     expect(reply!.text.startsWith("<@U_SUPPORT>")).toBe(true);
     expect(reply!.text).toContain(incidentId);
+  });
+
+  async function declareResolved(name: string) {
+    const { incidentId, channelId } = await declareInChannel(name);
+    await requestResolve(env as any, incidentId, channelId, "U_ENG");
+    expect((await confirmResolve(env as any, incidentId, "U_SUP")).ok).toBe(true);
+    const row = await new D1Db(env.DB).get<{ resolved_at: string; closed_at: string }>(
+      "SELECT resolved_at, closed_at FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    const updates = await new D1Db(env.DB).all("SELECT id FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    slack.posted.length = 0;
+    return { incidentId, channelId, resolvedAt: row!.resolved_at, closedAt: row!.closed_at, updateCount: updates.length };
+  }
+
+  it("a summary asked for after resolve is answered and changes nothing (#156)", async () => {
+    const r = await declareResolved("CV summary after resolve");
+    await new Promise((res) => setTimeout(res, 5));
+    for (const text of ["<@U_BOT> what's the summary?", "<@U_BOT> summarize please"]) {
+      const res = await routeSlackEvent(mention(r.channelId, text, "U_SUPPORT"), env as any);
+      expect(res.action).toBe("answered");
+    }
+    const row = await new D1Db(env.DB).get<{ status: string; resolved_at: string; closed_at: string }>(
+      "SELECT status, resolved_at, closed_at FROM incidents WHERE id = ?",
+      [r.incidentId],
+    );
+    expect(row).toMatchObject({ status: "resolved", resolved_at: r.resolvedAt, closed_at: r.closedAt });
+    const updates = await new D1Db(env.DB).all("SELECT id FROM incident_updates WHERE incident_id = ?", [r.incidentId]);
+    expect(updates).toHaveLength(r.updateCount);
+    expect(slack.posted.filter((p) => p.channel === r.channelId).every((p) => p.text.startsWith("<@U_SUPPORT>"))).toBe(true);
+  });
+
+  it("a command in a resolved incident's channel gets a visible reply (#157)", async () => {
+    const r = await declareResolved("CV command after resolve");
+    const res = await routeSlackEvent(mention(r.channelId, "<@U_BOT> set severity to sev1", "U_MGR"), env as any);
+    expect(res.intent).toBe("refused_resolved");
+    const reply = slack.posted.find((p) => p.channel === r.channelId && p.text.includes("already resolved"));
+    expect(reply?.text).toContain("<@U_MGR>");
+    expect(reply?.text).toContain("declare a new incident");
+  });
+
+  it("'resolve again' in a resolved incident's channel gets a visible reply (#157)", async () => {
+    const r = await declareResolved("CV resolve again");
+    const res = await routeSlackEvent(
+      { type: "event_callback", event: { type: "message", channel: r.channelId, user: "U_MGR", text: "resolve again" } } as Parameters<typeof routeSlackEvent>[0],
+      env as any,
+    );
+    expect(res.action).toBe("ignored");
+    const reply = slack.posted.find((p) => p.channel === r.channelId && p.text.includes("already resolved"));
+    expect(reply?.text).toContain("<@U_MGR>");
+    expect(await getResolutionRequest(env as any, r.incidentId)).toBeNull();
   });
 
   it("@bot gibberish → answers instead of a canned help string", async () => {

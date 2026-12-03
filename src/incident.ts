@@ -417,12 +417,16 @@ export class Incident implements DurableObject {
     const incidentName =
       (await this.state.storage.get<string>(KEY.incidentName)) ?? "Incident";
 
+    // A resolved incident is closed: a late summary must not append an update,
+    // which would restamp resolved_at/closed_at and skew MTTR (#156).
+    const status = await this.currentStatus(incidentId);
+    if (status === "resolved") return { ok: true };
+
     const slack = this.buildSlack();
     const messages = await slack.history(channelId);
     const body = await this.buildSummarizer().summarize(incidentName, messages);
 
     // A summary reports progress; it never changes the lifecycle status.
-    const status = await this.currentStatus(incidentId);
     await this.buildSink().appendIncidentUpdate(incidentId, body, status);
     await this.state.storage.put(KEY.status, status);
     const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
