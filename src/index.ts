@@ -159,6 +159,7 @@ async function handleSlackEvents(
   // Slack retries on non-2xx, so dispatch failures are re-delivered.
   // Intercept reaction_added → emoji accept/reject on a tracked app suggestion.
   const envelope = payload as {
+    authorizations?: { user_id?: string }[];
     event?: {
       type?: string;
       user?: string;
@@ -169,7 +170,9 @@ async function handleSlackEvents(
   const ev = envelope.event;
   if (ev?.type === "reaction_added" && ev.item?.type === "message") {
     const { channel, ts } = ev.item;
-    if (channel && ts && ev.user && ev.reaction) {
+    // Ignore our own bot's reactions (it seeds ✅/❌ on its suggestions).
+    const ourBotUsers = (envelope.authorizations ?? []).map((a) => a.user_id);
+    if (channel && ts && ev.user && ev.reaction && !ourBotUsers.includes(ev.user)) {
       ctx.waitUntil(applyReaction(env, channel, ts, ev.reaction, ev.user));
     }
     return json({ ok: true });
@@ -517,7 +520,9 @@ export default {
       const note = typeof body?.body === "string" ? body.body : undefined;
       const severity = isIncidentSeverity(body?.severity) ? body.severity : undefined;
       const routingPath = isRoutingPath(body?.routing_path) ? body.routing_path : undefined;
-      const result = await declareIncident(env, name, note, severity, routingPath);
+      const result = await declareIncident(env, name, note, severity, routingPath, {
+        declaredBy: session.user_id,
+      });
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.declare",

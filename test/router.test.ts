@@ -13,6 +13,7 @@ import {
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
+import { __setDeclareSlackClient } from "../src/incidents/commands";
 
 let slack: FakeSlackClient;
 
@@ -24,11 +25,13 @@ beforeEach(() => {
   });
   __setJointResolveSlackClient(() => slack);
   __setStakeholderSlackClient(() => slack);
+  __setDeclareSlackClient(() => slack);
 });
 afterEach(() => {
   __resetIncidentClientOverrides();
   __setJointResolveSlackClient(undefined);
   __setStakeholderSlackClient(undefined);
+  __setDeclareSlackClient(undefined);
 });
 
 function callbackEvent(event: Record<string, unknown>) {
@@ -233,10 +236,70 @@ describe("routeSlackEvent", () => {
     );
     expect(bot.action).toBe("ignored");
 
+    // Our own app's post (bot user + our app id) is ignored even with a user.
+    const own = await routeSlackEvent(
+      {
+        type: "event_callback",
+        api_app_id: "A_OURS",
+        authorizations: [{ user_id: "U_OURBOT", is_bot: true }],
+        event: {
+          type: "message",
+          channel: "C_X",
+          user: "U_OURBOT",
+          bot_id: "B_OURS",
+          app_id: "A_OURS",
+          text: "declare loop",
+        },
+      } as any,
+      env,
+    );
+    expect(own.action).toBe("ignored");
+
     const nonMsg = await routeSlackEvent(
       callbackEvent({ type: "reaction_added", user: "U1" }),
       env,
     );
     expect(nonMsg.action).toBe("ignored");
+  });
+
+  it("acts on a human's post made through another app (bot_id + user)", async () => {
+    // Slack stamps bot_id on user-token posts from other apps (e.g. the E2E
+    // persona app). Those are people, not bot echoes, and must not be dropped.
+    const res = await routeSlackEvent(
+      {
+        type: "event_callback",
+        api_app_id: "A_OURS",
+        authorizations: [{ user_id: "U_OURBOT", is_bot: true }],
+        event: {
+          type: "message",
+          channel: "C_PERSONA",
+          user: "U_PERSONA",
+          bot_id: "B_OTHER",
+          app_id: "A_OTHER",
+          text: "declare Persona-declared incident",
+        },
+      } as any,
+      env,
+    );
+    expect(res.action).toBe("declared");
+  });
+
+  it("invites the declarer and posts a pointer in the source channel", async () => {
+    const res = await routeSlackEvent(
+      callbackEvent({
+        type: "message",
+        channel: "C_SOURCE",
+        user: "U0DECLARER",
+        text: "declare Search is slow",
+      }),
+      env,
+    );
+    expect(res.action).toBe("declared");
+    expect(
+      slack.invited.some((i) => i.channel === res.channelId && i.userIds.includes("U0DECLARER")),
+    ).toBe(true);
+    const pointer = slack.posted.find((p) => p.channel === "C_SOURCE");
+    expect(pointer?.text).toContain(`<#${res.channelId}>`);
+    expect(pointer?.text).toContain("<@U0DECLARER>");
   });
 });

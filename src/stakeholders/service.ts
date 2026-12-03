@@ -429,7 +429,9 @@ export async function submitDeclareModal(
   const routingPath: RoutingPath | undefined = isRoutingPath(pathVal) ? pathVal : undefined;
 
   if (name) {
-    await declareIncident(env, name, undefined, severity, routingPath);
+    await declareIncident(env, name, undefined, severity, routingPath, {
+      declaredBy: payload.user?.id,
+    });
   }
 
   // Refresh the submitter's Home tab so the new incident appears.

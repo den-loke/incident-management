@@ -112,6 +112,26 @@ describe("emoji accept/reject on suggestions", () => {
     expect(inc?.status).toBe("resolved");
   });
 
+  it("the requester's own ✅ is ignored and does not block a later confirmer", async () => {
+    const { incidentId } = await declareIncident(env as any, "Self-react then confirm");
+    created.push(incidentId);
+    const channel = await channelOf(incidentId);
+
+    await requestResolve(env as any, incidentId, channel, "U_requester", "done");
+    const sug = await env.DB.prepare(
+      "SELECT ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'",
+    ).bind(incidentId).first<{ ts: string }>();
+
+    const self = await applyReaction(env as any, channel, sug!.ts, "white_check_mark", "U_requester");
+    expect(self).toEqual({ result: "ignored", reason: "self_reaction" });
+
+    const other = await applyReaction(env as any, channel, sug!.ts, "white_check_mark", "U_confirmer");
+    expect(other).toEqual({ result: "accepted", kind: "confirm_resolve" });
+    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?")
+      .bind(incidentId).first<{ status: string }>();
+    expect(inc?.status).toBe("resolved");
+  });
+
   it("❌ marks the suggestion rejected and does not confirm", async () => {
     const { incidentId } = await declareIncident(env as any, "Reject via emoji");
     created.push(incidentId);
