@@ -208,7 +208,7 @@ export function CommandPalette({
         setActive((a) => (filtered.length ? (a - 1 + filtered.length) % filtered.length : 0));
       } else if (e.key === "Enter") {
         e.preventDefault();
-        // Showing an answer: Enter doesn't re-ask (each question counts toward the cap).
+        // Showing an answer: Enter doesn't re-ask (each question is a model call).
         if (!ask) filtered[active]?.run();
       } else if (e.key === "Escape") {
         e.preventDefault();
@@ -357,8 +357,7 @@ function AskPanel({
             </div>
           )}
           <p className="text-[11px] text-muted-foreground">
-            {sources.length ? `Sources: ${sources.join(", ")}. ` : "No incident data was used. "}
-            {result.remaining} questions left today.
+            {sources.length ? `Sources: ${sources.join(", ")}.` : "No incident data was used."}
           </p>
         </>
       )}

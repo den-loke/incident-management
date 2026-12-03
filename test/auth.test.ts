@@ -65,7 +65,9 @@ describe("post-login return path", () => {
   it("accepts same-origin paths and rejects open-redirect tricks", () => {
     expect(safeNext("/incidents/INC-12")).toBe("/incidents/INC-12");
     expect(safeNext("/on-call?x=1")).toBe("/on-call?x=1");
-    for (const bad of [null, "", "https://evil.com", "//evil.com", "/\\evil.com", "/\t/evil.com", "evil", "/a\r\nSet-Cookie: x"]) {
+    expect(safeNext("/apiary")).toBe("/apiary");
+    for (const bad of [null, "", "https://evil.com", "//evil.com", "/\\evil.com", "/\t/evil.com", "evil", "/a\r\nSet-Cookie: x",
+      "/incidents\\..\\..\\evil", "/api/incidents", "/auth/logout", "/AUTH/login?next=/x", "/slack/events", "/mcp", "/health", "/api?x=1"]) {
       expect(safeNext(bad)).toBe("/");
     }
   });

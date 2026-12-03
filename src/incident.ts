@@ -5,7 +5,8 @@ import type { SlackClient, SlackMessage } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
 import { WebApiSlackClient } from "./clients/slack";
 import { OpenAiSummarizer } from "./clients/openai";
-import { aiBudgetAllows } from "./ai/budget";
+import { recordAiCall } from "./ai/usage";
+import { smartModel } from "./ai/models";
 import { FakeSlackClient } from "./clients/fakeSlack";
 import { FakeSummarizer } from "./clients/fakeOpenai";
 import type { StatusSink } from "./status/sink";
@@ -138,7 +139,7 @@ export class Incident implements DurableObject {
   protected buildSummarizer(): Summarizer {
     if (overrides.summarizer) return overrides.summarizer(this.env);
     if (isBypass(this.env)) return getDevSummarizer();
-    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, this.env.OPENAI_MODEL);
+    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, smartModel(this.env));
   }
   protected buildSink(): StatusSink {
     if (overrides.sink) return overrides.sink(this.env);
@@ -427,11 +428,17 @@ export class Incident implements DurableObject {
     const messages = await slack.history(channelId);
     const body = await this.buildSummarizer().summarize(incidentName, messages);
 
-    // A summary reports progress; it never changes the lifecycle status.
-    await this.buildSink().appendIncidentUpdate(incidentId, body, status);
-    await this.state.storage.put(KEY.status, status);
-    const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
-    await this.markSummarized(messages, postedTs);
+    // A summary reports progress; it never changes the lifecycle status. The
+    // model call takes seconds, so re-read the status under the resolve lock:
+    // a resolve that landed meanwhile must not be overwritten (#193).
+    await this.exclusive(async () => {
+      if (await this.isResolved()) return;
+      const now = await this.currentStatus(incidentId);
+      await this.buildSink().appendIncidentUpdate(incidentId, body, now);
+      await this.state.storage.put(KEY.status, now);
+      const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
+      await this.markSummarized(messages, postedTs);
+    });
     return { ok: true };
   }
 
@@ -470,9 +477,9 @@ export class Incident implements DurableObject {
     // posts), but always keep the loop alive so a quiet channel resumes
     // updates once it speaks.
     const fresh = await this.freshMessages(messages);
-    // The auto-summary draws on the shared daily model budget (#176); when it
-    // is spent, skip this tick (no update) and keep the loop alive.
-    if (fresh.length > 0 && (overrides.summarizer || isBypass(this.env) || (await aiBudgetAllows(this.env)))) {
+    if (fresh.length > 0) {
+      // Counted for usage reporting only (#176); never skips a tick.
+      if (!overrides.summarizer && !isBypass(this.env)) await recordAiCall(this.env);
       const summarizer = this.buildSummarizer();
       let body: string | null = null;
       try {
@@ -483,16 +490,24 @@ export class Incident implements DurableObject {
         console.error("auto-summary failed", incidentId, e instanceof Error ? e.message : e);
       }
       if (body !== null) {
+        const summary = body;
         // Keep the current status: an auto-summary is not a mitigation signal.
-        const sink = this.buildSink();
-        await sink.appendIncidentUpdate(incidentId, body, current);
-        const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
-        await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
-          status: current,
+        // Re-read it under the resolve lock, since the model call takes seconds
+        // and a resolve may have landed meanwhile (#193).
+        const stop = await this.exclusive(async () => {
+          if (await this.isResolved()) return true;
+          const now = await this.currentStatus(incidentId);
+          await this.buildSink().appendIncidentUpdate(incidentId, summary, now);
+          const postedTs = await this.postAndRecord(slack, incidentId, channelId, summary);
+          await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
+            status: now,
+          });
+          await this.state.storage.put(KEY.status, now);
+          await this.markSummarized(messages, postedTs);
+          return false;
         });
-
-        await this.state.storage.put(KEY.status, current);
-        await this.markSummarized(messages, postedTs);
+        // Resolved while we were summarizing: the loop ends here.
+        if (stop) return;
       }
     }
 

@@ -128,6 +128,17 @@ describe("post-mortem API", () => {
     expect(after.action_items[0].done).toBe(true);
   });
 
+  it("won't publish while the incident is open, or with no post-mortem (#195)", async () => {
+    const c = await cookie();
+    const d = (await (await req("POST", "/api/incidents", c, { name: "Still burning" })).json()) as {
+      incidentId: string;
+    };
+    expect((await req("POST", `/api/incidents/${d.incidentId}/postmortem/publish`, c)).status).toBe(404);
+    await req("PUT", `/api/incidents/${d.incidentId}/postmortem`, c, { summary: "early notes" });
+    expect((await req("POST", `/api/incidents/${d.incidentId}/postmortem/publish`, c)).status).toBe(409);
+    expect((await req("POST", "/api/incidents/nope/postmortem/publish", c)).status).toBe(404);
+  });
+
   it("404s when no post-mortem exists", async () => {
     const c = await cookie();
     expect((await req("GET", "/api/incidents/nope/postmortem", c)).status).toBe(404);

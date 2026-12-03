@@ -11,7 +11,8 @@
 // fake is deterministic keyword rules so tests never touch the network.
 
 import type { Env } from "../env";
-import { aiBudgetAllows } from "../ai/budget";
+import { recordAiCall } from "../ai/usage";
+import { fastModel, noReasoning } from "../ai/models";
 import type { IncidentStatus, IncidentSeverity } from "../status/types";
 
 export type IntentAction =
@@ -146,19 +147,20 @@ export class OpenAiIntentClassifier implements IntentClassifier {
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
-    /** Takes one call from the shared daily model budget (#176). */
-    private readonly budget: () => Promise<boolean> = async () => true,
+    /** Counts one model call for usage reporting (#176). Never blocks. */
+    private readonly onCall: () => Promise<void> = async () => {},
   ) {}
 
   async classify(raw: string): Promise<Intent> {
     const text = stripMention(raw);
-    if (!(await this.budget())) return ruleClassify(raw); // daily cap reached
+    await this.onCall();
     try {
       const res = await fetch(OPENAI_API, {
         method: "POST",
         headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
+          ...noReasoning(this.model), // quick calls: no reasoning tokens
           response_format: { type: "json_object" },
           messages: [
             {
@@ -209,7 +211,7 @@ export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | unde
 export function buildIntentClassifier(env: Env): IntentClassifier {
   if (classifierOverride) return classifierOverride(env);
   if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIntentClassifier();
-  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, env.OPENAI_MODEL?.trim() || "gpt-4o-mini", () => aiBudgetAllows(env));
+  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
 }
 
 /** What applyIntent did, so the router can report / the bot can confirm. */

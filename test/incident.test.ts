@@ -209,6 +209,51 @@ describe("Incident DO lifecycle", () => {
     expect(await count()).toBe(base + 1);
   });
 
+  it("a summary that finishes after a resolve doesn't reopen the incident (#193)", async () => {
+    for (const via of ["alarm", "summarize"] as const) {
+      const incidentId = `inc_test_late_summary_${via}`;
+      const stub = stubFor(incidentId);
+      const { channelId } = (await (
+        await stub.fetch(command({ cmd: "declare", name: "Late summary", id: incidentId }))
+      ).json()) as { channelId: string };
+      slack.seedMessage(channelId, "U_SUPPORT", "venue confirmed fixed");
+      const count = async () =>
+        (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?").bind(incidentId).first<{ n: number }>())!.n;
+
+      // The incident resolves while the model call is in flight.
+      vi.spyOn(summarizer, "summarize").mockImplementationOnce(async () => {
+        // Resolved elsewhere (joint resolve writes D1) mid-call.
+        await env.DB.prepare(
+          "UPDATE incidents SET status = 'resolved', resolved_at = '2026-12-03T00:00:00.000Z' WHERE id = ?",
+        ).bind(incidentId).run();
+        return "Summary written before the resolve landed.";
+      });
+      const before = await count();
+      if (via === "alarm") {
+        await runInDurableObject(stub, async (instance) => {
+          await instance.alarm?.();
+        });
+      } else {
+        await stub.fetch(command({ cmd: "summarize" }));
+      }
+
+      const row = await env.DB.prepare("SELECT status, resolved_at FROM incidents WHERE id = ?")
+        .bind(incidentId)
+        .first<{ status: string; resolved_at: string | null }>();
+      expect(row?.status).toBe("resolved");
+      expect(row?.resolved_at).not.toBeNull();
+      // The stale summary was dropped, and the alarm loop isn't re-armed.
+      expect(await count()).toBe(before);
+      if (via === "alarm") {
+        await runInDurableObject(stub, async (_i, state) => {
+          await state.storage.deleteAlarm();
+          await (_i as { alarm?: () => Promise<void> }).alarm?.();
+          expect(await state.storage.getAlarm()).toBeNull();
+        });
+      }
+    }
+  });
+
   it("alarm summarizes only new human activity, never its own posts", async () => {
     const incidentId = "inc_test_no_echo";
     const stub = stubFor(incidentId);
