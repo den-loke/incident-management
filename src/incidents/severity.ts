@@ -20,9 +20,24 @@ function uid(prefix: string): string {
 }
 
 /**
- * Set an incident's severity and append a timeline update noting the change.
- * Returns false if the incident does not exist.
+ * Write `to` only if the incident is open and its severity is still `from`.
+ * Returns false when another writer got there first (or it was resolved).
+ * Exported for tests.
  */
+export async function swapSeverity(
+  env: Env,
+  incidentId: string,
+  from: IncidentSeverity | null,
+  to: IncidentSeverity,
+): Promise<boolean> {
+  const r = await env.DB.prepare(
+    "UPDATE incidents SET severity = ? WHERE id = ? AND status != 'resolved' AND severity IS ?",
+  )
+    .bind(to, incidentId, from)
+    .run();
+  return r.meta.changes === 1;
+}
+
 /** changed/unchanged: applied (or already that). resolved/not_found: refused. */
 export type SeverityOutcome = "changed" | "unchanged" | "resolved" | "not_found";
 
@@ -34,17 +49,23 @@ export async function setSeverity(
   actor?: string,
 ): Promise<SeverityOutcome> {
   const db = new D1Db(env.DB);
-  const inc = await db.get<{ status: IncidentStatus; severity: IncidentSeverity | null }>(
-    "SELECT status, severity FROM incidents WHERE id = ?",
-    [incidentId],
-  );
-  if (!inc) return "not_found";
-  // A resolved incident's severity is part of its record; don't rewrite it.
-  if (inc.status === "resolved") return "resolved";
-  // Same severity again: nothing changes, so no timeline entry or notice.
-  if (inc.severity === severity) return "unchanged";
-
-  await db.run("UPDATE incidents SET severity = ? WHERE id = ?", [severity, incidentId]);
+  // Compare-and-swap: the write only lands if severity is still what we read,
+  // so two people changing it at once can't both announce "from X" while one
+  // silently overwrites the other. On a lost race, re-read and try again.
+  let inc: { status: IncidentStatus; severity: IncidentSeverity | null } | null = null;
+  for (let attempt = 0; ; attempt++) {
+    inc = await db.get<{ status: IncidentStatus; severity: IncidentSeverity | null }>(
+      "SELECT status, severity FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    if (!inc) return "not_found";
+    // A resolved incident's severity is part of its record; don't rewrite it.
+    if (inc.status === "resolved") return "resolved";
+    // Same severity again: nothing changes, so no timeline entry or notice.
+    if (inc.severity === severity) return "unchanged";
+    if (await swapSeverity(env, incidentId, inc.severity, severity)) break;
+    if (attempt >= 4) return "unchanged";
+  }
 
   // Record the change on the timeline at the incident's current status.
   await db.run(
