@@ -246,7 +246,8 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     const note = text(body.body);
     if (note.length > MAX_TEXT) return json({ error: "body must be 10000 characters or fewer" }, 400);
     const channel = await incidentChannel(env, incidentId);
-    const req = await requestResolve(env, incidentId, channel ?? "", actor, note || undefined);
+    // The confirm card renders the note as Slack mrkdwn, so escape it here.
+    const req = await requestResolve(env, incidentId, channel ?? "", actor, note ? slackEscape(note) : undefined);
     await recordAudit(env, {
       actor,
       action: "incident.resolve.request",

@@ -147,9 +147,11 @@ describe("practice API (/api/practice)", () => {
 
   it("resolves only when a different persona confirms", async () => {
     const { incidentId } = await declare();
-    const req = await call(`/${incidentId}/resolve`, { body: { persona: "engineer", body: "Fixed" } });
+    const req = await call(`/${incidentId}/resolve`, { body: { persona: "engineer", body: "Fixed <!channel>" } });
     expect(req.status).toBe(200);
-    expect(((await req.json()) as { requested_by: string }).requested_by).toBe("practice:engineer");
+    const pending = (await req.json()) as { requested_by: string; note: string };
+    expect(pending.requested_by).toBe("practice:engineer");
+    expect(pending.note).toBe("Fixed &lt;!channel&gt;"); // escaped before it reaches the mrkdwn confirm card
 
     const same = await call(`/${incidentId}/resolve/confirm`, { body: { persona: "engineer" } });
     expect(same.status).toBe(409);

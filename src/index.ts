@@ -348,9 +348,6 @@ export default {
       return json({ ok: true, outcome });
     }
 
-    // --- MCP connector (analytics-first, read-only). MCP-over-HTTP: a client
-    // POSTs JSON-RPC 2.0 to /mcp. Bearer-token auth (MCP_TOKEN; unset = disabled).
-    // Accepts a single request or a batch array; notifications get no reply. ---
     // --- Practice API: agent-driven practice incidents, TEST deployment only.
     // Fails closed (404) unless DEPLOYMENT_ENV=test and PRACTICE_API_TOKEN set. ---
     if (url.pathname.startsWith("/api/practice/")) {
@@ -358,6 +355,9 @@ export default {
       if (practice) return practice;
     }
 
+    // --- MCP connector (analytics-first, read-only). MCP-over-HTTP: a client
+    // POSTs JSON-RPC 2.0 to /mcp. Bearer-token auth (MCP_TOKEN; unset = disabled).
+    // Accepts a single request or a batch array; notifications get no reply. ---
     if (request.method === "POST" && url.pathname === "/mcp") {
       if (!verifyMcpAuth(request.headers, env.MCP_TOKEN)) {
         return json({ error: "unauthorized" }, 401);
