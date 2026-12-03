@@ -62,6 +62,7 @@ export interface PracticeIncident {
     status: string;
     severity: string;
     is_drill?: number;
+    routing_path?: string;
     channel: string | null;
     updates: { body: string; status: string }[];
   };
@@ -84,6 +85,20 @@ export async function purgeDrills(cfg: E2EConfig): Promise<unknown> {
   });
   if (!res.ok) throw new Error(`purge drills: HTTP ${res.status}`);
   return res.json();
+}
+
+/** Feed the partner monitor a Statuspage indicator for an e2e- practice partner. */
+export async function setPartnerStatus(
+  cfg: E2EConfig,
+  o: { id: string; name: string; indicator: "none" | "minor" | "major" | "critical"; description?: string },
+): Promise<{ result: string }> {
+  const res = await fetch(`${cfg.baseUrl}/api/practice/partners/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${cfg.practiceToken}` },
+    body: JSON.stringify(o),
+  });
+  if (!res.ok) throw new Error(`partner status: HTTP ${res.status} ${await res.text()}`);
+  return (await res.json()) as { result: string };
 }
 
 export async function sendAlert(cfg: E2EConfig, alert: Record<string, unknown>): Promise<Response> {
