@@ -1,9 +1,8 @@
 /// <reference types="@cloudflare/workers-types" />
-// MCP connector (incident raising + analytics). See ROADMAP → "MCP connector for
-// Claude". Exposes reporting tools and a narrowly scoped raise action over MCP-over-HTTP so
-// Claude (or any MCP client) can query it in natural language: "how many
-// incidents last quarter?", "which severities dominate?", "what's the action-item
-// backlog?", "show me open follow-ups / past incidents".
+// MCP connector (live response + analytics). See ROADMAP → "MCP connector for
+// Claude". Exposes reporting tools and narrowly scoped incident actions over
+// MCP-over-HTTP. Any MCP client can query incident history and follow-ups, raise
+// incidents, post updates, or change non-terminal status and severity.
 //
 // Deliberately minimal & self-contained: a small JSON-RPC 2.0 handler for the
 // core MCP methods (initialize / tools/list / tools/call) over a single POST /mcp
@@ -17,8 +16,10 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
-import { declareIncident } from "../incidents/commands";
+import { declareIncident, postIncidentUpdate } from "../incidents/commands";
+import { setSeverity } from "../incidents/severity";
 import { recordAudit } from "../audit/log";
+import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = { name: "incident-management", version: "1.0.0" };
@@ -45,12 +46,46 @@ const PERIOD_SCHEMA = {
   description: "Time window (default 30d).",
 };
 
+/** Statuses an agent may set. "resolved" is human-only (joint sign-off). */
+const AGENT_SETTABLE_STATUSES = ["investigating", "identified", "monitoring"] as const;
+type AgentSettableStatus = (typeof AGENT_SETTABLE_STATUSES)[number];
+
+const INCIDENT_ID_SCHEMA = { type: "string", description: "Incident id, e.g. 'INC-42'." };
+
+/**
+ * Resolve the target of a live-response tool: the incident must exist and still
+ * be open. Agents never act on a resolved incident (resolve is human-only).
+ */
+async function requireOpenIncident(env: Env, args: Record<string, unknown>): Promise<string> {
+  const id = typeof args.incident_id === "string" ? args.incident_id.trim() : "";
+  if (!id) throw new Error("incident_id is required");
+  const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [id]);
+  if (!row) throw new Error(`unknown incident: ${id}`);
+  if (row.status === "resolved") throw new Error(`${id} is resolved; agents cannot change a resolved incident`);
+  return id;
+}
+
+/** Optional free text from an agent, trimmed, length-capped, broadcasts defused. */
+function agentText(v: unknown, field: string, max: number): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw new Error(`${field} must be a string`);
+  const t = v.trim();
+  if (t.length > max) throw new Error(`${field} must be ${max} characters or fewer`);
+  return t ? neutralizeBroadcasts(t) : undefined;
+}
+
+/** Attribution prefix for anything an agent posts into the incident channel. */
+function agentLabel(agentName: string): string {
+  return `:robot_face: _${escapeMrkdwn(agentName)} (agent)_`;
+}
+
 function period(args: Record<string, unknown>): string {
   const p = typeof args.period === "string" ? args.period : "30d";
   return ["7d", "30d", "90d", "all"].includes(p) ? p : "30d";
 }
 
-/** Analytics tools plus the narrowly scoped incident-creation action. */
+/** Analytics tools plus narrowly scoped live-response actions (raise, update,
+ * status, severity). Resolve stays human-only. */
 export const MCP_TOOLS: ToolDef[] = [
   {
     name: "raise_incident",
@@ -78,6 +113,85 @@ export const MCP_TOOLS: ToolDef[] = [
         target_id: result.incidentId, source: "mcp", detail: { name, severity: severity ?? null, routing_path: routingPath ?? null },
       });
       return { incident_id: result.incidentId };
+    },
+  },
+  {
+    name: "post_update",
+    description:
+      "Post an update to an open incident's timeline and Slack channel, attributed to this agent. Does not change status. Cannot resolve.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        body: { type: "string", description: "The update text (max 4000 characters)." },
+      },
+      required: ["incident_id", "body"],
+    },
+    handler: async (env, args, agentName) => {
+      const id = await requireOpenIncident(env, args);
+      const body = agentText(args.body, "body", 4000);
+      if (!body) throw new Error("body is required");
+      await postIncidentUpdate(env, id, `${agentLabel(agentName)}: ${body}`);
+      await recordAudit(env, {
+        actor: `mcp:${agentName}`, action: "incident.update.post", target_type: "incident",
+        target_id: id, source: "mcp", detail: { status: null },
+      });
+      return { incident_id: id, posted: true };
+    },
+  },
+  {
+    name: "set_status",
+    description:
+      "Move an open incident to investigating, identified or monitoring, with an optional note. Resolving is human-only (joint sign-off) and is not available here.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        status: { type: "string", enum: [...AGENT_SETTABLE_STATUSES] },
+        note: { type: "string", description: "Optional note explaining the change (max 4000 characters)." },
+      },
+      required: ["incident_id", "status"],
+    },
+    handler: async (env, args, agentName) => {
+      const status = args.status;
+      if (!(AGENT_SETTABLE_STATUSES as readonly unknown[]).includes(status)) {
+        throw new Error(`status must be one of ${AGENT_SETTABLE_STATUSES.join(", ")} (resolve is human-only)`);
+      }
+      const id = await requireOpenIncident(env, args);
+      const note = agentText(args.note, "note", 4000);
+      const label = agentLabel(agentName);
+      const body = note ? `${label}: ${note}` : `Status set to *${status as string}* by ${label}.`;
+      await postIncidentUpdate(env, id, body, status as AgentSettableStatus);
+      await recordAudit(env, {
+        actor: `mcp:${agentName}`, action: "incident.update.post", target_type: "incident",
+        target_id: id, source: "mcp", detail: { status },
+      });
+      return { incident_id: id, status };
+    },
+  },
+  {
+    name: "set_severity",
+    description: "Change an open incident's severity (sev1 = major, sev2 = partial, sev3 = minor).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
+      },
+      required: ["incident_id", "severity"],
+    },
+    handler: async (env, args, agentName) => {
+      const severity = args.severity;
+      if (severity !== "sev1" && severity !== "sev2" && severity !== "sev3") {
+        throw new Error("severity must be one of sev1, sev2, sev3");
+      }
+      const id = await requireOpenIncident(env, args);
+      if (!(await setSeverity(env, id, severity))) throw new Error(`unknown incident: ${id}`);
+      await recordAudit(env, {
+        actor: `mcp:${agentName}`, action: "incident.severity.set", target_type: "incident",
+        target_id: id, source: "mcp", detail: { severity },
+      });
+      return { incident_id: id, severity };
     },
   },
   {
