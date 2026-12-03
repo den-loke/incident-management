@@ -105,6 +105,10 @@ shape". Rough value order:
   at `POST /mcp`, bearer-token via `MCP_TOKEN`; read-only tools `get_report`,
   `get_insights`, `list_follow_ups`, `list_incidents` wrapping the reporting layer;
   no SDK dep. Live-response tools remain a later, secondary addition).
+- **Practice API (test env only)** — **✅ DONE** (`src/practice/api.ts`:
+  `/api/practice/incidents/*` declare / inspect / update / channel message /
+  two-persona resolve, fixed personas audited as `practice:<persona>`; fails closed
+  unless `DEPLOYMENT_ENV=test` + `PRACTICE_API_TOKEN`; setup in `docs/DEPLOY.md`).
 - **Post-incident flow (surface the fixed checklist)** — **✅ DONE**
   (`src/postmortem/postIncidentFlow.ts`: `buildPostIncidentFlow` derives the fixed
   checklist per incident — resolved → drafted → items captured → items filed → published;

@@ -63,6 +63,11 @@ export interface Env {
   // to every new incident channel (in addition to the Home-tab opt-in list).
   TEAM_STAKEHOLDERS_USERGROUP?: string;
 
+  // --- Practice API (test env only; see src/practice/api.ts). Fails closed
+  // unless DEPLOYMENT_ENV is exactly "test" AND PRACTICE_API_TOKEN is set. ---
+  DEPLOYMENT_ENV?: string;
+  PRACTICE_API_TOKEN?: string;
+
   // --- MCP connector (see ROADMAP "MCP connector"). Read-only analytics over
   // MCP-over-HTTP at POST /mcp. Bearer token; unset = connector disabled. ---
   MCP_TOKEN?: string;

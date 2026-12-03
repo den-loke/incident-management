@@ -41,6 +41,7 @@ import { resolveTeams, setTeamMember, isTeamKey } from "./teams/service";
 import { StakeholderStore } from "./stakeholders/store";
 import { resolveNames } from "./slack/directory";
 import { dispatchMcp, verifyMcpAuth } from "./mcp/server";
+import { handlePracticeRequest } from "./practice/api";
 import { ackAlert, promoteAlertToIncident } from "./oncall/escalation";
 import { routeNewAlert } from "./oncall/routing";
 import { setOverride } from "./oncall/rotation";
@@ -350,6 +351,13 @@ export default {
     // --- MCP connector (analytics-first, read-only). MCP-over-HTTP: a client
     // POSTs JSON-RPC 2.0 to /mcp. Bearer-token auth (MCP_TOKEN; unset = disabled).
     // Accepts a single request or a batch array; notifications get no reply. ---
+    // --- Practice API: agent-driven practice incidents, TEST deployment only.
+    // Fails closed (404) unless DEPLOYMENT_ENV=test and PRACTICE_API_TOKEN set. ---
+    if (url.pathname.startsWith("/api/practice/")) {
+      const practice = await handlePracticeRequest(request, env, url);
+      if (practice) return practice;
+    }
+
     if (request.method === "POST" && url.pathname === "/mcp") {
       if (!verifyMcpAuth(request.headers, env.MCP_TOKEN)) {
         return json({ error: "unauthorized" }, 401);
