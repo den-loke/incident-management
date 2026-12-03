@@ -1,4 +1,4 @@
-import type { StatusResponse, IncidentStatus } from "@/types";
+import type { StatusResponse, IncidentStatus, Incident } from "@/types";
 
 export class UnauthorizedError extends Error {}
 
@@ -11,6 +11,23 @@ export async function fetchStatus(): Promise<StatusResponse> {
   if (res.status === 401) throw new UnauthorizedError("not signed in");
   if (!res.ok) throw new Error(`status ${res.status}`);
   return (await res.json()) as StatusResponse;
+}
+
+/**
+ * Fetch one incident by id, for incidents older than the status payload's
+ * recent window. Resolves null when it doesn't exist.
+ */
+export async function fetchIncident(
+  id: string,
+): Promise<{ incident: Incident; user_names?: Record<string, string> } | null> {
+  const res = await fetch(`/api/incidents/${encodeURIComponent(id)}`, {
+    credentials: "same-origin",
+    headers: { accept: "application/json" },
+  });
+  if (res.status === 401) throw new UnauthorizedError("not signed in");
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`incident ${res.status}`);
+  return (await res.json()) as { incident: Incident; user_names?: Record<string, string> };
 }
 
 async function postJson(path: string, body: unknown): Promise<void> {
