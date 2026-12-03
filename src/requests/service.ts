@@ -153,10 +153,12 @@ export async function updateRequest(
   await new D1Db(env.DB).run(`UPDATE feature_requests SET ${sets.join(", ")} WHERE id = ?`, params);
 }
 
+/** Delete a request and its votes atomically. */
 export async function deleteRequest(env: Env, id: string): Promise<void> {
-  const db = new D1Db(env.DB);
-  await db.run("DELETE FROM feature_request_votes WHERE request_id = ?", [id]);
-  await db.run("DELETE FROM feature_requests WHERE id = ?", [id]);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM feature_request_votes WHERE request_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM feature_requests WHERE id = ?").bind(id),
+  ]);
 }
 
 /** Absolute link to the board (or one request on it), for Slack replies. */

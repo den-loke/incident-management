@@ -58,6 +58,8 @@ durability beat features.
   ack/create-incident/override buttons reusing the Slack action functions),
   7 (docs — ARCHITECTURE §13 overview + env table, on-call moved to Shipped in
   `ROADMAP.md`) **done — the on-call epic is COMPLETE.**
+- **Feature request board** at `/requests` (+ `/incident request <idea>`): submit,
+  upvote once each, Engineering sets status. Sign-in only. See `ROADMAP.md`.
 
 ## Next goal (the frontier)
 
