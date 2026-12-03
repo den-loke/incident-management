@@ -37,7 +37,7 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
       <section>
         <h2 className="text-base font-semibold tracking-tight">Components</h2>
         <p className="mb-3 mt-0.5 text-sm text-muted-foreground">
-          Each part of the product and its health. Incidents and maintenance change these automatically.
+          Each part of the product and its health. Scheduled maintenance changes these automatically; incidents are listed below and don’t change them yet.
         </p>
         <Card>
           <CardContent className="p-0">

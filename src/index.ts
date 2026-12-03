@@ -449,7 +449,7 @@ export default {
     if (request.method === "POST" && promoteMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const res = await promoteAlertToIncident(env, decodeURIComponent(promoteMatch[1]));
+      const res = await promoteAlertToIncident(env, decodeURIComponent(promoteMatch[1]), `web:${session.user_id}`);
       return res ? json(res) : json({ error: "not_found" }, 404);
     }
 

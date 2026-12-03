@@ -129,7 +129,14 @@ async function activateComponents(env: Env, w: MaintenanceWindow): Promise<void>
 async function restoreComponents(env: Env, w: MaintenanceWindow): Promise<void> {
   // On completion, restore to operational. (Single-tenant: we don't snapshot the
   // prior per-component status; operational is the correct post-maintenance state.)
-  await setComponents(env, w.components, "operational");
+  // A component another still-active window covers stays under maintenance until
+  // that window ends too.
+  const others = await new D1Db(env.DB).all<MaintenanceRow>(
+    "SELECT * FROM maintenance_windows WHERE status = 'active' AND id != ?",
+    [w.id],
+  );
+  const stillCovered = new Set(others.flatMap((o) => hydrate(o).components));
+  await setComponents(env, w.components.filter((c) => !stillCovered.has(c)), "operational");
 }
 
 /**
