@@ -170,6 +170,45 @@ export async function postIncidentUpdate(
   }
 }
 
+/**
+ * Agent path: append an update only if the incident is still open. The check
+ * and the write are serialized with resolve inside the incident's DO, so a
+ * concurrent human resolve can't be undone or followed by a late update.
+ * Returns false (with no side effects) when the incident is resolved.
+ */
+export async function postIncidentUpdateIfOpen(
+  env: Env,
+  incidentId: string,
+  body: string,
+  status?: IncidentStatus,
+): Promise<boolean> {
+  const stub = stubForIncident(env, incidentId);
+  const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, requireOpen: true }));
+  const out = (await res.json()) as { ok: boolean };
+  if (!out.ok) return false;
+  if (status) {
+    try {
+      const { refreshDashboard } = await import("./dashboard");
+      await refreshDashboard(env, incidentId);
+    } catch {
+      /* non-fatal */
+    }
+  }
+  return true;
+}
+
+/** Agent path: change severity only if the incident is still open (serialized with resolve). */
+export async function setSeverityIfOpen(
+  env: Env,
+  incidentId: string,
+  severity: IncidentSeverity,
+): Promise<"ok" | "resolved" | "not_found"> {
+  const stub = stubForIncident(env, incidentId);
+  const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity }));
+  const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
+  return out.ok ? "ok" : (out.reason ?? "not_found");
+}
+
 /** Trigger an on-demand summary (conversational "@bot update please" / "summarize"). */
 export async function summarizeIncidentNow(
   env: Env,

@@ -16,8 +16,7 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
-import { declareIncident, postIncidentUpdate } from "../incidents/commands";
-import { setSeverity } from "../incidents/severity";
+import { declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 
@@ -61,8 +60,14 @@ async function requireOpenIncident(env: Env, args: Record<string, unknown>): Pro
   if (!id) throw new Error("incident_id is required");
   const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [id]);
   if (!row) throw new Error(`unknown incident: ${id}`);
-  if (row.status === "resolved") throw new Error(`${id} is resolved; agents cannot change a resolved incident`);
+  // Fast-fail preflight for clear errors only. The binding open-only check runs
+  // at the mutation, serialized with resolve in the incident's DO.
+  if (row.status === "resolved") throw resolvedError(id);
   return id;
+}
+
+function resolvedError(id: string): Error {
+  return new Error(`${id} is resolved; agents cannot change a resolved incident`);
 }
 
 /** Optional free text from an agent, trimmed, length-capped, broadcasts defused. */
@@ -131,7 +136,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const id = await requireOpenIncident(env, args);
       const body = agentText(args.body, "body", 4000);
       if (!body) throw new Error("body is required");
-      await postIncidentUpdate(env, id, `${agentLabel(agentName)}: ${body}`);
+      if (!(await postIncidentUpdateIfOpen(env, id, `${agentLabel(agentName)}: ${body}`))) throw resolvedError(id);
       await recordAudit(env, {
         actor: `mcp:${agentName}`, action: "incident.update.post", target_type: "incident",
         target_id: id, source: "mcp", detail: { status: null },
@@ -161,7 +166,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const note = agentText(args.note, "note", 4000);
       const label = agentLabel(agentName);
       const body = note ? `${label}: ${note}` : `Status set to *${status as string}* by ${label}.`;
-      await postIncidentUpdate(env, id, body, status as AgentSettableStatus);
+      if (!(await postIncidentUpdateIfOpen(env, id, body, status as AgentSettableStatus))) throw resolvedError(id);
       await recordAudit(env, {
         actor: `mcp:${agentName}`, action: "incident.update.post", target_type: "incident",
         target_id: id, source: "mcp", detail: { status },
@@ -186,7 +191,9 @@ export const MCP_TOOLS: ToolDef[] = [
         throw new Error("severity must be one of sev1, sev2, sev3");
       }
       const id = await requireOpenIncident(env, args);
-      if (!(await setSeverity(env, id, severity))) throw new Error(`unknown incident: ${id}`);
+      const outcome = await setSeverityIfOpen(env, id, severity);
+      if (outcome === "resolved") throw resolvedError(id);
+      if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordAudit(env, {
         actor: `mcp:${agentName}`, action: "incident.severity.set", target_type: "incident",
         target_id: id, source: "mcp", detail: { severity },
