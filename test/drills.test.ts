@@ -109,6 +109,19 @@ describe("purge", () => {
     expect(await env.DB.prepare("SELECT id FROM incidents WHERE id = ?").bind(REAL).first()).not.toBeNull();
   });
 
+  it("purges a drill that an alert was promoted into, keeping the alert", async () => {
+    const id = "inc_drilltest_promoted";
+    const alertId = "alert_drilltest_promoted";
+    await seed(id, true);
+    await env.DB.prepare("INSERT OR IGNORE INTO oncall_alerts (id, source, title, status, incident_id) VALUES (?, 'http', 'x', 'resolved', ?)")
+      .bind(alertId, id).run();
+    const result = await purgeDrills(env as unknown as Env, new FakeSlackClient(true), [id]);
+    expect(result.incidents).toBe(1);
+    expect(await env.DB.prepare("SELECT id FROM incidents WHERE id = ?").bind(id).first()).toBeNull();
+    expect(await env.DB.prepare("SELECT incident_id FROM oncall_alerts WHERE id = ?").bind(alertId).first()).toEqual({ incident_id: null });
+    await env.DB.prepare("DELETE FROM oncall_alerts WHERE id = ?").bind(alertId).run();
+  });
+
   it("the purge route needs the practice token", async () => {
     const res = await SELF.fetch("https://x/api/practice/drills/purge", { method: "POST" });
     expect(res.status).toBe(401);

@@ -3,6 +3,8 @@
 //   node scripts/e2e/run.ts                 # all scenarios
 //   node scripts/e2e/run.ts --only sev1-lifecycle,slash-update
 //   node scripts/e2e/run.ts --purge         # purge drill incidents afterwards
+//   node scripts/e2e/run.ts --purge-before  # purge earlier drills first (nightly: keeps tonight's for inspection)
+//   node scripts/e2e/run.ts --retry         # retry a failure once; a pass on retry is "flaky"
 //
 // Writes <reportDir>/<runId>.md and .json, and exits 1 if any scenario failed.
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -27,7 +29,15 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-function renderReport(runId: string, baseUrl: string, results: ScenarioResult[]): string {
+function verdict(r: ScenarioResult): string {
+  return r.ok ? (r.flaky ? "PASS (flaky)" : "PASS") : "FAIL";
+}
+
+function slackLink(teamId: string, channel: string | null): string {
+  return channel && teamId ? ` · Slack: https://app.slack.com/client/${teamId}/${channel}` : "";
+}
+
+function renderReport(runId: string, baseUrl: string, teamId: string, results: ScenarioResult[]): string {
   const passed = results.filter((r) => r.ok).length;
   const lines = [
     `# E2E run ${runId}`,
@@ -36,16 +46,17 @@ function renderReport(runId: string, baseUrl: string, results: ScenarioResult[])
     "",
     "| Scenario | Result | Incidents |",
     "|---|---|---|",
-    ...results.map((r) => `| ${r.title} | ${r.ok ? "PASS" : "**FAIL**"} | ${r.incidents.map((i) => i.id).join(", ") || "none"} |`),
+    ...results.map((r) => `| ${r.title} | ${r.ok ? verdict(r) : "**FAIL**"} | ${r.incidents.map((i) => i.id).join(", ") || "none"} |`),
     "",
   ];
   for (const r of results) {
-    lines.push(`## ${r.id}: ${r.ok ? "PASS" : "FAIL"}`, "");
+    lines.push(`## ${r.id}: ${verdict(r)}`, "");
+    if (r.flaky) lines.push(`- First attempt failed: ${r.first_error}`, "- Retry:");
     for (const s of r.steps) {
       lines.push(`- ${s.ok ? "✓" : "✗"} ${s.name} (${(s.ms / 1000).toFixed(1)}s)${s.detail ? `: ${s.detail}` : ""}`);
     }
     if (r.error && !r.steps.some((s) => !s.ok)) lines.push(`- ✗ ${r.error}`);
-    for (const i of r.incidents) lines.push(`- Web: ${baseUrl}/incidents/${i.id}`);
+    for (const i of r.incidents) lines.push(`- ${i.id} web: ${baseUrl}/incidents/${i.id}${slackLink(teamId, i.channel)}`);
     lines.push("");
   }
   return lines.join("\n");
@@ -58,19 +69,41 @@ async function main() {
   const scenarios = only ? SCENARIOS.filter((s) => only.includes(s.id)) : SCENARIOS;
   const results: ScenarioResult[] = [];
 
-  // Serial on purpose: scenarios share personas and the declare channel.
-  for (const scenario of scenarios) {
+  const retry = process.argv.includes("--retry");
+  if (process.argv.includes("--purge-before")) {
+    console.log("purge (before):", JSON.stringify(await purgeDrills(cfg)));
+  }
+  let teamId = "";
+
+  const attempt = async (scenario: Scenario): Promise<ScenarioResult> => {
     const result: ScenarioResult = { id: scenario.id, title: scenario.title, ok: false, steps: [], incidents: [] };
-    results.push(result);
-    process.stdout.write(`▶ ${scenario.id} … `);
     try {
       const ctx = await makeCtx(cfg, runId, result);
+      teamId = ctx.teamId;
       await scenario.run(ctx);
       result.ok = true;
     } catch (e) {
       result.error = e instanceof Error ? e.message : String(e);
     }
-    console.log(result.ok ? "PASS" : `FAIL: ${result.error}`);
+    return result;
+  };
+
+  // Serial on purpose: scenarios share personas and the declare channel.
+  for (const scenario of scenarios) {
+    process.stdout.write(`▶ ${scenario.id} … `);
+    let result = await attempt(scenario);
+    if (!result.ok && retry) {
+      process.stdout.write(`failed (${result.error}), retrying … `);
+      const first = result;
+      result = await attempt(scenario);
+      result.incidents = [...first.incidents, ...result.incidents];
+      if (result.ok) {
+        result.flaky = true;
+        result.first_error = first.error;
+      }
+    }
+    results.push(result);
+    console.log(result.ok ? verdict(result) : `FAIL: ${result.error}`);
   }
 
   if (process.argv.includes("--purge")) {
@@ -79,8 +112,8 @@ async function main() {
 
   mkdirSync(cfg.reportDir, { recursive: true });
   const base = path.join(cfg.reportDir, `e2e-${runId}`);
-  writeFileSync(`${base}.md`, renderReport(runId, cfg.baseUrl, results));
-  writeFileSync(`${base}.json`, JSON.stringify({ runId, baseUrl: cfg.baseUrl, results }, null, 2));
+  writeFileSync(`${base}.md`, renderReport(runId, cfg.baseUrl, teamId, results));
+  writeFileSync(`${base}.json`, JSON.stringify({ runId, baseUrl: cfg.baseUrl, teamId, retried: retry, results }, null, 2));
   console.log(`report: ${base}.md`);
   process.exit(results.every((r) => r.ok) ? 0 : 1);
 }

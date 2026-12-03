@@ -18,6 +18,10 @@ export interface ScenarioResult {
   steps: StepRecord[];
   incidents: { id: string; channel: string | null }[];
   error?: string;
+  /** Failed on the first attempt and passed on the retry (--retry). */
+  flaky?: boolean;
+  /** The first attempt's error when the scenario was retried. */
+  first_error?: string;
 }
 
 export interface Ctx {

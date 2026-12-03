@@ -68,6 +68,9 @@ export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string
       [id],
     );
     await db.run("DELETE FROM postmortems WHERE incident_id = ?", [id]);
+    // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
+    // row and history; only the link to the drill goes, or the FK blocks the delete.
+    await db.run("UPDATE oncall_alerts SET incident_id = NULL WHERE incident_id = ?", [id]);
     for (const table of CHILD_TABLES) {
       await db.run(`DELETE FROM ${table} WHERE incident_id = ?`, [id]);
     }
