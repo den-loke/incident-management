@@ -205,4 +205,12 @@ export async function resolveIncident(
   } catch {
     /* non-fatal: the post-mortem can be generated later from the UI */
   }
+
+  // Ask the channel whether to publish the draft (✅ publish / ❌ keep as draft).
+  try {
+    const { suggestPostmortemPublish } = await import("../postmortem/suggest");
+    await suggestPostmortemPublish(env, await buildDeclareSlack(env), incidentId);
+  } catch {
+    /* non-fatal: the draft can still be published from the web UI */
+  }
 }

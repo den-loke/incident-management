@@ -822,6 +822,13 @@ export default {
       const incidentId = decodeURIComponent(pmPublishMatch[1]);
       const store = new PostmortemStore(new D1Db(env.DB));
       await store.publish(incidentId);
+      // A pending "publish this draft?" ✅/❌ prompt in Slack is now moot.
+      try {
+        const { closePendingSuggestions } = await import("./incidents/suggestions");
+        await closePendingSuggestions(env, incidentId, "publish_postmortem", "accepted", `web:${session.user_id}`);
+      } catch {
+        /* non-fatal */
+      }
       // Export action items to Jira on publish (best-effort; no-op if unconfigured).
       ctx.waitUntil(
         (async () => {

@@ -155,7 +155,20 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
       break;
     }
     case "publish_postmortem": {
-      await new PostmortemStore(new D1Db(env.DB)).publish(sug.incident_id);
+      const store = new PostmortemStore(new D1Db(env.DB));
+      const pm = await store.get(sug.incident_id);
+      // Already published (e.g. from the web UI): nothing to do, and don't
+      // bump published_at or re-export action items.
+      if (!pm || pm.status === "published") break;
+      await store.publish(sug.incident_id);
+      // Same follow-on as the web publish route: export action items to Jira
+      // (best-effort; a no-op when Jira is unconfigured).
+      try {
+        const { exportActionItemsToJira } = await import("../postmortem/jiraExport");
+        await exportActionItemsToJira(env, sug.incident_id);
+      } catch {
+        /* non-fatal */
+      }
       break;
     }
   }
@@ -167,4 +180,21 @@ async function dispatchReject(env: Env, sug: Suggestion, _userId: string): Promi
   // unconfirmed). No further action needed for the two v1 producers.
   void env;
   void sug;
+}
+
+/**
+ * Close any pending suggestion of `kind` for an incident because the same
+ * decision was made another way (button or web). A late ✅/❌ then does nothing.
+ */
+export async function closePendingSuggestions(
+  env: Env,
+  incidentId: string,
+  kind: SuggestionKind,
+  decision: "accepted" | "rejected",
+  decidedBy: string,
+): Promise<void> {
+  await new D1Db(env.DB).run(
+    "UPDATE incident_suggestions SET status = ?, decided_by = ?, decided_at = ? WHERE incident_id = ? AND kind = ? AND status = 'pending'",
+    [decision, decidedBy, nowIso(), incidentId, kind],
+  );
 }
