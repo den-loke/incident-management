@@ -52,6 +52,14 @@ owns a 15-min alarm; on each tick it pulls recent Slack context, calls OpenAI to
 draft an update, and writes status through the StatusSink (§6). On resolution the
 DO cancels its alarm and goes idle.
 
+**Incident numbers and duplicate declares.** A single `IncidentCounter` DO
+(`src/counter.ts`) mints `INC-n`. Human and agent declares (Slack message,
+`/incident declare`, the declare modal, web, MCP) also pass their normalized
+title: if the same title was declared in the last 10 minutes and that incident
+is still open, the counter hands back its number under the same lock, and the
+second declarer is pointed at (and invited to) the existing channel instead of
+getting a second incident (#147). Alerts and the practice API always mint.
+
 > Runtime is Cloudflare Workers (`workerd`), TypeScript. Note this is **not** the
 > Bun runtime — production code runs on `workerd`. Use `nodejs_compat` where a
 > Node built-in is genuinely required.

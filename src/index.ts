@@ -14,6 +14,7 @@ import {
 } from "./auth/oidc";
 import { loadIncidentView, loadStatus } from "./ui/statusPage";
 import {
+  agoText,
   declareIncident,
   postIncidentUpdate,
 } from "./incidents/commands";
@@ -630,7 +631,15 @@ export default {
       const result = await declareIncident(env, name, note, severity, routingPath, {
         declaredBy: session.user_id,
         regions,
+        dedupe: true,
       });
+      // Same title declared moments ago and still open: say so instead of
+      // opening a second incident (#147). The form stays open, so a different
+      // title declares a separate one.
+      if (result.duplicate) {
+        const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.`;
+        return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
+      }
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.declare",

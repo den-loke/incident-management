@@ -6,6 +6,45 @@
 // receive the same number. See docs/ARCHITECTURE.md §2.
 
 const KEY = "n";
+// Recently declared titles (normalized) -> the number they got and when.
+const RECENT_KEY = "recent";
+/** How long a second declare with the same title is folded into the first. */
+export const DEFAULT_DEDUPE_WINDOW_MS = 10 * 60_000;
+
+type RecentTitles = Record<string, { n: number; at: number }>;
+
+interface TitleClaim {
+  key?: string;
+  windowMs?: number;
+  /** Mint a fresh number even if the key was claimed recently (the earlier one is resolved). */
+  force?: boolean;
+  /** Test seam for the clock. */
+  now?: number;
+}
+
+export interface ClaimResult {
+  value: number;
+  /** True when `value` is the number an earlier declare with the same title got. */
+  duplicate?: boolean;
+  /** When that earlier declare claimed it (epoch ms). */
+  at?: number;
+}
+
+/** Drop entries older than an hour so the map stays small. */
+function pruneRecent(recent: RecentTitles, now: number): RecentTitles {
+  const out: RecentTitles = {};
+  for (const [k, v] of Object.entries(recent)) if (now - v.at < 60 * 60_000) out[k] = v;
+  return out;
+}
+
+/**
+ * The dedupe key for a declare: the title lowercased with whitespace collapsed
+ * and trailing punctuation dropped, so "Checkout down" and "checkout  down!"
+ * count as the same incident.
+ */
+export function titleKey(name: string): string {
+  return name.toLowerCase().replace(/\s+/g, " ").trim().replace(/[\s.!?…]+$/u, "");
+}
 
 /**
  * A single-instance Durable Object holding one monotonically increasing
@@ -16,11 +55,45 @@ const KEY = "n";
 export class IncidentCounter implements DurableObject {
   constructor(private readonly state: DurableObjectState) {}
 
-  async fetch(): Promise<Response> {
-    const value = await this.next();
-    return new Response(JSON.stringify({ value }), {
+  async fetch(request: Request): Promise<Response> {
+    let claim: TitleClaim | undefined;
+    if (request.method === "POST") {
+      try {
+        claim = (await request.json()) as TitleClaim;
+      } catch {
+        claim = undefined;
+      }
+    }
+    const out = claim?.key ? await this.claim(claim) : { value: await this.next() };
+    return new Response(JSON.stringify(out), {
       headers: { "content-type": "application/json" },
     });
+  }
+
+  /**
+   * Mint a number for a declare carrying a dedupe key (its normalized title),
+   * unless the same key was claimed within the window: then hand back that
+   * earlier number instead. Check and record happen under one lock, so two
+   * people declaring the same title at the same moment can't both mint (#147).
+   */
+  private async claim(claim: TitleClaim): Promise<ClaimResult> {
+    let out: ClaimResult = { value: 0 };
+    await this.state.blockConcurrencyWhile(async () => {
+      const now = claim.now ?? Date.now();
+      const windowMs = claim.windowMs ?? DEFAULT_DEDUPE_WINDOW_MS;
+      const recent = pruneRecent((await this.state.storage.get<RecentTitles>(RECENT_KEY)) ?? {}, now);
+      const prior = recent[claim.key!];
+      if (!claim.force && prior && now - prior.at < windowMs) {
+        out = { value: prior.n, duplicate: true, at: prior.at };
+        return;
+      }
+      const value = ((await this.state.storage.get<number>(KEY)) ?? 0) + 1;
+      await this.state.storage.put(KEY, value);
+      recent[claim.key!] = { n: value, at: now };
+      await this.state.storage.put(RECENT_KEY, recent);
+      out = { value };
+    });
+    return out;
   }
 
   /** Atomically increment and return the next number, starting at 1. */
@@ -54,6 +127,37 @@ export async function nextIncidentNumber(
   return value;
 }
 
+/**
+ * Draw a number for a declare titled `name`, folding a repeat of a recent
+ * title into the earlier incident (see IncidentCounter.claim).
+ */
+export async function claimIncidentNumber(
+  ns: DurableObjectNamespace,
+  name: string,
+  opts: { force?: boolean; windowMs?: number } = {},
+): Promise<ClaimResult> {
+  const key = titleKey(name);
+  if (!key) return { value: await nextIncidentNumber(ns) };
+  if (override) {
+    // Fake harness: keep the same semantics in module memory.
+    const now = Date.now();
+    const prior = overrideRecent.get(key);
+    if (!opts.force && prior && now - prior.at < (opts.windowMs ?? DEFAULT_DEDUPE_WINDOW_MS)) {
+      return { value: prior.n, duplicate: true, at: prior.at };
+    }
+    const value = override();
+    overrideRecent.set(key, { n: value, at: now });
+    return { value };
+  }
+  const stub = ns.get(ns.idFromName(COUNTER_NAME));
+  const res = await stub.fetch("https://do/next", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key, force: opts.force, windowMs: opts.windowMs }),
+  });
+  return (await res.json()) as ClaimResult;
+}
+
 /** Format an incident number as its public id, e.g. 42 -> "INC-42". */
 export function formatIncidentId(n: number): string {
   return `INC-${n}`;
@@ -61,6 +165,8 @@ export function formatIncidentId(n: number): string {
 
 // --- test seam ---
 let override: (() => number) | undefined;
+const overrideRecent = new Map<string, { n: number; at: number }>();
 export function __setNextIncidentNumber(fn: (() => number) | undefined): void {
   override = fn;
+  overrideRecent.clear();
 }

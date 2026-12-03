@@ -17,7 +17,7 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
-import { declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
+import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 
@@ -130,7 +130,16 @@ export const MCP_TOOLS: ToolDef[] = [
       const severity = args.severity === "sev1" || args.severity === "sev2" || args.severity === "sev3" ? args.severity : undefined;
       const routingPath = args.routing_path === "internal" || args.routing_path === "external" ? args.routing_path : undefined;
       const regions = regionsArg(args.regions);
-      const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions });
+      const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions, dedupe: true });
+      // A retry or a second agent declaring the same title moments later gets
+      // the incident that already exists (#147).
+      if (result.duplicate) {
+        return {
+          incident_id: result.incidentId,
+          already_declared: true,
+          note: `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}; no new incident was opened.`,
+        };
+      }
       await recordAudit(env, {
         actor: `mcp:${agentName}`, action: "incident.declare", target_type: "incident",
         target_id: result.incidentId, source: "mcp", detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions },
