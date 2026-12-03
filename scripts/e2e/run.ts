@@ -2,7 +2,9 @@
 //
 //   node scripts/e2e/run.ts                 # all scenarios
 //   node scripts/e2e/run.ts --only sev1-lifecycle,slash-update
-//   node scripts/e2e/run.ts --purge         # purge drill incidents afterwards
+//   node scripts/e2e/run.ts --purge         # purge ALL drill incidents afterwards, failed ones too
+//   node scripts/e2e/run.ts --keep          # keep this run's incidents (by default a passing
+//                                           # scenario's incidents are purged when the run ends)
 //   node scripts/e2e/run.ts --purge-before  # purge earlier drills first (nightly: keeps tonight's for inspection)
 //   node scripts/e2e/run.ts --retry         # retry a failure once; a pass on retry is "flaky"
 //
@@ -106,8 +108,20 @@ async function main() {
     console.log(result.ok ? verdict(result) : `FAIL: ${result.error}`);
   }
 
+  // Clean up after ourselves: a passing scenario's drills (and their Slack
+  // channels) go now. A failing scenario's stay for whoever reads the report;
+  // the next nightly run's --purge-before clears them.
   if (process.argv.includes("--purge")) {
     console.log("purge:", JSON.stringify(await purgeDrills(cfg)));
+  } else if (!process.argv.includes("--keep")) {
+    const ids = results.filter((r) => r.ok).flatMap((r) => r.incidents.map((i) => i.id));
+    if (ids.length) {
+      try {
+        console.log("cleanup:", JSON.stringify(await purgeDrills(cfg, ids)));
+      } catch (e) {
+        console.log(`cleanup failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   }
 
   mkdirSync(cfg.reportDir, { recursive: true });

@@ -78,10 +78,12 @@ export async function getIncident(cfg: E2EConfig, id: string): Promise<PracticeI
   return (await res.json()) as PracticeIncident;
 }
 
-export async function purgeDrills(cfg: E2EConfig): Promise<unknown> {
+/** Purge drill incidents: all of them, or only `ids`. */
+export async function purgeDrills(cfg: E2EConfig, ids?: string[]): Promise<unknown> {
   const res = await fetch(`${cfg.baseUrl}/api/practice/drills/purge`, {
     method: "POST",
-    headers: { authorization: `Bearer ${cfg.practiceToken}` },
+    headers: { authorization: `Bearer ${cfg.practiceToken}`, "content-type": "application/json" },
+    body: JSON.stringify(ids ? { ids } : {}),
   });
   if (!res.ok) throw new Error(`purge drills: HTTP ${res.status}`);
   return res.json();

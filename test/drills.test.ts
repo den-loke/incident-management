@@ -122,6 +122,27 @@ describe("purge", () => {
     await env.DB.prepare("DELETE FROM oncall_alerts WHERE id = ?").bind(alertId).run();
   });
 
+  it("the purge route can be narrowed to specific drills", async () => {
+    const keep = "inc_drilltest_keep";
+    const drop = "inc_drilltest_drop";
+    await seed(keep, true);
+    await seed(drop, true);
+    const res = await SELF.fetch("https://x/api/practice/drills/purge", {
+      method: "POST",
+      headers: { authorization: "Bearer e2e-practice-token", "content-type": "application/json" },
+      body: JSON.stringify({ ids: [drop, REAL] }),
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { incidents: number }).incidents).toBe(1);
+    expect(await env.DB.prepare("SELECT id FROM incidents WHERE id = ?").bind(drop).first()).toBeNull();
+    expect(await env.DB.prepare("SELECT id FROM incidents WHERE id = ?").bind(keep).first()).not.toBeNull();
+    await cleanup([keep]);
+  });
+
+  it("treats [TEST] names as drills too", () => {
+    expect(isDrillName("[TEST] Mock incident")).toBe(true);
+  });
+
   it("the purge route needs the practice token", async () => {
     const res = await SELF.fetch("https://x/api/practice/drills/purge", { method: "POST" });
     expect(res.status).toBe(401);

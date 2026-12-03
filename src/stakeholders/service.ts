@@ -86,6 +86,8 @@ async function recentIncidents(
       "c.channel AS channel " +
       "FROM incidents i " +
       "LEFT JOIN incident_channels c ON c.incident_id = i.id " +
+      // Drills (E2E/practice) never show on anyone's Home tab.
+      "WHERE i.is_drill = 0 " +
       "ORDER BY i.created_at DESC LIMIT ?",
     [limit],
   );
