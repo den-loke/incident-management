@@ -22,6 +22,8 @@ const ACTION_LABEL: Record<string, string> = {
   "incident.jira.create": "Created Jira issue",
   "incident.jira.link": "Linked Jira issue",
   "suggestion.accept": "Accepted a suggestion",
+  "statuspage.publish": "Published to Statuspage",
+  "ask.query": "Asked a question",
   "suggestion.reject": "Rejected a suggestion",
   "stakeholder.opt_in": "Opted in as stakeholder",
   "stakeholder.opt_out": "Opted out as stakeholder",
