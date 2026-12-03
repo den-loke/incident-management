@@ -248,8 +248,52 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === channelId && p.text.length > 0)).toBe(true);
   });
 
-  it("@bot in an UNMAPPED channel is ignored", async () => {
+  it("@bot command in an UNMAPPED channel says it isn't an incident channel and changes nothing (#148)", async () => {
+    slack.posted.length = 0;
     const res = await routeSlackEvent(mention("C_RANDOM", "<@U_BOT> update please"), env as any);
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === "C_RANDOM");
+    expect(reply?.text).toContain("<@U_DEN>");
+    expect(reply?.text).toContain("isn't an incident channel");
+  });
+
+  it("@bot set severity naming an incident from an UNMAPPED channel points at its channel, no change (#148)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV wrong channel");
+    const before = await new D1Db(env.DB).get<{ severity: string }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> set ${incidentId} severity to sev1`), env as any);
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+    expect(reply?.text).toContain(`<#${channelId}>`);
+    expect(reply?.text).toContain("didn't change anything");
+    const after = await new D1Db(env.DB).get<{ severity: string }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+    expect(after?.severity).toBe(before?.severity);
+  });
+
+  it("@bot question about a known incident from an UNMAPPED channel is answered (#148)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV status from afar");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> what's the status of ${incidentId.toLowerCase()}?`, "U_SUP"), env as any);
+    expect(res).toMatchObject({ action: "answered", incidentId });
+    const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+    expect(reply?.text).toContain("<@U_SUP>");
+    expect(reply?.text).toContain(`<#${channelId}>`);
+    expect(slack.posted.some((p) => p.channel === channelId)).toBe(false);
+  });
+
+  it("@bot naming an unknown incident from an UNMAPPED channel says so (#148)", async () => {
+    slack.posted.length = 0;
+    await routeSlackEvent(mention("C_DECLARE", "<@U_BOT> what's the status of INC-999999?"), env as any);
+    expect(slack.posted.find((p) => p.channel === "C_DECLARE")?.text).toContain("can't find INC-999999");
+  });
+
+  it("a plain message in an UNMAPPED channel stays ignored", async () => {
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      { type: "event_callback", event: { type: "message", channel: "C_RANDOM", user: "U_DEN", text: "update please" } } as Parameters<typeof routeSlackEvent>[0],
+      env as any,
+    );
     expect(res.action).toBe("ignored");
+    expect(slack.posted).toHaveLength(0);
   });
 });
