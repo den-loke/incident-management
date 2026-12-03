@@ -62,15 +62,23 @@ function decodeJwtPayload(idToken: string): Record<string, unknown> | null {
 
 const NEXT_COOKIE = "oidc_next";
 
+/** First path segments that are endpoints, not app pages. */
+const NON_PAGE_PREFIXES = new Set(["api", "auth", "slack", "mcp", "health"]);
+
 /**
  * A safe post-login destination: a same-origin absolute path only. Rejects
  * protocol-relative ("//evil"), backslash tricks ("/\\evil") and anything not
  * starting with "/", so `next` can never become an open redirect.
  */
 export function safeNext(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
+  // Backslashes anywhere: some browsers treat "\\" as "/", so "/\\evil" can become "//evil".
+  if (next.includes("\\")) return "/";
   // Control chars (tab/CR/LF) are stripped by browsers, so "/\t/evil" would become "//evil".
   if (/[\x00-\x1f\x7f]/.test(next) || next.length > 512) return "/";
+  // Only app pages: never bounce a fresh sign-in onto an API, auth, Slack or MCP endpoint.
+  const firstSegment = next.slice(1).split(/[/?#]/, 1)[0].toLowerCase();
+  if (NON_PAGE_PREFIXES.has(firstSegment)) return "/";
   return next;
 }
 
