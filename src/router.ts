@@ -45,7 +45,8 @@ export function buildRouterSlack(env: Env): SlackClient {
  *    incident: the DO posts a final update, marks status `resolved`, and stops
  *    its alarm loop. Any trailing text becomes the resolution note.
  *  - Any other message event is routed to the DO that owns its channel (looked
- *    up in `incident_channels`); unmapped channels are ignored.
+ *    up in `incident_channels`); unmapped channels are ignored, except that an
+ *    @-mention there gets a short "not an incident channel" reply (#148).
  *
  * Kept separate from index.ts so the classify + dispatch logic is unit-testable
  * and the HTTP handler stays thin. See docs/ARCHITECTURE.md §2 & §4.
@@ -182,7 +183,13 @@ export async function routeSlackEvent(
     "SELECT do_id, incident_id FROM incident_channels WHERE channel = ?",
     [event.channel],
   );
-  if (!row) return { action: "ignored" };
+  if (!row) {
+    // A mention in a channel that isn't an incident channel (e.g. the shared
+    // declare channel): say so instead of staying silent, which reads as
+    // success under pressure (#148). Plain messages there stay ignored.
+    if (event.type === "app_mention") return replyOutsideIncident(env, db, event);
+    return { action: "ignored" };
+  }
 
   const stub = env.INCIDENT.get(env.INCIDENT.idFromName(row.do_id));
 
@@ -290,4 +297,43 @@ export async function routeSlackEvent(
     incidentId: row.incident_id,
     channelId: event.channel,
   };
+}
+
+/** The first incident id named in the text ("INC-43", "inc 43", "#inc-43"), normalised. */
+export function mentionedIncidentId(text: string): string | undefined {
+  const m = text.match(/\binc[\s_-]?(\d+)\b/i);
+  return m ? `INC-${Number(m[1])}` : undefined;
+}
+
+/**
+ * Reply to an @-mention outside any incident channel (#148). Never mutates an
+ * incident from here: a command is pointed at the incident's own channel. A
+ * question that names a known incident ("what's the status of INC-43?") is
+ * answered from that incident's record, with a pointer to its channel.
+ */
+async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Promise<RouteResult> {
+  const channel = event.channel as string;
+  const who = `<@${event.user ?? "there"}>`;
+  const text = event.text ?? "";
+  const incidentId = mentionedIncidentId(text);
+  const target = incidentId
+    ? await db.get<{ channel: string }>(
+        "SELECT channel FROM incident_channels WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1",
+        [incidentId],
+      )
+    : null;
+  let reply: string;
+  if (incidentId && target && isQuestion(text)) {
+    const { stripMention } = await import("./incidents/intent");
+    const answer = await answerMention(env, incidentId, stripMention(text) || "what's the status?");
+    reply = `${who} ${answer}\n_For commands, use <#${target.channel}>._`;
+  } else if (incidentId && target) {
+    reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands for ${incidentId} in <#${target.channel}>.`;
+  } else if (incidentId) {
+    reply = `${who} I can't find ${incidentId}. Check the id, or run commands in the incident's own channel.`;
+  } else {
+    reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one by posting \`declare <what's wrong>\`.`;
+  }
+  await buildRouterSlack(env).postMessage(channel, reply).catch(() => {});
+  return { action: "answered", incidentId: target ? incidentId : undefined, channelId: channel, intent: "outside-incident" };
 }
