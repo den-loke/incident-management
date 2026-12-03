@@ -40,7 +40,7 @@ describe("MCP connector (/mcp)", () => {
     expect(typeof body.result.protocolVersion).toBe("string");
   });
 
-  it("tools/list includes incident raising but no resolve or close actions", async () => {
+  it("tools/list includes live-response actions but no resolve or close actions", async () => {
     const res = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     const body = (await res.json()) as { result: { tools: { name: string }[] } };
     const names = body.result.tools.map((t) => t.name).sort();
@@ -52,7 +52,10 @@ describe("MCP connector (/mcp)", () => {
       "get_report",
       "list_follow_ups",
       "list_incidents",
+      "post_update",
       "raise_incident",
+      "set_severity",
+      "set_status",
     ]);
     expect(names.some((name) => /resolve|close/i.test(name))).toBe(false);
   });

@@ -123,7 +123,6 @@ export class OpenAiIntentClassifier implements IntentClassifier {
         headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
-          temperature: 0,
           response_format: { type: "json_object" },
           messages: [
             {
@@ -211,7 +210,7 @@ export async function applyIntent(
     case "severity": {
       if (!intent.severity) return { applied: "unknown" };
       const { setSeverity } = await import("./severity");
-      await setSeverity(env, incidentId, intent.severity);
+      await setSeverity(env, incidentId, intent.severity, userId);
       return { applied: "severity" };
     }
     case "escalate": {

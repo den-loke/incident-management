@@ -239,6 +239,25 @@ export async function ackAlertByProviderSid(
 }
 
 /**
+ * Slack ack via a ✅ reaction on a page message: the page's message ts is stored
+ * as the Slack row's provider_sid, so the reaction correlates back to its alert.
+ * Same terminal effect as the Ack button.
+ */
+export async function ackAlertBySlackMessage(
+  env: Env,
+  messageTs: string,
+  userId: string,
+): Promise<AckOutcome & { alertId?: string }> {
+  const row = await new D1Db(env.DB).get<{ alert_id: string }>(
+    "SELECT alert_id FROM oncall_escalations WHERE channel = 'slack' AND provider_sid = ? LIMIT 1",
+    [messageTs],
+  );
+  if (!row) return { result: "ignored", reason: "no_open_escalation" };
+  const out = await ackAlert(env, row.alert_id, userId);
+  return { ...out, alertId: row.alert_id };
+}
+
+/**
  * Phone ack via Twilio SMS (reply Y/ACK): match the sender's E.164 number to a
  * responder, find their most recent firing alert paged to them, and ack it.
  */

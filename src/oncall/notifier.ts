@@ -79,7 +79,7 @@ export type PageChannel = "slack" | "sms" | "voice";
 
 export interface PageResult {
   channel: PageChannel;
-  provider_sid?: string; // Twilio SID (slice 4); undefined for Slack.
+  provider_sid?: string; // Twilio SID (slice 4); for Slack, the page message ts (lets a ✅ reaction ack).
   /** false when the send threw — recorded as delivery_status 'failed'. */
   ok: boolean;
 }
@@ -152,7 +152,7 @@ export async function pageViaSlack(
   } catch {
     /* non-fatal */
   }
-  return { channel: "slack", ok: true };
+  return { channel: "slack", ok: true, provider_sid: ts };
 }
 
 /** SMS body for a page — short, with the ack instruction. */

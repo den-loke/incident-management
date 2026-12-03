@@ -20,7 +20,7 @@ import { requestResolve, confirmResolve } from "./incidents/jointResolve";
 import { setSeverity } from "./incidents/severity";
 import { buildDecisionFlow } from "./incidents/decisionFlow";
 import { createJiraForIncident, linkExistingJira } from "./incidents/externalLinks";
-import { recordAudit, listAudit } from "./audit/log";
+import { recordAudit, listAudit, auditSlack } from "./audit/log";
 import {
   INCIDENT_STATUSES,
   isIncidentSeverity,
@@ -44,7 +44,7 @@ import { resolveNames } from "./slack/directory";
 import { dispatchMcp, readMcpBearer } from "./mcp/server";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "./mcp/agentTokens";
 import { handlePracticeRequest } from "./practice/api";
-import { ackAlert, promoteAlertToIncident } from "./oncall/escalation";
+import { ackAlert, ackAlertBySlackMessage, promoteAlertToIncident } from "./oncall/escalation";
 import { routeNewAlert } from "./oncall/routing";
 import { setOverride } from "./oncall/rotation";
 import { addResponder, updateResponder, removeResponder, reorderResponders, syncRosterFromEngineering } from "./oncall/roster";
@@ -55,7 +55,7 @@ import {
 } from "./maintenance/service";
 import { buildOncallSection } from "./oncall/webApi";
 import { handleTwilioSms, handleTwilioVoice } from "./oncall/twilioWebhook";
-import { applyReaction } from "./incidents/suggestions";
+import { ACCEPT_EMOJI, applyReaction } from "./incidents/suggestions";
 
 export { Incident } from "./incident";
 export { IncidentCounter } from "./counter";
@@ -176,7 +176,18 @@ async function handleSlackEvents(
     // Ignore our own bot's reactions (it seeds ✅/❌ on its suggestions).
     const ourBotUsers = (envelope.authorizations ?? []).map((a) => a.user_id);
     if (channel && ts && ev.user && ev.reaction && !ourBotUsers.includes(ev.user)) {
-      ctx.waitUntil(applyReaction(env, channel, ts, ev.reaction, ev.user));
+      const user = ev.user;
+      const reaction = ev.reaction;
+      ctx.waitUntil(
+        applyReaction(env, channel, ts, reaction, user).then(async (out) => {
+          // Not an app suggestion: a ✅ on an on-call page acks its alert.
+          if (out.result !== "ignored" || out.reason !== "not_a_suggestion" || !ACCEPT_EMOJI.has(reaction)) return;
+          const ack = await ackAlertBySlackMessage(env, ts, user);
+          if (ack.result === "acked" && ack.alertId) {
+            await auditSlack(env, user, "alert.ack", { type: "alert", id: ack.alertId }, { via: "reaction" });
+          }
+        }),
+      );
     }
     return json({ ok: true });
   }
@@ -581,7 +592,7 @@ export default {
       if (!isIncidentSeverity(body?.severity)) {
         return json({ error: "invalid_severity" }, 400);
       }
-      const ok = await setSeverity(env, decodeURIComponent(severityMatch[1]), body.severity);
+      const ok = await setSeverity(env, decodeURIComponent(severityMatch[1]), body.severity, session.user_id);
       if (ok) {
         await recordAudit(env, {
           actor: `web:${session.user_id}`,

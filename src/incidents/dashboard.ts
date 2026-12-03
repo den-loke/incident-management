@@ -239,3 +239,18 @@ export async function refreshDashboard(env: Env, incidentId: string): Promise<vo
     /* non-fatal: the card is a mirror; the source of truth already changed */
   }
 }
+
+/**
+ * Post a one-line notice in the incident's channel (e.g. a severity change), so
+ * people reading the channel see the change and not only the pinned card.
+ * Best-effort, like refreshDashboard.
+ */
+export async function announceInChannel(env: Env, incidentId: string, text: string): Promise<void> {
+  try {
+    const loc = await channelAndTs(env, incidentId);
+    if (!loc) return;
+    await buildSlack(env).postMessage(loc.channel, text);
+  } catch {
+    /* non-fatal */
+  }
+}
