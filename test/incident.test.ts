@@ -124,7 +124,8 @@ describe("Incident DO lifecycle", () => {
     // opening update + the alarm-generated update
     expect(updatesAfterAlarm.results.length).toBeGreaterThanOrEqual(2);
     const alarmUpdate = updatesAfterAlarm.results.at(-1)!;
-    expect(alarmUpdate.status).toBe("monitoring");
+    // A summary keeps the current status; it doesn't claim mitigation.
+    expect(alarmUpdate.status).toBe("investigating");
     expect(summarizer.calls.length).toBe(1); // OpenAI was consulted once
 
     // It was posted to the incident channel.
@@ -167,6 +168,45 @@ describe("Incident DO lifecycle", () => {
       .bind(incidentId)
       .first<{ n: number }>();
     expect(finalUpdates?.n).toBe(updatesAfterAlarm.results.length + 1); // +1 = the resolve update only
+  });
+
+  it("alarm survives a model error, keeps the status, and stops once D1 says resolved", async () => {
+    const incidentId = "inc_test_alarm_err";
+    const stub = stubFor(incidentId);
+    const { channelId } = (await (
+      await stub.fetch(command({ cmd: "declare", name: "Model error", id: incidentId }))
+    ).json()) as { channelId: string };
+    await env.DB.prepare("UPDATE incidents SET status = 'identified' WHERE id = ?").bind(incidentId).run();
+    slack.seedMessage(channelId, "U_ONCALL", "Found it");
+
+    const count = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?").bind(incidentId).first<{ n: number }>())!.n;
+    const base = await count();
+
+    // The model rejects the call: no update, but the loop stays armed.
+    vi.spyOn(summarizer, "summarize").mockRejectedValueOnce(new Error("openai failed: bad param"));
+    await runInDurableObject(stub, async (instance, state) => {
+      await instance.alarm?.();
+      expect(await state.storage.getAlarm()).not.toBeNull();
+    });
+    expect(await count()).toBe(base);
+
+    // Next tick works and keeps 'identified' (not forced to monitoring).
+    await runInDurableObject(stub, async (instance) => {
+      await instance.alarm?.();
+    });
+    const row = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string }>();
+    expect(row?.status).toBe("identified");
+    expect(await count()).toBe(base + 1);
+
+    // Resolved outside the DO (e.g. the joint-resolve service): the loop stops.
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    slack.seedMessage(channelId, "U_ONCALL", "late chatter");
+    await runInDurableObject(stub, async (instance, state) => {
+      await state.storage.setAlarm(Date.now() + 60_000);
+      await instance.alarm?.();
+    });
+    expect(await count()).toBe(base + 1);
   });
 
   it("declare is idempotent (a DO declares once)", async () => {

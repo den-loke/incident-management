@@ -330,7 +330,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
     case SEVERITY_MODAL_CALLBACK: {
       const sev = val(sub, SEV_SELECT_BLOCK, SEV_SELECT_ACTION)?.selected_option?.value;
       if ((INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")) {
-        await setSeverity(env, incidentId, sev as IncidentSeverity);
+        await setSeverity(env, incidentId, sev as IncidentSeverity, userId);
         await auditSlack(env, userId, "incident.severity.set", { type: "incident", id: incidentId }, { severity: sev });
       }
       return true;

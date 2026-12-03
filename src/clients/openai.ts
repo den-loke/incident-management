@@ -68,7 +68,6 @@ export class OpenAiSummarizer implements Summarizer {
       },
       body: JSON.stringify({
         model: this.model,
-        temperature: 0,
         messages: [
           {
             role: "system",
@@ -112,7 +111,6 @@ export class OpenAiSummarizer implements Summarizer {
       },
       body: JSON.stringify({
         model: this.model,
-        temperature: 0,
         response_format: { type: "json_object" },
         messages: [
           {

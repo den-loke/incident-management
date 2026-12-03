@@ -137,7 +137,6 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
         headers: { authorization: `Bearer ${this.apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
-          temperature: 0,
           messages: [
             {
               role: "system",

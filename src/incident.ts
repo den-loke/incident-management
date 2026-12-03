@@ -293,8 +293,10 @@ export class Incident implements DurableObject {
     const messages = await slack.history(channelId);
     const body = await this.buildSummarizer().summarize(incidentName, messages);
 
-    await this.buildSink().appendIncidentUpdate(incidentId, body, "monitoring");
-    await this.state.storage.put(KEY.status, "monitoring");
+    // A summary reports progress; it never changes the lifecycle status.
+    const status = await this.currentStatus(incidentId);
+    await this.buildSink().appendIncidentUpdate(incidentId, body, status);
+    await this.state.storage.put(KEY.status, status);
     await this.state.storage.put(KEY.lastMessageCount, messages.length);
     await this.postAndRecord(slack, incidentId, channelId, body);
     return { ok: true };
@@ -321,6 +323,13 @@ export class Incident implements DurableObject {
       return;
     }
 
+    // D1 is the source of truth: an incident resolved outside this DO stops the loop too.
+    const current = await this.currentStatus(incidentId);
+    if (current === "resolved") {
+      await this.state.storage.put(KEY.status, "resolved");
+      return;
+    }
+
     const slack = this.buildSlack();
     const messages = await slack.history(channelId);
 
@@ -330,21 +339,43 @@ export class Incident implements DurableObject {
       (await this.state.storage.get<number>(KEY.lastMessageCount)) ?? 0;
     if (messages.length > lastCount) {
       const summarizer = this.buildSummarizer();
-      const body = await summarizer.summarize(incidentName, messages);
+      let body: string | null = null;
+      try {
+        body = await summarizer.summarize(incidentName, messages);
+      } catch (e) {
+        // A model error must not kill the loop (a throwing alarm is retried a
+        // few times, then dropped for good). Skip this tick and try again next.
+        console.error("auto-summary failed", incidentId, e instanceof Error ? e.message : e);
+      }
+      if (body !== null) {
+        // Keep the current status: an auto-summary is not a mitigation signal.
+        const sink = this.buildSink();
+        await sink.appendIncidentUpdate(incidentId, body, current);
+        await this.postAndRecord(slack, incidentId, channelId, body);
+        await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
+          status: current,
+        });
 
-      const sink = this.buildSink();
-      await sink.appendIncidentUpdate(incidentId, body, "monitoring");
-      await this.postAndRecord(slack, incidentId, channelId, body);
-      await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
-        status: "monitoring",
-      });
-
-      await this.state.storage.put(KEY.status, "monitoring");
-      await this.state.storage.put(KEY.lastMessageCount, messages.length);
+        await this.state.storage.put(KEY.status, current);
+        await this.state.storage.put(KEY.lastMessageCount, messages.length);
+      }
     }
 
     // Reschedule while the incident remains open.
     await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
+  }
+
+  /**
+   * The incident's status as D1 (the source of truth) has it. Status can change
+   * outside this DO (web UI, MCP, severity/joint-resolve services), so the DO's
+   * own copy may be stale.
+   */
+  private async currentStatus(incidentId: string): Promise<IncidentStatus> {
+    const row = await new D1Db(this.env.DB).get<{ status: IncidentStatus }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    return row?.status ?? (await this.state.storage.get<IncidentStatus>(KEY.status)) ?? "investigating";
   }
 
   private async requireIncidentId(): Promise<string> {
