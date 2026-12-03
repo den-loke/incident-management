@@ -209,6 +209,34 @@ describe("Incident DO lifecycle", () => {
     expect(await count()).toBe(base + 1);
   });
 
+  it("alarm summarizes only new human activity, never its own posts", async () => {
+    const incidentId = "inc_test_no_echo";
+    const stub = stubFor(incidentId);
+    const { channelId } = (await (
+      await stub.fetch(command({ cmd: "declare", name: "No echo", id: incidentId }))
+    ).json()) as { channelId: string };
+    const tick = () => runInDurableObject(stub, async (instance) => { await instance.alarm?.(); });
+
+    slack.seedMessage(channelId, "U_ONCALL", "Rolling back");
+    await tick();
+    expect(summarizer.calls).toHaveLength(1);
+
+    // Our own summary is now the newest message: no new summary (tick 2 learns our bot user).
+    await tick();
+    await tick();
+    expect(summarizer.calls).toHaveLength(1);
+
+    // Another post by our bot (e.g. a reminder) is not activity either.
+    await slack.postMessage(channelId, "reminder: post an update");
+    await tick();
+    expect(summarizer.calls).toHaveLength(1);
+
+    // A person speaking is.
+    slack.seedMessage(channelId, "U_ONCALL", "Rollback done");
+    await tick();
+    expect(summarizer.calls).toHaveLength(2);
+  });
+
   it("declare is idempotent (a DO declares once)", async () => {
     const incidentId = "inc_test_2";
     const stub = stubFor(incidentId);
