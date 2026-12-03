@@ -34,6 +34,12 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   status page. Statuspage.io remains the external mirror if/when its sink is built.
 
 ## Shipped
+- ✅ **Feature request board** — #164. Upvoty-style board at `/requests`: anyone
+  signed in submits a request, sees everyone's and upvotes once each (toggle);
+  sort by votes or newest, filter by status. Fixed statuses (open, planned,
+  in progress, done, declined) set by Engineering only; the author gets a Slack
+  DM on change. `/incident request <idea>` adds one from Slack. Behind Slack
+  sign-in like every page (not public to the internet). Migration `0027`.
 - ✅ **Drill incidents (practice / E2E)** — `is_drill` on incidents (migration `0024`).
   Practice-API declares and names starting `[E2E]`/`[DRILL]` are drills: they run
   through the real engine but are excluded from Insights, reports/CSV, history and

@@ -9,6 +9,7 @@ import {
   Siren,
   Users,
   Search,
+  Lightbulb,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -21,7 +22,7 @@ import type { Viewer } from "@/types";
 export interface NavItem {
   path: string;
   label: string;
-  group: "Respond" | "Learn" | "Set up";
+  group: "Respond" | "Learn" | "Set up" | "Feedback";
   icon: LucideIcon;
 }
 
@@ -37,9 +38,10 @@ export const NAV: NavItem[] = [
   { path: "/teams", label: "Teams", group: "Set up", icon: Users },
   { path: "/audit", label: "Audit log", group: "Set up", icon: ScrollText },
   { path: "/mcp-agents", label: "MCP agents", group: "Set up", icon: Bot },
+  { path: "/requests", label: "Feature requests", group: "Feedback", icon: Lightbulb },
 ];
 
-const GROUPS: NavItem["group"][] = ["Respond", "Learn", "Set up"];
+const GROUPS: NavItem["group"][] = ["Respond", "Learn", "Set up", "Feedback"];
 
 /** True when `nav` should be highlighted for the current `path`. */
 function isActive(path: string, nav: string): boolean {
