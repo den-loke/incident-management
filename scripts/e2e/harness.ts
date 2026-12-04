@@ -20,7 +20,7 @@ export interface ScenarioResult {
   error?: string;
   /** Failed on the first attempt and passed on the retry (--retry). */
   flaky?: boolean;
-  /** The first attempt's error when the scenario was retried. */
+  /** The first attempt's error when the scenario was retried (kept whether or not the retry passed). */
   first_error?: string;
 }
 
@@ -53,6 +53,16 @@ export { sleep, waitFor };
 export async function botMessages(ctx: Ctx, channel: string, oldest?: string): Promise<SlackMessage[]> {
   const msgs = await ctx.actors.manager.history(channel, oldest, 100);
   return msgs.filter((m) => m.bot_id || m.user === ctx.botUserId);
+}
+
+/**
+ * Bot answers to the message `ts`: threaded replies under it (answers are threaded)
+ * plus any top-level bot message posted after it, so either shape is found.
+ */
+export async function botAnswers(ctx: Ctx, channel: string, ts: string): Promise<SlackMessage[]> {
+  const isBot = (m: SlackMessage) => Boolean(m.bot_id) || m.user === ctx.botUserId;
+  const [threaded, topLevel] = await Promise.all([ctx.actors.manager.replies(channel, ts), botMessages(ctx, channel, ts)]);
+  return [...threaded.filter(isBot), ...topLevel];
 }
 
 /**

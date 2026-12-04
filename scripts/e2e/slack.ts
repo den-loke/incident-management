@@ -63,6 +63,11 @@ export class SlackActor {
     const r = await slackForm<{ messages: SlackMessage[] }>(this.token, "conversations.history", params);
     return r.messages;
   }
+  /** Replies in the thread under `ts`, oldest first (conversations.history never returns these). */
+  async replies(channel: string, ts: string, limit = 50): Promise<SlackMessage[]> {
+    const r = await slackForm<{ messages: SlackMessage[] }>(this.token, "conversations.replies", { channel, ts, limit: String(limit) });
+    return r.messages.filter((m) => m.ts !== ts);
+  }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -44,6 +44,7 @@ export function failureBody(report: Report, r: ScenarioResult, reportUrl?: strin
     `**Expected:** ${failed ? `"${failed.name}" succeeds` : "the scenario runs"}`,
     `**Actual:** ${(failed?.detail ?? r.error ?? "unknown").slice(0, 1500)}`,
     ...(report.retried ? ["", "Failed again on an immediate retry, so it isn't flaky."] : []),
+    ...(r.first_error && r.first_error !== (failed?.detail ?? r.error) ? [`First attempt failed differently: ${r.first_error.slice(0, 1500)}`] : []),
   ];
   if (r.incidents.length) {
     lines.push("", "**Incidents**");

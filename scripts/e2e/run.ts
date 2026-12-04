@@ -53,7 +53,7 @@ function renderReport(runId: string, baseUrl: string, teamId: string, results: S
   ];
   for (const r of results) {
     lines.push(`## ${r.id}: ${verdict(r)}`, "");
-    if (r.flaky) lines.push(`- First attempt failed: ${r.first_error}`, "- Retry:");
+    if (r.first_error) lines.push(`- First attempt failed: ${r.first_error}`, "- Retry:");
     for (const s of r.steps) {
       lines.push(`- ${s.ok ? "✓" : "✗"} ${s.name} (${(s.ms / 1000).toFixed(1)}s)${s.detail ? `: ${s.detail}` : ""}`);
     }
@@ -77,10 +77,13 @@ async function main() {
   }
   let teamId = "";
 
-  const attempt = async (scenario: Scenario): Promise<ScenarioResult> => {
+  // `attemptRunId` names everything the scenario creates. A retry gets its own, so
+  // it isn't answered by the duplicate-declare guard (or an alert/ticket dedup key)
+  // from the first attempt, which would hide the real failure.
+  const attempt = async (scenario: Scenario, attemptRunId = runId): Promise<ScenarioResult> => {
     const result: ScenarioResult = { id: scenario.id, title: scenario.title, ok: false, steps: [], incidents: [] };
     try {
-      const ctx = await makeCtx(cfg, runId, result);
+      const ctx = await makeCtx(cfg, attemptRunId, result);
       teamId = ctx.teamId;
       await scenario.run(ctx);
       result.ok = true;
@@ -97,12 +100,10 @@ async function main() {
     if (!result.ok && retry) {
       process.stdout.write(`failed (${result.error}), retrying … `);
       const first = result;
-      result = await attempt(scenario);
+      result = await attempt(scenario, `${runId}-r2`);
       result.incidents = [...first.incidents, ...result.incidents];
-      if (result.ok) {
-        result.flaky = true;
-        result.first_error = first.error;
-      }
+      result.first_error = first.error;
+      if (result.ok) result.flaky = true;
     }
     results.push(result);
     console.log(result.ok ? verdict(result) : `FAIL: ${result.error}`);
