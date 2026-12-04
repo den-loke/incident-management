@@ -308,6 +308,9 @@ Detail on the real gaps:
   components to `under_maintenance` when the window starts and back to `operational` when
   it ends (idempotent, cron-driven — no live timer). Cancel restores components.
   Surfaced in `/api/status` + the web section. One fixed window shape, no recurrence builder.
+  Incidents that overlap a window, or start within an hour of one ending, show it on the
+  pinned Slack card and the web incident page, and the answerer and post-mortem draft get
+  it as context (#286, `src/maintenance/overlap.ts`).
 
 - **On-call roster management (engineering only).** *Small — mostly done.* **✅ SHIPPED.**
   The rotation + overrides already existed; this reframes the web **On-call** section as

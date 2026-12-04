@@ -106,7 +106,8 @@ export function maintenanceForIncident(
 /**
  * Every window that could matter to incidents declared at or after `earliest`
  * (one query; the per-incident filter is maintenanceForIncident). Timestamps
- * are stored as ISO strings, so they compare as text.
+ * are stored as ISO strings, so they compare as text. Newest first, so the cap
+ * drops the oldest windows when there are very many.
  */
 export async function loadMaintenanceRows(env: Env, earliest: string): Promise<MaintenanceWindowRow[]> {
   const t = Date.parse(earliest);
@@ -116,7 +117,7 @@ export async function loadMaintenanceRows(env: Env, earliest: string): Promise<M
     `SELECT id, title, components, regions, starts_at, ends_at, status
        FROM maintenance_windows
       WHERE status != 'cancelled' AND ends_at >= ?
-      ORDER BY starts_at
+      ORDER BY starts_at DESC
       LIMIT 200`,
     [cutoff],
   );
