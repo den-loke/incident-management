@@ -65,7 +65,7 @@ export async function buildPostIncidentFlow(
       key: "drafted",
       label: "Post-mortem drafted",
       state: done(drafted),
-      detail: drafted ? "Auto-drafted on resolve; editable in the web UI." : "Drafts on resolve.",
+      detail: drafted ? "Drafted; editable in the web UI. Resolving keeps what is already written." : "Drafts on resolve.",
     },
     {
       key: "action_items",

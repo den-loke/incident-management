@@ -87,6 +87,44 @@ describe("post-mortem API", () => {
     expect(pm.action_items.length).toBeGreaterThan(0);
   });
 
+  it("resolve keeps a draft written while the incident was open (#292)", async () => {
+    const c = await cookie();
+    const d = (await (await req("POST", "/api/incidents", c, { name: "Checkout 500s" })).json()) as { incidentId: string };
+    const id = d.incidentId;
+    const put = await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: "Hand-written summary",
+      impact: "",
+      root_cause: "Bad config push",
+      contributing_factors: "",
+      action_items: ["Add a config lint step", "review the incident timeline"],
+    });
+    const before = (await put.json()) as PostmortemWithItems;
+    const mine = before.action_items[0];
+    await req("POST", `/api/postmortem-action-items/${mine.id}`, c, { done: true });
+
+    const channel = await channelOf(id);
+    await requestResolve(env as any, id, channel, "U_ENG", "Fixed");
+    await confirmResolve(env as any, id, "U_SUPPORT");
+
+    const pm = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    // Written fields survive; empty ones are filled by the automatic draft.
+    expect(pm.summary).toBe("Hand-written summary");
+    expect(pm.root_cause).toBe("Bad config push");
+    expect(pm.impact).not.toBe("");
+    // The hand-written item keeps its id and progress; generated items are
+    // added after it, minus the one already present (case-insensitive).
+    expect(pm.action_items.find((a) => a.id === mine.id)).toMatchObject({ description: "Add a config lint step", done: true });
+    expect(pm.action_items.map((a) => a.description)).toEqual([
+      "Add a config lint step",
+      "review the incident timeline",
+      "Add a follow-up action",
+    ]);
+
+    // Regenerate stays the explicit way to overwrite.
+    const regen = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(regen.summary).toContain("Post-mortem draft");
+  });
+
   it("regenerates the draft on POST", async () => {
     const c = await cookie();
     const id = await declareAndResolve(c);

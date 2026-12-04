@@ -435,10 +435,11 @@ export async function resolveIncident(
 
   // Auto-draft a post-mortem from the (now complete) timeline. Best-effort: a
   // draft failure must never fail the resolve itself. Imported lazily to avoid
-  // a module cycle (service -> store -> sink types).
+  // a module cycle (service -> store -> sink types). A draft someone started
+  // while the incident was open is kept; only its gaps are filled (#292).
   try {
     const { generatePostmortemDraft } = await import("../postmortem/service");
-    await generatePostmortemDraft(env, incidentId);
+    await generatePostmortemDraft(env, incidentId, { keepExisting: true });
   } catch {
     /* non-fatal: the post-mortem can be generated later from the UI */
   }
