@@ -38,5 +38,12 @@ export interface PostmortemDraft {
   impact: string;
   root_cause: string;
   contributing_factors: string;
-  action_items: string[]; // descriptions
+  action_items: ActionItemInput[];
 }
+
+/**
+ * An action item in a saved draft: a bare description (the auto-draft), or
+ * `{id, description}` from an editor, so a reworded item keeps its identity
+ * and with it its owner, due date, done state, Jira key and nudge history.
+ */
+export type ActionItemInput = string | { id?: string; description: string };

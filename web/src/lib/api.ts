@@ -159,7 +159,8 @@ export interface PostmortemEdit {
   impact: string;
   root_cause: string;
   contributing_factors: string;
-  action_items: string[];
+  /** `id` is set for items that already exist, so rewording one keeps its owner, due date and progress. */
+  action_items: { id?: string; description: string }[];
 }
 
 async function getJson<T>(path: string): Promise<T | null> {

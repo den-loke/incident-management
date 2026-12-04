@@ -121,6 +121,16 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
+/** A post-mortem action item from a request body: a string, or {id?, description}. */
+function pmItem(v: unknown): { id?: string; description: string } | null {
+  if (typeof v === "string") return { description: v };
+  if (v && typeof v === "object" && typeof (v as { description?: unknown }).description === "string") {
+    const o = v as { id?: unknown; description: string };
+    return { id: typeof o.id === "string" ? o.id : undefined, description: o.description };
+  }
+  return null;
+}
+
 /** Look up the Slack channel that owns an incident (for posting panels). */
 async function incidentChannel(env: Env, incidentId: string): Promise<string | null> {
   const row = await new D1Db(env.DB).get<{ channel: string }>(
@@ -1052,7 +1062,7 @@ export default {
         if (
           fields.some((f) => typeof f === "string" && f.length > PM_FIELD_MAX) ||
           items.length > PM_ITEMS_MAX ||
-          items.some((x) => typeof x === "string" && x.length > PM_ITEM_MAX)
+          items.some((x) => (pmItem(x)?.description.length ?? 0) > PM_ITEM_MAX)
         ) {
           return json({ error: "too_long" }, 400);
         }
@@ -1061,9 +1071,8 @@ export default {
           impact: str(b?.impact),
           root_cause: str(b?.root_cause),
           contributing_factors: str(b?.contributing_factors),
-          action_items: Array.isArray(b?.action_items)
-            ? (b.action_items as unknown[]).filter((x): x is string => typeof x === "string")
-            : [],
+          // Strings, or {id, description} so a reworded item keeps its owner/due (#291).
+          action_items: items.map(pmItem).filter((x) => x !== null),
         });
         return json(pm);
       }

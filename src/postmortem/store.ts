@@ -20,6 +20,7 @@ function rowToItem(r: ActionItem & { done: number | boolean }): ActionItem {
 }
 
 interface PriorItem {
+  id: string;
   description: string;
   owner: string | null;
   owner_slack_id: string | null;
@@ -54,6 +55,9 @@ export class PostmortemStore {
    * Create the post-mortem for an incident if absent, or overwrite its draft
    * fields (used by the auto-draft on resolve, and by regenerate). Never
    * overwrites a published post-mortem. Replaces action items with the draft's.
+   * An item keeps its id, owner, due date, progress, Jira key and nudge history
+   * when the draft names it by id (the editor does, so rewording is safe, #291)
+   * or, failing that, when its description is unchanged (#275).
    */
   async saveDraft(
     incidentId: string,
@@ -64,7 +68,7 @@ export class PostmortemStore {
 
     const id = existing?.id ?? uid("pm");
     const now = nowIso();
-    const kept = new Map<string, PriorItem>();
+    let prior: PriorItem[] = [];
 
     if (existing) {
       await this.db.run(
@@ -72,13 +76,12 @@ export class PostmortemStore {
            contributing_factors = ?, updated_at = ? WHERE id = ?`,
         [draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, id],
       );
-      // Items are replaced wholesale; remember owner/due/progress by description
-      // so a text edit doesn't wipe them (#275).
-      const prior = await this.db.all<PriorItem>(
-        "SELECT description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at FROM postmortem_action_items WHERE postmortem_id = ?",
+      // Items are replaced wholesale; remember each one's state so an edit
+      // doesn't wipe it.
+      prior = await this.db.all<PriorItem>(
+        "SELECT id, description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at FROM postmortem_action_items WHERE postmortem_id = ?",
         [id],
       );
-      for (const p of prior) kept.set(p.description.trim(), p);
       await this.db.run(
         "DELETE FROM postmortem_action_items WHERE postmortem_id = ?",
         [id],
@@ -92,16 +95,33 @@ export class PostmortemStore {
       );
     }
 
-    for (const description of draft.action_items) {
-      if (!description.trim()) continue;
-      const k = kept.get(description.trim());
-      kept.delete(description.trim());
+    const wanted = draft.action_items
+      .map((a) => (typeof a === "string" ? { description: a } : a))
+      .map((a) => ({ id: a.id, description: a.description.trim() }))
+      .filter((a) => a.description);
+    // Pair by id first, so an id-less item with the same text can't take the
+    // state of an item the editor named explicitly; then by exact description.
+    const free = new Map(prior.map((p) => [p.id, p]));
+    const match: (PriorItem | undefined)[] = wanted.map((a) => {
+      const p = a.id ? free.get(a.id) : undefined;
+      if (p) free.delete(p.id);
+      return p;
+    });
+    wanted.forEach((a, i) => {
+      if (match[i]) return;
+      const p = [...free.values()].find((x) => x.description.trim() === a.description);
+      if (p) free.delete(p.id);
+      match[i] = p;
+    });
+
+    for (const [i, a] of wanted.entries()) {
+      const k = match[i];
       await this.db.run(
         `INSERT INTO postmortem_action_items
            (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          uid("ai"), id, description.trim(), k?.owner ?? null, k?.done ?? 0, now,
+          k?.id ?? uid("ai"), id, a.description, k?.owner ?? null, k?.done ?? 0, now,
           k?.owner_slack_id ?? null, k?.due_at ?? null, k?.jira_key ?? null,
           k?.nudge_count ?? 0, k?.last_nudged_at ?? null,
         ],
