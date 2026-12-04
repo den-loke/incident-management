@@ -25,6 +25,8 @@ export interface IncidentView extends Omit<Incident, "regions"> {
   regions: RegionId[];
   /** Affected status-page components (ids); [] = none marked. */
   components: string[];
+  /** Audit actor that declared it (web:U…, slack:U…, mcp:name, system:…), or null. */
+  declared_by: string | null;
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
@@ -107,7 +109,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
   if (incs.length === 0) return [];
   const ids = incs.map((i) => i.id);
   const ph = ids.map(() => "?").join(",");
-  const [updates, roles, pending, chans, links, messages] = await Promise.all([
+  const [updates, roles, pending, chans, links, messages, declares] = await Promise.all([
     db.all<IncidentUpdate & { incident_id: string }>(`SELECT * FROM incident_updates WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
     db.all<RoleAssignment & { incident_id: string }>(`SELECT * FROM incident_roles WHERE incident_id IN (${ph}) ORDER BY role`, ids),
     db.all<PendingResolution & { incident_id: string }>(
@@ -117,7 +119,13 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
     db.all<{ incident_id: string; channel: string }>(`SELECT incident_id, channel FROM incident_channels WHERE incident_id IN (${ph})`, ids),
     db.all<ExternalLink & { incident_id: string }>(`SELECT * FROM incident_external_links WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
     db.all<IncidentMessage & { incident_id: string }>(`SELECT * FROM incident_messages WHERE incident_id IN (${ph}) ORDER BY ts, created_at`, ids),
+    db.all<{ target_id: string; actor: string }>(
+      `SELECT target_id, actor FROM audit_log WHERE action = 'incident.declare' AND target_type = 'incident' AND target_id IN (${ph}) ORDER BY at DESC`,
+      ids,
+    ),
   ]);
+  const byDeclarer = new Map<string, string>();
+  for (const d of declares) byDeclarer.set(d.target_id, d.actor); // oldest wins (rows are newest-first)
   const byUpdates = groupBy(updates);
   const byRoles = groupBy(roles);
   const byLinks = groupBy(links);
@@ -131,6 +139,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       ...inc,
       regions: readRegions((inc as { regions?: string }).regions),
       components: readComponentIds((inc as { components?: string }).components),
+      declared_by: byDeclarer.get(inc.id) ?? null,
       updates: byUpdates.get(inc.id) ?? [],
       roles: byRoles.get(inc.id) ?? [],
       pending_resolution: p ? { requested_by: p.requested_by, requested_at: p.requested_at, note: p.note } : null,

@@ -94,12 +94,14 @@ function Target({ e, names }: { e: AuditEntry; names?: Record<string, string> })
  * Render the actor: "web:U123" / "slack:U123" → the person's name;
  * "system:<component>" → "System (component)"; anything else as-is.
  */
-function actorLabel(actor: string, names?: Record<string, string>): string {
+export function actorLabel(actor: string, names?: Record<string, string>): string {
   const m = actor.match(/^(?:web|slack):(.+)$/);
   if (m) return uname(m[1], names).replace(/^@/, "");
   if (actor === "system") return "System";
   const sys = actor.match(/^system:(.+)$/);
   if (sys) return `System (${sys[1]})`;
+  const mcp = actor.match(/^mcp:(.+)$/);
+  if (mcp) return `${mcp[1]} (agent)`;
   return uname(actor, names).replace(/^@/, "");
 }
 
