@@ -205,6 +205,13 @@ source is uniform, only the entry point differs.
   prompting a new declare. An ack rewrites the page to "Acked by @x" (Ack button gone),
   and a promotion rewrites it to link the incident (Create incident gone). A late Create incident click on a recovered, unpromoted alert gets an
   ephemeral "already recovered" hint instead of an incident.
+- **Attaching to an open incident** (#227): **Add to open incident** on the page lists
+  the open incidents; picking one links the alert to it (`incident_id` + `attached_by`),
+  acks it so the ladder stops, and posts a line in the incident channel and timeline.
+  From then on it behaves like a promoted alert (re-fires and recovery noted in the
+  incident, page says "Handled in"), worded "An alert attached to this incident".
+  An alert that was acked and recovered without any incident says "Acked by @x"
+  instead of "Declare an incident".
 - **Optional AI attribute extraction** (deferred, behind the existing `Summarizer`
   abstraction): later, derive a cleaner title/severity from a noisy payload. Not v1.
 

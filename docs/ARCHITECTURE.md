@@ -332,6 +332,12 @@ design and decisions in [`SPEC_ONCALL.md`](SPEC_ONCALL.md). **Shipped**, in slic
   alert via the existing `declareIncident` path and links it back, posting the incident
   channel link into the alert's paging channel. `/incident escalate <@user>` pages a
   specific person out-of-band. Never automatic (avoids an alert storm minting incidents).
+- **Attach an alert to an open incident** (#227, `src/oncall/attach.ts`) — the page's
+  **Add to open incident** button shows the open incidents as an ephemeral list (no
+  modal); a pick sets the same `oncall_alerts.incident_id` link a promotion does, plus
+  `attached_by` (migration 0039), acks the alert, and notes it in the incident channel
+  and timeline. Re-fires and recovery then follow the link like a promoted alert. Web:
+  `POST /api/oncall/alerts/:id/attach` with `{ incident_id }`.
 - **Web On-call section** — `GET /api/oncall` + a status-page section mirroring who's on
   now/next, the rotation, and open alerts with their escalation trail, plus Ack /
   Create-incident / Override buttons that hit the same functions as Slack.

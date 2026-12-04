@@ -38,6 +38,13 @@ export interface AlertRow {
   /** Genuine re-fires folded into this alert (duplicate deliveries excluded). #187 */
   refire_count?: number;
   last_fired_at?: string | null;
+  /** Who attached this alert to an already-open incident (#227). Null when unlinked or promoted. */
+  attached_by?: string | null;
+}
+
+/** "The alert that started this incident" or, for an attached one (#227), "An alert attached to this incident". */
+function alertRole(attached: boolean): string {
+  return attached ? "An alert attached to this incident" : "The alert that started this incident";
 }
 
 /**
@@ -93,9 +100,9 @@ async function openByDedup(
 async function openIncidentForKey(
   db: D1Db,
   dedupKey: string,
-): Promise<{ incident_id: string; channel: string | null } | null> {
-  return db.get<{ incident_id: string; channel: string | null }>(
-    `SELECT a.incident_id AS incident_id, c.channel AS channel
+): Promise<{ incident_id: string; channel: string | null; attached_by: string | null } | null> {
+  return db.get<{ incident_id: string; channel: string | null; attached_by: string | null }>(
+    `SELECT a.incident_id AS incident_id, c.channel AS channel, a.attached_by AS attached_by
        FROM oncall_alerts a
        JOIN incidents i ON i.id = a.incident_id
        LEFT JOIN incident_channels c ON c.incident_id = i.id
@@ -116,6 +123,7 @@ async function noteRefireInIncident(
   incidentId: string,
   input: AlertInput,
   dedupKey: string,
+  attached = false,
 ): Promise<boolean> {
   const inc = await db.get<{ channel: string | null }>(
     `SELECT c.channel AS channel FROM incidents i
@@ -129,7 +137,7 @@ async function noteRefireInIncident(
     await notifyIncidentOfAlert(
       env,
       inc.channel,
-      `:repeat: The alert that started this incident fired again: *${escapeMrkdwn(input.title)}*. Not paging on-call while this incident is open.`,
+      `:repeat: ${alertRole(attached)} fired again: *${escapeMrkdwn(input.title)}*. Not paging on-call while this incident is open.`,
     );
   }
   await auditSystem(env, input.source ?? "http", "alert.refire_linked", { type: "incident", id: incidentId }, { dedup_key: dedupKey });
@@ -229,13 +237,14 @@ export async function ingestAlert(
     const open = await openByDedup(db, dedupKey);
     if (open.length > 0) {
       const { outcome: folded, refired } = await foldInto(env, db, open[0]);
-      const promoted = open.find((a) => a.incident_id)?.incident_id;
+      const linkedAlert = open.find((a) => a.incident_id);
+      const promoted = linkedAlert?.incident_id;
       // A duplicate delivery is not news: no incident note, no page edit (#187).
       if (!refired) return folded;
       if (folded.result === "deduped") await refreshPage(env, db, folded.alert);
       // Still open but already promoted: the incident must hear about it (#183).
       if (promoted) {
-        const told = await noteRefireInIncident(env, db, promoted, input, dedupKey);
+        const told = await noteRefireInIncident(env, db, promoted, input, dedupKey, !!linkedAlert?.attached_by);
         if (told) return { result: "linked", incident_id: promoted };
       }
       return folded;
@@ -243,7 +252,7 @@ export async function ingestAlert(
 
     const linked = await openIncidentForKey(db, dedupKey);
     if (linked) {
-      await noteRefireInIncident(env, db, linked.incident_id, input, dedupKey);
+      await noteRefireInIncident(env, db, linked.incident_id, input, dedupKey, !!linked.attached_by);
       return { result: "linked", incident_id: linked.incident_id };
     }
   }
@@ -295,8 +304,10 @@ async function announceRecovery(env: Env, db: D1Db, closed: AlertRow[]): Promise
   const told = new Set<string>();
   for (const a of closed) {
     await markAlertMessagesRecovered(env, a, at);
-    if (!a.incident_id || told.has(a.incident_id)) continue;
-    told.add(a.incident_id);
+    // One note per incident and alert: several alerts can share an incident (#227).
+    const toldKey = `${a.incident_id}|${a.attached_by ? a.id : ""}`;
+    if (!a.incident_id || told.has(toldKey)) continue;
+    told.add(toldKey);
     const inc = await db.get<{ channel: string | null }>(
       `SELECT c.channel AS channel FROM incidents i
          LEFT JOIN incident_channels c ON c.incident_id = i.id
@@ -307,7 +318,7 @@ async function announceRecovery(env: Env, db: D1Db, closed: AlertRow[]): Promise
       await notifyIncidentOfAlert(
         env,
         inc.channel,
-        `:white_check_mark: The alert that started this incident recovered: *${escapeMrkdwn(a.title)}*. The incident stays open until you resolve it.`,
+        `:white_check_mark: ${alertRole(!!a.attached_by)} recovered: *${escapeMrkdwn(a.title)}*. The incident stays open until you resolve it.`,
       );
     }
   }

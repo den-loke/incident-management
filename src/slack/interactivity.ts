@@ -20,7 +20,16 @@ import {
   DISMISS_TRIGGER_ACTION,
   closePrompt,
 } from "./confirmTriggers";
-import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX, explainRecoveredAlert } from "../oncall/notifier";
+import {
+  ACK_ACTION_PREFIX,
+  ATTACH_ACTION_PREFIX,
+  ATTACH_TO_ACTION_PREFIX,
+  CREATE_INCIDENT_ACTION_PREFIX,
+  explainRecoveredAlert,
+  postAttachPicker,
+  tellAlertClicker,
+} from "../oncall/notifier";
+import { attachAlertToIncident, attachRefusalText, listAttachTargets } from "../oncall/attach";
 import { ackAlert, isRecoveredUnpromoted, promoteAlertToIncident } from "../oncall/escalation";
 import { getAlert } from "../oncall/alerts";
 import {
@@ -201,6 +210,48 @@ async function applyBlockActions(
     await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, {
       incident_id: promoted?.incidentId ?? null,
     });
+    return;
+  }
+
+  // "Add to open incident" on an alert page: show the open incidents to pick from (#227).
+  if (action.action_id.startsWith(ATTACH_ACTION_PREFIX)) {
+    const alertId = action.value ?? action.action_id.slice(ATTACH_ACTION_PREFIX.length);
+    const channel = payload.channel?.id;
+    if (!channel) return;
+    const alert = await getAlert(env, alertId);
+    if (!alert) return;
+    if (alert.incident_id) {
+      await tellAlertClicker(env, channel, userId, attachRefusalText("already_linked", alert.incident_id));
+      return;
+    }
+    if (alert.status === "resolved") {
+      await explainRecoveredAlert(env, channel, userId);
+      return;
+    }
+    const { incidents, more } = await listAttachTargets(env);
+    if (incidents.length === 0) {
+      await tellAlertClicker(env, channel, userId, "There is no open incident to add this alert to. Use Create incident instead.");
+      return;
+    }
+    await postAttachPicker(env, channel, userId, alert, incidents, more);
+    return;
+  }
+  // A pick from that list: link the alert to the chosen incident.
+  if (action.action_id.startsWith(ATTACH_TO_ACTION_PREFIX)) {
+    const rest = action.action_id.slice(ATTACH_TO_ACTION_PREFIX.length);
+    const sep = rest.indexOf(":");
+    const alertId = sep === -1 ? rest : rest.slice(0, sep);
+    const incidentId = action.value ?? (sep === -1 ? "" : rest.slice(sep + 1));
+    if (!alertId || !incidentId) return;
+    const out = await attachAlertToIncident(env, alertId, incidentId, userId);
+    await auditSlack(env, userId, "alert.attach", { type: "alert", id: alertId }, {
+      incident_id: out.result === "attached" ? out.incidentId : incidentId,
+      ...(out.result === "refused" ? { refused: out.reason } : {}),
+    });
+    await closePrompt(payload.response_url);
+    if (out.result === "refused" && payload.channel?.id) {
+      await tellAlertClicker(env, payload.channel.id, userId, attachRefusalText(out.reason, out.incidentId));
+    }
     return;
   }
 

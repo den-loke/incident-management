@@ -98,6 +98,10 @@ shape". Rough value order:
   "Maintenance in progress / Recent maintenance" on the pinned card and web page, and
   the answerer and post-mortem draft get the window as context (#286,
   `src/maintenance/overlap.ts`; read-only over the same table).
+- **Attach an alert to an open incident** (#227) — **✅ DONE** (`src/oncall/attach.ts`,
+  migration 0039): "Add to open incident" on an alert page lists the open incidents; a
+  pick links the alert (no second incident), stops its paging, and its re-fires and
+  recovery are noted in that incident. Web API only so far (`.../attach`), no web button.
 - **Monitoring soak** (#280) — **✅ DONE** (`src/incidents/soak.ts`, migration 0038):
   "monitoring until 24h" sets a check-back time; update reminders pause until then,
   then one "Soak ended. Resolve, or extend?" prompt (Request resolve / Extend 24h).

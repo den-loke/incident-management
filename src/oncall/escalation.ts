@@ -223,7 +223,7 @@ export function isRecoveredUnpromoted(alert: AlertRow | null): boolean {
   return !!alert && alert.status === "resolved" && !alert.incident_id;
 }
 
-const PROMOTE_CLAIM_TTL_MS = 2 * 60_000;
+export const PROMOTE_CLAIM_TTL_MS = 2 * 60_000;
 
 /** A concurrent promotion is in flight: wait (briefly) for its incident id. */
 async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId: string } | null> {

@@ -47,6 +47,19 @@ function buildTwilio(env: Env): TwilioClient | null {
 
 export const ACK_ACTION_PREFIX = "oncall_ack:";
 export const CREATE_INCIDENT_ACTION_PREFIX = "oncall_create_incident:";
+/** "Add to open incident" on an alert page: opens the picker of open incidents (#227). */
+export const ATTACH_ACTION_PREFIX = "oncall_attach:";
+/** One picker button: `oncall_attach_to:<alertId>:<incidentId>`, value = incident id. */
+export const ATTACH_TO_ACTION_PREFIX = "oncall_attach_to:";
+
+function attachButton(alertId: string): unknown {
+  return {
+    type: "button",
+    text: { type: "plain_text", text: "Add to open incident" },
+    action_id: `${ATTACH_ACTION_PREFIX}${alertId}`,
+    value: alertId,
+  };
+}
 
 /**
  * Per-level channel policy (§3a). Hard-coded default, env-overridable via
@@ -111,6 +124,7 @@ function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] 
           action_id: `${CREATE_INCIDENT_ACTION_PREFIX}${alert.id}`,
           value: alert.id,
         },
+        attachButton(alert.id),
       ],
     },
   ];
@@ -260,6 +274,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
           action_id: `${CREATE_INCIDENT_ACTION_PREFIX}${alert.id}`,
           value: alert.id,
         },
+        attachButton(alert.id),
       ],
     },
   ];
@@ -347,6 +362,20 @@ function incidentRef(env: Env, inc: { id: string; channel: string | null }): str
   return inc.channel ? `<#${inc.channel}> (${id})` : id;
 }
 
+/** Who last acked this alert, if anyone. Best-effort. */
+async function ackOf(env: Env, alertId: string): Promise<string | null> {
+  try {
+    const row = await env.DB.prepare(
+      "SELECT acked_by FROM oncall_escalations WHERE alert_id = ? AND acked_at IS NOT NULL ORDER BY acked_at DESC LIMIT 1",
+    )
+      .bind(alertId)
+      .first<{ acked_by: string | null }>();
+    return row ? row.acked_by ?? "someone" : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Rewrite every Slack message posted for this alert (pages and notices). Best-effort per message. */
 async function rewriteAlertMessages(env: Env, alertId: string, text: string, blocks: unknown[]): Promise<void> {
   let rows: { channel: string; ts: string }[] = [];
@@ -379,9 +408,13 @@ async function rewriteAlertMessages(env: Env, alertId: string, text: string, blo
 export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, recoveredAt: string): Promise<void> {
   const inc = await promotedIncident(env, alert);
   const sev = !inc && alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  // Someone acked it and it cleared on its own: nothing to declare (#227).
+  const ack = inc ? null : await ackOf(env, alert.id);
   const tail = inc
     ? `Handled in ${incidentRef(env, inc)}.`
-    : "Declare an incident if it's still a problem.";
+    : ack
+      ? `Acked by ${ackerLabel(ack)}.`
+      : "Declare an incident if it's still a problem.";
   const text = `Recovered: ${escapeMrkdwn(alert.title)}`;
   const blocks = [
     {
@@ -428,7 +461,13 @@ export async function refreshAlertMessages(
     notes.push(`Fired again ${times}, last at ${slackTime(alert.last_fired_at)}.`);
   }
   if (ack) notes.push(`Acked by ${ackerLabel(ack.by)} at ${slackTime(ack.at)}. Escalation stopped.`);
-  if (inc) notes.push(`Promoted to ${incidentRef(env, inc)}.`);
+  if (inc) {
+    notes.push(
+      alert.attached_by
+        ? `Added to ${incidentRef(env, inc)} by ${ackerLabel(alert.attached_by)}.`
+        : `Promoted to ${incidentRef(env, inc)}.`,
+    );
+  }
   if (notes.length) lines.push(`_${notes.join(" ")}_`);
 
   const buttons: unknown[] = [];
@@ -449,6 +488,7 @@ export async function refreshAlertMessages(
       action_id: `${CREATE_INCIDENT_ACTION_PREFIX}${alert.id}`,
       value: alert.id,
     });
+    buttons.push(attachButton(alert.id));
   }
   const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: lines.join("\n") } }];
   if (buttons.length) blocks.push({ type: "actions", elements: buttons });
@@ -473,6 +513,56 @@ export async function explainRecoveredAlert(env: Env, channel: string, user: str
       user,
       "This alert already recovered. Declare an incident if it's still a problem.",
     );
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/** Ephemeral one-liner to whoever clicked a button on an alert page. Best-effort. */
+export async function tellAlertClicker(env: Env, channel: string, user: string, text: string): Promise<void> {
+  try {
+    await buildSlack(env).postEphemeral(channel, user, text);
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/**
+ * Ephemeral picker for "Add to open incident" (#227): one button per open
+ * incident, newest first. No modal, and nothing is linked until one is picked.
+ */
+export async function postAttachPicker(
+  env: Env,
+  channel: string,
+  user: string,
+  alert: AlertRow,
+  incidents: { id: string; name: string }[],
+  more: boolean,
+): Promise<void> {
+  const label = (i: { id: string; name: string }) => {
+    const t = `${i.id}: ${i.name}`;
+    return t.length > 70 ? `${t.slice(0, 69)}…` : t;
+  };
+  const blocks: unknown[] = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `Which open incident is handling *${escapeMrkdwn(alert.title)}*? The alert stops paging on-call, and its re-fires and recovery are noted in that incident.${more ? "\n_Showing the 10 most recent open incidents._" : ""}`,
+      },
+    },
+    {
+      type: "actions",
+      elements: incidents.map((i) => ({
+        type: "button",
+        text: { type: "plain_text", text: label(i) },
+        action_id: `${ATTACH_TO_ACTION_PREFIX}${alert.id}:${i.id}`,
+        value: i.id,
+      })),
+    },
+  ];
+  try {
+    await buildSlack(env).postEphemeralBlocks(channel, user, "Pick the open incident to add this alert to.", blocks);
   } catch {
     /* non-fatal */
   }
