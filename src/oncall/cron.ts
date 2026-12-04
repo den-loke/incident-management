@@ -14,6 +14,8 @@ import { pollPartnerStatus } from "./partnerMonitor";
 import { reconcileMaintenance } from "../maintenance/service";
 import { sweepActionItemNudges } from "../postmortem/nudges";
 import { sweepStakeholderReminders } from "../incidents/reminders";
+import { sweepEscalationNudges } from "../incidents/escalate";
+import { buildRouterSlack } from "../router";
 
 // Cron expressions declared in wrangler.jsonc [triggers].
 const SHIFT_GEN_CRON = "0 0 * * *"; // daily at 00:00 UTC — top up the rotation
@@ -39,6 +41,8 @@ export async function runOncallScheduled(
       // gone quiet past its severity threshold. Piggybacks the 1-min tick; the
       // per-severity + last_reminded_at gating keeps it from nudging every minute.
       await sweepStakeholderReminders(env);
+      // Unanswered person-to-person escalations: one note naming who is on call (#279).
+      await sweepEscalationNudges(env, buildRouterSlack(env)).catch(() => ({ nudged: 0 }));
       // Overdue post-mortem follow-ups: DM the owner (#275). Self-throttled.
       await sweepActionItemNudges(env);
       // Partner status-page monitor: piggyback on the 1-min sweep but poll only
