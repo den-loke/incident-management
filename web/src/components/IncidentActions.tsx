@@ -108,9 +108,11 @@ export function DeclareIncidentButton({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button onClick={() => setOpen(true)}>
+      {/* Short label under sm so the phone top bar fits (#199). */}
+      <Button onClick={() => setOpen(true)} aria-label="Declare incident">
         <Siren className="h-4 w-4" aria-hidden />
-        Declare incident
+        <span className="sm:hidden">Declare</span>
+        <span className="hidden sm:inline">Declare incident</span>
       </Button>
       <DeclareIncidentDialog open={open} onClose={() => setOpen(false)} onDone={onDone} />
     </>
