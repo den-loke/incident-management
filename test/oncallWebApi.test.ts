@@ -156,6 +156,16 @@ describe("on-call web section (slice 6)", () => {
     expect(ghost.status).toBe(400); // not a 500 from the foreign key (#195)
     expect(((await ghost.json()) as { error: string }).error).toBe("unknown_responder");
 
+    await env.DB.prepare("UPDATE oncall_responders SET active = 0 WHERE id = ?").bind(RESP[1]).run();
+    const inactive = await post("/api/oncall/overrides", c, {
+      responder: RESP[1],
+      starts_at: start,
+      ends_at: new Date(Date.now() + 7200_000).toISOString(),
+    });
+    expect(inactive.status).toBe(400); // deactivated responders cannot be put on call (#205)
+    expect(((await inactive.json()) as { error: string }).error).toBe("inactive_responder");
+    await env.DB.prepare("UPDATE oncall_responders SET active = 1 WHERE id = ?").bind(RESP[1]).run();
+
     const end = new Date(Date.now() + 7200_000).toISOString();
     const ok = await post("/api/oncall/overrides", c, { responder: RESP[1], starts_at: start, ends_at: end });
     expect(ok.status).toBe(201);

@@ -49,6 +49,23 @@ describe("on-call roster management", () => {
     expect(res.removed).toBe(true);
   });
 
+  it("deactivating the responder holding the current shift hands it to the next active responder (#205)", async () => {
+    await addResponder(E, { id: "UROSTER001", name: "A" });
+    await addResponder(E, { id: "UROSTER002", name: "B" });
+    const now = Date.now();
+    await env.DB.prepare(
+      "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES ('shift_UROSTER_cur', 'UROSTER001', ?, ?, 0)",
+    ).bind(new Date(now - 3600_000).toISOString(), new Date(now + 3600_000).toISOString()).run();
+    await updateResponder(E, "UROSTER001", { active: false });
+    const row = await env.DB.prepare("SELECT responder FROM oncall_shifts WHERE id = 'shift_UROSTER_cur'")
+      .first<{ responder: string }>();
+    expect(row?.responder).not.toBe("UROSTER001");
+    const holder = await env.DB.prepare("SELECT active FROM oncall_responders WHERE id = ?")
+      .bind(row!.responder).first<{ active: number }>();
+    expect(holder?.active).toBe(1);
+    await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_UROSTER_cur'").run();
+  });
+
   it("refuses to remove the last ACTIVE responder (min one)", async () => {
     await addResponder(E, { id: "UROSTER001", name: "Solo" });
     const res = await removeResponder(E, "UROSTER001");
