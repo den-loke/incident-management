@@ -118,7 +118,17 @@ export function AppShell({
         <header className="sticky top-0 z-10 -mx-4 mb-8 flex items-center gap-3 bg-surface/85 px-4 py-2 backdrop-blur-sm sm:mx-0 sm:px-0">
           {/* Mobile nav: a compact select fallback under sm */}
           <MobileNav path={path} />
-          <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
+          <div className="ml-auto flex shrink-0 items-center gap-1 text-sm text-muted-foreground sm:gap-2">
+            {onOpenPalette && (
+              <button
+                type="button"
+                onClick={onOpenPalette}
+                className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "w-8 px-0 sm:hidden")}
+                aria-label="Open command palette"
+              >
+                <Search className="h-4 w-4" aria-hidden />
+              </button>
+            )}
             {onOpenPalette && (
               <button
                 type="button"
@@ -148,7 +158,7 @@ export function AppShell({
 function MobileNav({ path }: { path: string }) {
   return (
     <select
-      className="h-8 rounded-md bg-transparent text-sm sm:hidden"
+      className="h-8 min-w-0 max-w-[9rem] truncate rounded-md bg-transparent text-sm sm:hidden"
       value={NAV.find((n) => isActive(path, n.path))?.path ?? "/"}
       onChange={(e) => {
         navigate(e.target.value);
