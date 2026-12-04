@@ -190,6 +190,10 @@ export async function routeSlackEvent(
       [event.channel],
     );
     if (!joined) return { action: "ignored" };
+    const { acknowledgeEscalation } = await import("./incidents/escalate");
+    if (await acknowledgeEscalation(env, buildRouterSlack(env), joined.incident_id, event.channel, event.user).catch(() => false)) {
+      return { action: "answered", incidentId: joined.incident_id, channelId: event.channel, intent: "escalation-ack" };
+    }
     const { sendCatchUp } = await import("./incidents/catchUp");
     const sent = await sendCatchUp(env, joined.incident_id, event.channel, event.user);
     return { action: sent ? "answered" : "ignored", incidentId: joined.incident_id, channelId: event.channel, intent: "catch-up" };
@@ -209,6 +213,12 @@ export async function routeSlackEvent(
     "SELECT do_id, incident_id FROM incident_channels WHERE channel = ?",
     [event.channel],
   );
+
+  // A person who was escalated into this incident and now speaks has answered.
+  if (row && event.user && event.type === "message") {
+    const { acknowledgeEscalation } = await import("./incidents/escalate");
+    await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, event.channel, event.user).catch(() => false);
+  }
 
   // Declaring from inside an incident channel makes no sense: you're already
   // in one (#200). Say which, and where a separate incident is declared from.

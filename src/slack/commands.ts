@@ -330,23 +330,16 @@ async function handleEscalate(
   ctx.waitUntil(
     (async () => {
       const slack = buildSlack(env);
-      const channelMention = `<#${payload.channel_id}>`;
       const reason = note ? `: “${note}”` : ".";
-      // DM the target (Slack treats a user id as a valid channel for chat.postMessage).
-      await slack
-        .postMessage(
-          targetId,
-          `:rotating_light: <@${payload.user_id}> is pulling you into incident ${channelMention}${reason}`,
-        )
-        .catch(() => {});
-      // Visible note in the incident channel.
-      await slack
-        .postMessage(
-          payload.channel_id,
-          `<@${payload.user_id}> escalated to <@${targetId}> for more hands${reason}`,
-        )
-        .catch(() => {});
-      await auditSlack(env, payload.user_id, "incident.escalate", { type: "incident", id: incidentId }, { target: targetId, via: "slash" });
+      const { escalateToUser } = await import("../incidents/escalate");
+      await escalateToUser(env, slack, {
+        incidentId,
+        channelId: payload.channel_id,
+        from: payload.user_id,
+        target: targetId,
+        reason,
+        via: "slash",
+      });
     })(),
   );
   return ephemeral(`Paged <@${targetId}> to help on this incident.`);
