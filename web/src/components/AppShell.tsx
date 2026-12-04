@@ -11,11 +11,15 @@ import {
   Search,
   Lightbulb,
   Wrench,
+  Menu,
+  X,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { buttonVariants } from "@/components/ui/button";
 import { DeclareIncidentButton } from "@/components/IncidentActions";
-import { Link, navigate, useRoute } from "@/lib/router";
+import { Link, useRoute } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import type { Viewer } from "@/types";
 
@@ -72,34 +76,7 @@ export function AppShell({
           </span>
           <span className="text-sm font-semibold tracking-tight">Incidents</span>
         </Link>
-        <nav className="flex flex-col gap-6">
-          {GROUPS.map((g) => (
-            <div key={g}>
-              <p className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">{g}</p>
-              <div className="flex flex-col gap-0.5">
-                {NAV.filter((n) => n.group === g).map((item) => {
-                  const active = isActive(path, item.path);
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.path}
-                      to={item.path}
-                      className={cn(
-                        "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",
-                        active
-                          ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
-                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                      )}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                      {item.label}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
+        <NavList path={path} />
         <div className="mt-auto flex items-center justify-between gap-2 px-2.5 pt-6 text-sm">
           <span className="flex min-w-0 items-center gap-2">
             <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold">
@@ -116,8 +93,8 @@ export function AppShell({
       {/* Content region */}
       <div className="min-w-0 flex-1 py-6">
         <header className="sticky top-0 z-10 -mx-4 mb-8 flex items-center gap-3 bg-surface/85 px-4 py-2 backdrop-blur-sm sm:mx-0 sm:px-0">
-          {/* Mobile nav: a compact select fallback under sm */}
-          <MobileNav path={path} />
+          {/* Phone: menu button + current page title; the sheet holds the grouped nav (#214) */}
+          <MobileNav path={path} who={who} />
           <div className="ml-auto flex shrink-0 items-center gap-1 text-sm text-muted-foreground sm:gap-2">
             {onOpenPalette && (
               <button
@@ -144,9 +121,6 @@ export function AppShell({
               </button>
             )}
             <DeclareIncidentButton onDone={onDeclare} />
-            <a className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "sm:hidden")} href="/auth/logout">
-              Sign out
-            </a>
           </div>
         </header>
         <main className="pb-20">{children}</main>
@@ -155,20 +129,103 @@ export function AppShell({
   );
 }
 
-function MobileNav({ path }: { path: string }) {
+function NavList({ path, onNavigate }: { path: string; onNavigate?: () => void }) {
   return (
-    <select
-      className="h-8 min-w-0 max-w-[9rem] truncate rounded-md bg-transparent text-sm sm:hidden"
-      value={NAV.find((n) => isActive(path, n.path))?.path ?? "/"}
-      onChange={(e) => {
-        navigate(e.target.value);
-      }}
-    >
-      {NAV.map((n) => (
-        <option key={n.path} value={n.path}>
-          {n.label}
-        </option>
+    <nav className="flex flex-col gap-6">
+      {GROUPS.map((g) => (
+        <div key={g}>
+          <p className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80">{g}</p>
+          <div className="flex flex-col gap-0.5">
+            {NAV.filter((n) => n.group === g).map((item) => {
+              const active = isActive(path, item.path);
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.path}
+                  to={item.path}
+                  onClick={onNavigate}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors max-sm:py-2.5",
+                    active
+                      ? "bg-card font-medium text-foreground shadow-xs ring-1 ring-border"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
       ))}
-    </select>
+    </nav>
+  );
+}
+
+function MobileNav({ path, who }: { path: string; who: string }) {
+  const [open, setOpen] = useState(false);
+  const current = NAV.find((n) => isActive(path, n.path));
+  // Close on route change and on Esc.
+  useEffect(() => setOpen(false), [path]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+  return (
+    <div className="flex min-w-0 items-center gap-1 sm:hidden">
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "w-9 shrink-0 px-0")}
+        aria-label="Open menu"
+        aria-expanded={open}
+      >
+        <Menu className="h-5 w-5" aria-hidden />
+      </button>
+      <span className="truncate text-sm font-semibold">{current?.label ?? "Incidents"}</span>
+      {open &&
+        createPortal(
+          <div className="fixed inset-0 z-50 bg-black/40" onClick={() => setOpen(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Menu"
+              className="flex h-full w-72 max-w-[85vw] flex-col overflow-y-auto bg-surface px-4 py-5 shadow-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-6 flex items-center justify-between">
+                <span className="flex items-center gap-2.5 px-1">
+                  <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-sm font-bold text-primary-foreground">!</span>
+                  <span className="text-sm font-semibold tracking-tight">Incidents</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "w-9 px-0")}
+                  aria-label="Close menu"
+                >
+                  <X className="h-5 w-5" aria-hidden />
+                </button>
+              </div>
+              <NavList path={path} onNavigate={() => setOpen(false)} />
+              <div className="mt-auto flex items-center justify-between gap-2 border-t pt-4 text-sm">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold">
+                    {who.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="truncate text-muted-foreground">{who}</span>
+                </span>
+                <a className="shrink-0 text-sm font-medium text-foreground underline underline-offset-4" href="/auth/logout">
+                  Sign out
+                </a>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
   );
 }
