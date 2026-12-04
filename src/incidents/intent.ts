@@ -162,6 +162,17 @@ function keywordIntent(raw: string): Intent {
   return { action: "unknown" };
 }
 
+/**
+ * The body of an explicit "update: <body>" instruction ("@bot update: pool
+ * raised, monitoring", "post an update: …"), exactly as typed. The model may
+ * trim or reword its `text` field, but a responder's update is their own record
+ * of what happened, so the caller uses this verbatim when present (#208).
+ */
+export function explicitUpdateBody(raw: string): string | undefined {
+  const m = stripMention(raw).match(/^(?:please\s+)?(?:post\s+)?(?:an?\s+)?(?:incident\s+)?update\s*:\s*([\s\S]*\S)\s*$/i);
+  return m ? m[1] : undefined;
+}
+
 /** Real OpenAI-backed classifier (JSON mode). Falls back to rules on any error. */
 export class OpenAiIntentClassifier implements IntentClassifier {
   constructor(

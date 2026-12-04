@@ -10,6 +10,7 @@ import { publishHomeView } from "./stakeholders/service";
 import {
   buildIntentClassifier,
   applyIntent,
+  explicitUpdateBody,
   isQuestion,
   invalidSeverityLevel,
   invalidSeverityReply,
@@ -254,7 +255,13 @@ export async function routeSlackEvent(
     // incident and nothing else (#201).
     const otherAnswer = await answerAboutOtherIncident(env, db, event, row.incident_id);
     if (otherAnswer) return otherAnswer;
-    const intent = await buildIntentClassifier(env).classify(event.text ?? "");
+    let intent = await buildIntentClassifier(env).classify(event.text ?? "");
+    // "update: <body>" posts the body as typed; the model only picks the
+    // action, it never gets to trim or reword a responder's update (#208).
+    if (intent.action === "update") {
+      const verbatim = explicitUpdateBody(event.text ?? "");
+      if (verbatim) intent = { ...intent, text: verbatim };
+    }
     // A question labelled `summarize` ("what's the status and who's leading?")
     // is still a question: answer the asker rather than post an unaddressed
     // channel summary (#171). Mutating intents keep their command meaning.
