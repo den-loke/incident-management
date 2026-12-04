@@ -94,6 +94,36 @@ describe("joint sign-off resolve", () => {
     expect(inc?.status).not.toBe("resolved");
   });
 
+  it("a double click posts one card, and an older card cannot confirm a newer request (#233)", async () => {
+    const fake = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => fake);
+    const id = await declare("Double click resolve");
+    const ch = await channelOf(id);
+
+    // Two identical requests in the same instant: one request, one card.
+    await Promise.all([
+      requestResolve(env as any, id, ch, "U_SUP", undefined),
+      requestResolve(env as any, id, ch, "U_SUP", undefined),
+    ]);
+    expect(fake.postedBlocks.filter((b) => b.channel === ch)).toHaveLength(1);
+    const first = fake.postedBlocks.find((b) => b.channel === ch)!;
+
+    // A different request replaces it: the old card is closed, not left live.
+    await requestResolve(env as any, id, ch, "U_ENG", "rolled back the deploy");
+    const second = fake.postedBlocks.filter((b) => b.channel === ch).at(-1)!;
+    expect(second.ts).not.toBe(first.ts);
+    expect(fake.updated.some((u) => u.ts === first.ts && !JSON.stringify(u.blocks).includes("confirm_resolve"))).toBe(true);
+
+    // Even a click on the stale card (as if it were still live) refuses.
+    const stale = await confirmResolve(env as any, id, "U_OTHER", { cardTs: first.ts });
+    expect(stale).toEqual({ ok: false, reason: "stale_card" });
+    expect(await getResolutionRequest(env as any, id)).not.toBeNull();
+
+    // The current card works.
+    expect((await confirmResolve(env as any, id, "U_OTHER", { cardTs: second.ts })).ok).toBe(true);
+    await env.DB.prepare("DELETE FROM incident_suggestions").run();
+  });
+
   it("confirm by a different person resolves + auto-drafts the post-mortem", async () => {
     const id = await declare();
     const ch = await channelOf(id);
