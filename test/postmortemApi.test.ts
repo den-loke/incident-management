@@ -139,6 +139,24 @@ describe("post-mortem API", () => {
     expect((await req("POST", "/api/incidents/nope/postmortem/publish", c)).status).toBe(404);
   });
 
+  it("PUT on an unknown incident is a JSON 404, not an HTML 500", async () => {
+    const c = await cookie();
+    const res = await req("PUT", "/api/incidents/INC-NOPE-1/postmortem", c, { summary: "orphan" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+
+  it("PUT on a published post-mortem says so, and oversized edits are refused", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "x".repeat(20_001) })).status).toBe(400);
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, { action_items: Array(51).fill("a") })).status).toBe(400);
+    expect((await req("POST", `/api/incidents/${id}/postmortem/publish`, c)).status).toBe(200);
+    const res = await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "too late" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "already_published" });
+  });
+
   it("404s when no post-mortem exists", async () => {
     const c = await cookie();
     expect((await req("GET", "/api/incidents/nope/postmortem", c)).status).toBe(404);
