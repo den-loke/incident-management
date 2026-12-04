@@ -6,6 +6,7 @@ import { Select } from "@/components/ui/form";
 import * as api from "@/lib/api";
 import type { FollowUp } from "@/types";
 import { Link } from "@/lib/router";
+import { ActionItemMeta } from "@/components/ActionItemMeta";
 
 function FollowUps() {
   const [items, setItems] = useState<FollowUp[]>([]);
@@ -69,9 +70,9 @@ function FollowUps() {
                       <Link to={`/incidents/${f.incident_id}`} className="underline underline-offset-2 hover:text-foreground hover:no-underline">
                         {f.incident_name}
                       </Link>
-                      {f.owner ? ` · @${f.owner}` : ""}
                       {f.jira_key ? ` · ${f.jira_key}` : ""}
                     </p>
+                    <ActionItemMeta item={f} onSaved={() => load(onlyOpen)} />
                   </div>
                 </div>
               </div>

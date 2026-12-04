@@ -138,6 +138,8 @@ export interface ActionItem {
   id: string;
   description: string;
   owner: string | null;
+  owner_slack_id?: string | null;
+  due_at?: string | null;
   done: boolean;
   jira_key: string | null;
 }
@@ -215,6 +217,14 @@ export function publishPostmortem(incidentId: string): Promise<void> {
 }
 export function toggleActionItem(itemId: string, done: boolean): Promise<void> {
   return postJson(`/api/postmortem-action-items/${encodeURIComponent(itemId)}`, { done });
+}
+
+/** Set or clear (null) an action item's owner and due date; only the keys sent change (#275). */
+export function patchActionItem(
+  itemId: string,
+  patch: { owner_slack_id?: string | null; due_at?: string | null },
+): Promise<void> {
+  return postJson(`/api/postmortem-action-items/${encodeURIComponent(itemId)}`, patch);
 }
 
 // --- Reporting ---

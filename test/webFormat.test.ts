@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmt, fmtDate } from "../web/src/lib/format";
+import { fmt, fmtDate, isOverdue } from "../web/src/lib/format";
 
 describe("web date formatting (#217)", () => {
   it("omits the year for this year and adds it otherwise", () => {
@@ -10,5 +10,15 @@ describe("web date formatting (#217)", () => {
   });
   it("returns unparseable input unchanged", () => {
     expect(fmt("junk")).toBe("junk");
+  });
+});
+
+describe("action item overdue (#283)", () => {
+  const now = Date.parse("2026-12-04T00:00:00Z");
+  it("is overdue only when open with a due date in the past", () => {
+    expect(isOverdue({ done: false, due_at: "2026-12-03T12:00:00.000Z" }, now)).toBe(true);
+    expect(isOverdue({ done: false, due_at: "2026-12-05T12:00:00.000Z" }, now)).toBe(false);
+    expect(isOverdue({ done: true, due_at: "2026-12-01T12:00:00.000Z" }, now)).toBe(false);
+    expect(isOverdue({ done: false, due_at: null }, now)).toBe(false);
   });
 });
