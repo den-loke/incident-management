@@ -97,6 +97,20 @@ describe("routeSlackEvent", () => {
     expect(slack.publishedViews).toHaveLength(0);
   });
 
+  it("'@bot declare' with no title opens nothing and asks for a title (#235)", async () => {
+    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
+    for (const text of ["<@U_BOT> declare", "<@U_BOT> declare:  ", "<@U_BOT> declare -"]) {
+      const res = await routeSlackEvent(
+        callbackEvent({ type: "app_mention", channel: "C_ORIGIN", user: "U1", text }),
+        env,
+      );
+      expect(res.action).toBe("ignored");
+    }
+    const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
+    expect(after!.n).toBe(before!.n);
+    expect(slack.ephemeral.at(-1)?.text).toContain("@bot declare");
+  });
+
   it("declares a new incident on a declare trigger and records the channel map", async () => {
     const res = await routeSlackEvent(
       callbackEvent({
