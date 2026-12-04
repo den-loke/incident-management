@@ -85,6 +85,8 @@ interface PostUpdateCommand {
   status?: IncidentStatus;
   /** Refuse (no timeline, Slack or status change) if the incident is resolved. */
   requireOpen?: boolean;
+  /** What to post in the channel instead of the raw body (e.g. a status-change notice). */
+  announce?: string;
 }
 /** Severity change that must not land on a resolved incident (agent path). */
 interface SetSeverityIfOpenCommand {
@@ -211,14 +213,14 @@ export class Incident implements DurableObject {
       case "declare":
         return json(await this.declare(command));
       case "postUpdate": {
-        if (!command.requireOpen) return json(await this.postUpdate(command.body, command.status));
+        if (!command.requireOpen) return json(await this.postUpdate(command.body, command.status, command.announce));
         // Open-only check and the write run as one exclusive section, and resolve
         // is exclusive too, so a resolve can never land between check and write.
-        const { body, status } = command;
+        const { body, status, announce } = command;
         return json(
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            return this.postUpdate(body, status);
+            return this.postUpdate(body, status, announce);
           }),
         );
       }
@@ -319,6 +321,7 @@ export class Incident implements DurableObject {
   private async postUpdate(
     body: string,
     status?: IncidentStatus,
+    announce?: string,
   ): Promise<{ ok: true }> {
     const incidentId = await this.requireIncidentId();
     const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
@@ -332,7 +335,7 @@ export class Incident implements DurableObject {
     await this.state.storage.put(KEY.status, nextStatus);
 
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, body);
+    await this.postAndRecord(slack, incidentId, channelId, announce ?? body);
     await this.proposeStatuspage(slack, incidentId, body, nextStatus);
 
     return { ok: true };

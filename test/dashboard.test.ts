@@ -5,6 +5,8 @@ import {
   declareIncident,
   postIncidentUpdate,
   resolveIncident,
+  latestUpdateParts,
+  statusChangeNotice,
 } from "../src/incidents/commands";
 import { setSeverity } from "../src/incidents/severity";
 import { claimRole } from "../src/roles/service";
@@ -246,5 +248,52 @@ describe("sticky incident dashboard", () => {
       .filter((b) => b.type === "actions")
       .find((b) => b.block_id === "inc_dash_roles");
     expect(rolesBlock.elements.length).toBe(1);
+  });
+});
+
+describe("pinned card latest update (#224)", () => {
+  const base: DashboardState = {
+    incidentId: "INC-1",
+    name: "Points missing",
+    status: "monitoring",
+    severity: "sev1",
+    routingPath: "internal",
+    holders: {},
+  };
+  it("shows no latest-update block when there is none", () => {
+    expect(JSON.stringify(dashboardBlocks(base))).not.toContain("Latest update");
+  });
+  it("shows the text, author and a localised time", () => {
+    const json = JSON.stringify(
+      dashboardBlocks({ ...base, latestUpdate: { text: "4.17 is live", by: "<@U1>", at: "2026-12-04T06:20:00.000Z" } }),
+    );
+    expect(json).toContain("*Latest update*\\n4.17 is live");
+    expect(json).toContain("<@U1> · <!date^1796365200^");
+  });
+  it("truncates a very long update", () => {
+    const json = JSON.stringify(dashboardBlocks({ ...base, latestUpdate: { text: "x".repeat(5000) } }));
+    expect(json).toContain("…");
+    expect(json).not.toContain("x".repeat(1600));
+  });
+});
+
+describe("latestUpdateParts / statusChangeNotice (#224)", () => {
+  it("splits a '<@U>: body' update into author and text", () => {
+    expect(latestUpdateParts("<@U1>: rolling back")).toEqual({ text: "rolling back", by: "<@U1>" });
+  });
+  it("a status change with no note has no text", () => {
+    expect(latestUpdateParts("Status set to *monitoring* by <@U1>.", "<@U1>")).toEqual({ by: "<@U1>" });
+    expect(latestUpdateParts("Status set to *monitoring* by _bot (agent)_.")).toEqual({ by: "_bot (agent)_" });
+  });
+  it("a plain note keeps the given author", () => {
+    expect(latestUpdateParts("4.17 is live", "<@U1>")).toEqual({ text: "4.17 is live", by: "<@U1>" });
+  });
+  it("announces the change, who made it and the note", () => {
+    const n = statusChangeNotice("identified", "monitoring", "<@U1>", "4.17 is live");
+    expect(n).toContain("Status changed from Identified to *Monitoring* by <@U1>: 4.17 is live");
+    expect(n).toContain("Pinned incident summary updated");
+  });
+  it("no previous status or no note still reads well", () => {
+    expect(statusChangeNotice(undefined, "identified", undefined, undefined)).toMatch(/^:wrench: Status set to \*Identified\*\.\n/);
   });
 });

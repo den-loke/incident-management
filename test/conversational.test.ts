@@ -15,6 +15,7 @@ import { __setControlsSlackClient } from "../src/incidents/controls";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 
 describe("intent — ruleClassify", () => {
   it("stripMention removes a leading bot mention", () => {
@@ -120,6 +121,46 @@ describe("conversational control — router dispatch", () => {
     expect(res.intent).toBe("status");
     const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
     expect(row?.status).toBe("identified");
+  });
+
+  it("@bot set status with a note → status notice in channel and note on the pinned card (#224)", async () => {
+    __setDashboardSlackClient(() => slack);
+    try {
+      const { incidentId, channelId } = await declareInChannel("CV status note");
+      await routeSlackEvent(
+        mention(channelId, "<@U_BOT> set status to monitoring: 4.17 is live, consumer lag falling", "U_EDDIE"),
+        env as any,
+      );
+      const row = await new D1Db(env.DB).get<{ status: string; latest_update: string; latest_update_by: string }>(
+        "SELECT status, latest_update, latest_update_by FROM incidents WHERE id = ?",
+        [incidentId],
+      );
+      expect(row).toMatchObject({ status: "monitoring", latest_update: "4.17 is live, consumer lag falling", latest_update_by: "<@U_EDDIE>" });
+      // The channel gets a status-change notice, not the bare note parroted back.
+      const posts = slack.posted.filter((p) => p.channel === channelId).map((p) => p.text);
+      expect(posts).not.toContain("4.17 is live, consumer lag falling");
+      expect(posts.some((t) => t.includes("Status changed from Investigating to *Monitoring* by <@U_EDDIE>: 4.17 is live, consumer lag falling"))).toBe(true);
+      // The pinned card was edited in place and shows the status and the note.
+      const card = JSON.stringify(slack.updated.at(-1)?.blocks ?? []);
+      expect(card).toContain("Monitoring");
+      expect(card).toContain("*Latest update*\\n4.17 is live, consumer lag falling");
+      expect(card).toContain("<@U_EDDIE>");
+    } finally {
+      __setDashboardSlackClient(undefined);
+    }
+  });
+
+  it("@bot update: … → the pinned card shows it too (#224)", async () => {
+    __setDashboardSlackClient(() => slack);
+    try {
+      const { channelId } = await declareInChannel("CV update card");
+      await routeSlackEvent(mention(channelId, "<@U_BOT> post an update: rolling back to 4.17", "U_EDDIE"), env as any);
+      const card = JSON.stringify(slack.updated.at(-1)?.blocks ?? []);
+      expect(card).toContain("*Latest update*");
+      expect(card).toContain("<@U_EDDIE>");
+    } finally {
+      __setDashboardSlackClient(undefined);
+    }
   });
 
   it("@bot this is sev1 → changes severity", async () => {
