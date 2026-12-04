@@ -121,11 +121,14 @@ export interface RouteResult {
   duplicate?: boolean;
 }
 
-/** Parse a declare trigger's text into an incident name. */
+/** Parse a declare trigger's text into an incident name ("" when no title was given, #235). */
 function parseDeclare(text: string): string {
-  const name = text.replace(DECLARE_RE, "").trim();
-  return name || "Unnamed incident";
+  return text.replace(DECLARE_RE, "").trim();
 }
+
+/** Reply for "@bot declare" with no title: a title is the minimum anyone needs to decide to join. */
+export const DECLARE_NEEDS_TITLE =
+  "What's wrong? Add a short title, for example `@bot declare checkout is returning errors`. Nothing was declared.";
 
 /** Drop a leading `<@BOT>` so "@bot declare …" parses like "declare …". */
 function stripMentionPrefix(text: string): string {
@@ -210,6 +213,14 @@ export async function routeSlackEvent(
   // "@bot declare …" is explicit: declare at once.
   if (explicitDeclare) {
     const name = parseDeclare(mentionText);
+    if (!name) {
+      const slack = buildRouterSlack(env);
+      await (event.user
+        ? slack.postEphemeral(event.channel, event.user, DECLARE_NEEDS_TITLE)
+        : slack.postMessage(event.channel, DECLARE_NEEDS_TITLE)
+      ).catch(() => {});
+      return { action: "ignored" };
+    }
     const { incidentId, channelId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
       declaredBy: event.user,
       sourceChannel: event.channel,
