@@ -51,6 +51,7 @@ const ACTION_LABEL: Record<string, string> = {
   "incident.regions.set": "Changed affected regions",
   "incident.components.set": "Changed affected components",
   "incident.route.set": "Changed route",
+  "followup.nudge": "Nudged an overdue follow-up",
   "incident.catch_up": "Joined the channel and was caught up",
   "maintenance.schedule": "Scheduled maintenance",
   "mcp_agent_token.create": "Created an MCP agent token",

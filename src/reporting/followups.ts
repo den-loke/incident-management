@@ -12,6 +12,9 @@ export interface FollowUp {
   id: string;
   description: string;
   owner: string | null;
+  owner_slack_id: string | null;
+  due_at: string | null;
+  overdue: boolean;
   done: boolean;
   jira_key: string | null;
   incident_id: string;
@@ -36,6 +39,8 @@ interface FollowUpRow {
   id: string;
   description: string;
   owner: string | null;
+  owner_slack_id: string | null;
+  due_at: string | null;
   done: number;
   jira_key: string | null;
   incident_id: string;
@@ -51,7 +56,7 @@ interface FollowUpRow {
  */
 export async function listFollowUps(db: Db, onlyOpen = true): Promise<FollowUp[]> {
   const rows = await db.all<FollowUpRow>(
-    `SELECT ai.id, ai.description, ai.owner, ai.done, ai.jira_key,
+    `SELECT ai.id, ai.description, ai.owner, ai.owner_slack_id, ai.due_at, ai.done, ai.jira_key,
             i.id AS incident_id, i.name AS incident_name,
             pm.status AS postmortem_status, ai.created_at
        FROM postmortem_action_items ai
@@ -64,6 +69,9 @@ export async function listFollowUps(db: Db, onlyOpen = true): Promise<FollowUp[]
     id: r.id,
     description: r.description,
     owner: r.owner,
+    owner_slack_id: r.owner_slack_id,
+    due_at: r.due_at,
+    overdue: r.done !== 1 && !!r.due_at && Date.parse(r.due_at) < Date.now(),
     done: r.done === 1,
     jira_key: r.jira_key,
     incident_id: r.incident_id,

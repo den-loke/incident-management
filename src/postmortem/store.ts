@@ -19,6 +19,17 @@ function rowToItem(r: ActionItem & { done: number | boolean }): ActionItem {
   return { ...r, done: !!r.done };
 }
 
+interface PriorItem {
+  description: string;
+  owner: string | null;
+  owner_slack_id: string | null;
+  due_at: string | null;
+  done: number;
+  jira_key: string | null;
+  nudge_count: number;
+  last_nudged_at: string | null;
+}
+
 /**
  * Post-mortem persistence over the Db port (unit-testable against FakeDb, real
  * D1 in the Worker). One post-mortem per incident. See ROADMAP.md.
@@ -53,6 +64,7 @@ export class PostmortemStore {
 
     const id = existing?.id ?? uid("pm");
     const now = nowIso();
+    const kept = new Map<string, PriorItem>();
 
     if (existing) {
       await this.db.run(
@@ -60,6 +72,13 @@ export class PostmortemStore {
            contributing_factors = ?, updated_at = ? WHERE id = ?`,
         [draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, id],
       );
+      // Items are replaced wholesale; remember owner/due/progress by description
+      // so a text edit doesn't wipe them (#275).
+      const prior = await this.db.all<PriorItem>(
+        "SELECT description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at FROM postmortem_action_items WHERE postmortem_id = ?",
+        [id],
+      );
+      for (const p of prior) kept.set(p.description.trim(), p);
       await this.db.run(
         "DELETE FROM postmortem_action_items WHERE postmortem_id = ?",
         [id],
@@ -75,9 +94,17 @@ export class PostmortemStore {
 
     for (const description of draft.action_items) {
       if (!description.trim()) continue;
+      const k = kept.get(description.trim());
+      kept.delete(description.trim());
       await this.db.run(
-        "INSERT INTO postmortem_action_items (id, postmortem_id, description, owner, done, created_at) VALUES (?, ?, ?, ?, 0, ?)",
-        [uid("ai"), id, description.trim(), null, now],
+        `INSERT INTO postmortem_action_items
+           (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          uid("ai"), id, description.trim(), k?.owner ?? null, k?.done ?? 0, now,
+          k?.owner_slack_id ?? null, k?.due_at ?? null, k?.jira_key ?? null,
+          k?.nudge_count ?? 0, k?.last_nudged_at ?? null,
+        ],
       );
     }
 
@@ -90,6 +117,30 @@ export class PostmortemStore {
       "UPDATE postmortem_action_items SET done = ? WHERE id = ?",
       [done ? 1 : 0, itemId],
     );
+  }
+
+  /**
+   * Set an item's owner and/or due date (#275). Only the keys present change;
+   * null clears. Changing the due date or owner re-arms overdue nudges.
+   */
+  async setActionItemOwnerDue(
+    itemId: string,
+    patch: { owner?: string | null; owner_slack_id?: string | null; due_at?: string | null },
+  ): Promise<boolean> {
+    const exists = await this.db.get("SELECT id FROM postmortem_action_items WHERE id = ?", [itemId]);
+    if (!exists) return false;
+    const sets: string[] = [];
+    const args: unknown[] = [];
+    for (const k of ["owner", "owner_slack_id", "due_at"] as const) {
+      if (k in patch) {
+        sets.push(`${k} = ?`);
+        args.push(patch[k] ?? null);
+      }
+    }
+    if (!sets.length) return true;
+    if ("due_at" in patch || "owner_slack_id" in patch) sets.push("nudge_count = 0", "last_nudged_at = NULL");
+    await this.db.run(`UPDATE postmortem_action_items SET ${sets.join(", ")} WHERE id = ?`, [...args, itemId]);
+    return true;
   }
 
   /** Record the exported Jira issue key on an action item. */
