@@ -287,7 +287,7 @@ export async function cancelResolveRequest(
       "by" in reason
         ? `by ${mentionOf(reason.by)}`
         : `the status moved to ${reason.status} after it was made`;
-    const text = `Resolve request cancelled: ${why}. Requested by ${mentionOf(req.requested_by)}.`;
+    const text = `Resolve request cancelled (${why}). Requested by ${mentionOf(req.requested_by)}.`;
     await buildSlack(env).updateMessage(msg.channel, msg.ts, text, cancelledResolveBlocks(req, why));
     await clearLegacyReactions(env, msg);
   } catch {
