@@ -27,6 +27,8 @@ import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
+import { parseSoakNote } from "../incidents/soak";
+import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
@@ -83,6 +85,7 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident declare [title]` — open the declare form, or declare immediately when you pass a title",
   "• `/incident update <text>` — post an update to this incident channel",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
+  "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
   "• `/incident escalate <@user> [message]` — page someone for more hands on this incident",
   "• `/incident route <support|internal|external>` — Support only (no Engineering), full response, or partner issue",
@@ -252,14 +255,23 @@ async function handleStatus(
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
-  const body = note || `Status set to *${status}* by <@${payload.user_id}>.`;
+  // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
+  const soak = status === "monitoring" ? parseSoakNote(note) : undefined;
+  const body = (soak ? soak.rest : note) || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
     (async () => {
-      await postIncidentUpdate(env, incidentId, body, status as IncidentStatus, { by: `<@${payload.user_id}>` });
+      await postIncidentUpdate(env, incidentId, body, status as IncidentStatus, {
+        by: `<@${payload.user_id}>`,
+        soakMs: soak?.durationMs,
+      });
       await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash" });
     })(),
   );
-  return ephemeral(`Status → *${status}*.`);
+  return ephemeral(
+    soak
+      ? `Status → *${status}*. I'll check back in ${soakDurationLabel(soak.durationMs)} and hold the update reminders until then.`
+      : `Status → *${status}*.`,
+  );
 }
 
 /** `/incident route <support|internal|external>` — change who's involved (#202). */

@@ -19,6 +19,7 @@ import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
 import type { IncidentSeverity, IncidentStatus } from "../status/types";
+import { soakActive, soakEndedBlocks, soakEndedText } from "./soak";
 
 // Test seam (same pattern as the notifier / postmortem service).
 let slackOverride: ((env: Env) => SlackClient) | undefined;
@@ -67,6 +68,8 @@ interface OpenIncidentRow {
   created_at: string;
   last_reminded_at: string | null;
   reminder_count: number;
+  monitoring_until: string | null; // soak check-back time (#280)
+  soak_prompted_at: string | null;
   channel: string | null;
   lead: string | null; // Customer Support Lead if assigned, else Engineering Lead
   csl: string | null;
@@ -126,6 +129,7 @@ export async function sweepStakeholderReminders(
   const rows = await db.all<OpenIncidentRow>(
     `SELECT i.id, i.severity, i.status,
             i.last_updated_at, i.created_at, i.last_reminded_at, i.reminder_count,
+            i.monitoring_until, i.soak_prompted_at,
             ic.channel AS channel,
             COALESCE(csl.slack_user_id, el.slack_user_id) AS lead,
             csl.slack_user_id AS csl, el.slack_user_id AS el,
@@ -147,6 +151,43 @@ export async function sweepStakeholderReminders(
   for (const inc of rows) {
     if (!inc.channel) continue; // nowhere to post (web-declared, no Slack channel)
     const threshold = thresholdMs(env, inc.severity);
+    // A Monitoring soak (#280): the team chose to wait, so don't chase it for
+    // updates. When the check-back time arrives, ask once: resolve, or extend?
+    // A pending resolve request is still nudged below, soak or not.
+    if (inc.status === "monitoring" && inc.monitoring_until && !inc.resolve_requested_by) {
+      if (soakActive(inc, nowMs)) continue;
+      if (!inc.soak_prompted_at) {
+        const who = inc.lead ? `<@${inc.lead}>` : "<!channel>";
+        try {
+          // Claim the prompt first, so two overlapping sweeps post it once.
+          const claim = await env.DB.prepare(
+            "UPDATE incidents SET soak_prompted_at = ?, last_reminded_at = ?, reminder_count = 0 WHERE id = ? AND soak_prompted_at IS NULL AND monitoring_until = ? AND status = 'monitoring'",
+          )
+            .bind(nowIso, nowIso, inc.id, inc.monitoring_until)
+            .run();
+          if (!claim.meta?.changes) continue;
+          try {
+            await buildSlack(env).postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
+          } catch (err) {
+            // Not delivered: release the claim so the next sweep asks again.
+            await db.run("UPDATE incidents SET soak_prompted_at = NULL WHERE id = ? AND soak_prompted_at = ?", [inc.id, nowIso]);
+            throw err;
+          }
+          await auditSystem(env, "reminders", "incident.soak_ended", { type: "incident", id: inc.id });
+          try {
+            const { refreshDashboard } = await import("./dashboard");
+            await refreshDashboard(env, inc.id);
+          } catch {
+            /* non-fatal: the card is a mirror */
+          }
+          reminded++;
+        } catch {
+          /* best-effort: a Slack failure on one incident must not block the others */
+        }
+        continue;
+      }
+      // Prompted and nobody answered: the usual reminders resume from the prompt.
+    }
     // An update (or other activity) since the last nudge starts a fresh spell.
     let count = inc.reminder_count ?? 0;
     if (

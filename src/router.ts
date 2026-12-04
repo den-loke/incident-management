@@ -337,7 +337,7 @@ export async function routeSlackEvent(
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "answer" };
     }
-    const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent);
+    const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent, event.text ?? "");
     const MENTION_ACTION: Record<string, string> = {
       update: "incident.update.post",
       status: "incident.update.post",

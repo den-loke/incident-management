@@ -398,6 +398,20 @@ function isUpdateEcho(m: IncidentMessage, updates: IncidentUpdate[]): boolean {
   });
 }
 
+/** A Monitoring soak: when the team will check back before resolving. */
+function SoakHint({ status, until }: { status: string; until?: string | null }) {
+  if (status !== "monitoring" || !until) return null;
+  const ended = Date.parse(until) <= Date.now();
+  return (
+    <p className="rounded-md bg-muted px-3 py-2 text-sm" aria-label="Monitoring soak">
+      <span className="font-medium">{ended ? "Soak ended" : "Monitoring until"}</span> {fmt(until)}
+      <span className="text-muted-foreground">
+        {ended ? ". Resolve, or extend it from Slack." : ". Update reminders are paused until then."}
+      </span>
+    </p>
+  );
+}
+
 /** One line per planned maintenance window that overlaps the incident, linking to the maintenance page. */
 function MaintenanceHint({ windows }: { windows?: IncidentMaintenance[] }) {
   if (!windows?.length) return null;
@@ -558,6 +572,7 @@ export function IncidentDetailPage({
             </div>
           </div>
 
+          <SoakHint status={incident.status} until={incident.monitoring_until} />
           <MaintenanceHint windows={incident.maintenance} />
 
           {open ? (

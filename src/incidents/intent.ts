@@ -277,6 +277,8 @@ export async function applyIntent(
   channelId: string,
   userId: string,
   intent: Intent,
+  /** The message as typed, for phrases a classifier may not carry through (#280). */
+  raw?: string,
 ): Promise<IntentOutcome> {
   // Lazy imports avoid a module cycle (commands.ts → … → intent.ts).
   const { postIncidentUpdate } = await import("./commands");
@@ -297,8 +299,15 @@ export async function applyIntent(
     }
     case "status": {
       if (!intent.status) return { applied: "unknown" };
-      const note = intent.text?.trim() || `Status set to *${intent.status}* by <@${userId}>.`;
-      if (!(await postIncidentUpdate(env, incidentId, note, intent.status, { by: `<@${userId}>` }))) return refuse();
+      // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
+      const { parseSoakMention, parseSoakNote } = await import("./soak");
+      const typed = intent.text?.trim() ?? "";
+      const inNote = intent.status === "monitoring" ? parseSoakNote(typed) : undefined;
+      const soak = inNote ?? (intent.status === "monitoring" && raw ? parseSoakMention(stripMention(raw)) : undefined);
+      // The note never repeats the check-back phrase: what follows it, as typed.
+      const rest = soak ? soak.rest : typed;
+      const note = rest || `Status set to *${intent.status}* by <@${userId}>.`;
+      if (!(await postIncidentUpdate(env, incidentId, note, intent.status, { by: `<@${userId}>`, soakMs: soak?.durationMs }))) return refuse();
       return { applied: "status" };
     }
     case "severity": {

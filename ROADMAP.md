@@ -100,6 +100,13 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   @channel. Posting ANY update resets the clock (it's a prompt, not a nag);
   migration `0018` adds `last_reminded_at` so re-nudges fire at most once per
   threshold window, not every minute. No AI, no config surface.
+  A **Monitoring soak** pauses them (#280, `src/incidents/soak.ts`): `/incident status
+  monitoring until 24h: <note>` (or the same phrase to the bot) records a check-back
+  time (`monitoring_until`, migration `0038`). Until then no update reminders go out;
+  at that time the sweep posts one "Soak ended. Resolve, or extend?" prompt with
+  Request resolve (the existing two-person resolve) and Extend 24h. The pinned card and
+  the web page show "Monitoring until <time>". Leaving Monitoring ends the soak. Fixed
+  shape: 5 minutes to 7 days, extension always 24 hours.
 - ✅ **MCP per-incident tools** — the MCP connector was analytics-first (aggregates
   only). Added three read-only per-incident tools — `get_incident` (detail + timeline
   + derived durations in seconds), `get_incident_timeline` (just the narrative), and

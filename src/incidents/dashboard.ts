@@ -36,6 +36,7 @@ import {
 } from "../status/types";
 import { escapeMrkdwn } from "../slack/escape";
 import { loadIncidentMaintenance, type IncidentMaintenance } from "../maintenance/overlap";
+import { soakLine } from "./soak";
 import {
   CONTROL_UPDATE_ACTION,
   CONTROL_STATUS_ACTION,
@@ -87,6 +88,8 @@ export interface DashboardState {
   currentSummary?: { text: string; at?: string };
   /** Planned maintenance overlapping this incident, or just before it (#286). */
   maintenance?: Pick<IncidentMaintenance, "title" | "starts_at" | "ends_at" | "in_progress">[];
+  /** Check-back time of a Monitoring soak, ISO (#280). */
+  monitoringUntil?: string;
 }
 
 /** How many maintenance lines the card shows before "and n more". */
@@ -161,6 +164,7 @@ export function dashboardText(s: DashboardState): string {
  * action buttons (the incident is closed). */
 export function dashboardBlocks(s: DashboardState): unknown[] {
   const resolved = s.status === "resolved";
+  const soak = soakLine({ status: s.status, monitoring_until: s.monitoringUntil });
   const roles = rolesForPath(s.routingPath);
   const roleLines = roles
     .map((r) => `*${ROLE_LABEL[r]}:* ${s.holders[r] ? `<@${s.holders[r]}>` : "_unassigned_"}`)
@@ -183,6 +187,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
           : []),
       ],
     },
+    ...(soak ? [{ type: "context", elements: [{ type: "mrkdwn", text: soak }] }] : []),
     ...(s.maintenance?.length
       ? [{ type: "context", elements: [{ type: "mrkdwn", text: maintenanceLines(s.maintenance, s.appBaseUrl).join("\n") }] }]
       : []),
@@ -264,8 +269,9 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     latest_update_at: string | null;
     current_summary: string | null;
     current_summary_at: string | null;
+    monitoring_until: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at, monitoring_until FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -295,6 +301,7 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
       ? { text: inc.current_summary, at: inc.current_summary_at ?? undefined }
       : undefined,
     maintenance: await loadIncidentMaintenance(env, inc),
+    monitoringUntil: inc.monitoring_until ?? undefined,
   };
 }
 
