@@ -76,10 +76,14 @@ export async function scheduleMaintenance(
   const id = uid();
   const components = JSON.stringify(input.components ?? []);
   const regions = parseRegions(input.regions);
+  // Stored times are compared as text against toISOString() everywhere, so an
+  // offset or loose date format must become the same UTC form first (#297).
+  const startsAt = new Date(input.starts_at).toISOString();
+  const endsAt = new Date(input.ends_at).toISOString();
   await new D1Db(env.DB).run(
     `INSERT INTO maintenance_windows (id, title, body, components, regions, starts_at, ends_at, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
-    [id, input.title, input.body ?? null, components, JSON.stringify(regions), input.starts_at, input.ends_at],
+    [id, input.title, input.body ?? null, components, JSON.stringify(regions), startsAt, endsAt],
   );
   return {
     id,
@@ -87,8 +91,8 @@ export async function scheduleMaintenance(
     body: input.body ?? null,
     components: input.components ?? [],
     regions,
-    starts_at: input.starts_at,
-    ends_at: input.ends_at,
+    starts_at: startsAt,
+    ends_at: endsAt,
     status: "scheduled",
     created_at: nowIso(),
   };

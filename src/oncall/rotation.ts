@@ -185,7 +185,8 @@ export async function setOverride(
   const id = uid("shift");
   await db.run(
     "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 1)",
-    [id, responder, startsAt, endsAt],
+    // whoIsOnCall compares these as text, so store the UTC form whatever was sent (#297).
+    [id, responder, new Date(startsAt).toISOString(), new Date(endsAt).toISOString()],
   );
   return id;
 }
