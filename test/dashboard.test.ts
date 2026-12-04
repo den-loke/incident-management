@@ -232,7 +232,11 @@ describe("sticky incident dashboard", () => {
     const rolesBlock = actionBlocks.find((b) => b.block_id === "inc_dash_roles");
     const controlsBlock = actionBlocks.find((b) => b.block_id === "inc_dash_controls");
     expect(rolesBlock.elements.length).toBe(2); // two roles internally
-    expect(controlsBlock.elements.length).toBe(6); // five controls + the route switch (#202)
+    // Three buttons plus an overflow menu with Escalate, Change severity and the route switch (#219).
+    expect(controlsBlock.elements.map((e: any) => e.type)).toEqual(["button", "button", "button", "overflow"]);
+    expect(controlsBlock.elements.find((e: any) => e.text?.text === "Request resolve").style).toBe("primary");
+    const more = controlsBlock.elements.find((e: any) => e.type === "overflow");
+    expect(more.options.map((o: any) => o.value)).toEqual(["inc_ctl_escalate", "inc_ctl_severity", "inc_route:support"]);
   });
 
   it("external routing shows only the Customer Support Lead role", () => {

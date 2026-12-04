@@ -7,6 +7,7 @@
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { ROUTE_ACTION_PREFIX, setRoutingPath } from "../incidents/routing";
+import { DASH_MORE_ACTION } from "../incidents/dashboard";
 import { isRoutingPath } from "../status/types";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
@@ -44,7 +45,7 @@ interface BlockActionsPayload {
   channel?: { id?: string };
   trigger_id?: string;
   response_url?: string;
-  actions?: { action_id?: string; value?: string }[];
+  actions?: { action_id?: string; value?: string; selected_option?: { value?: string } }[];
   // The message the clicked button sits on (block_actions from a message).
   container?: { message_ts?: string };
   message?: { ts?: string };
@@ -105,6 +106,19 @@ export async function handleSlackInteractivity(
   }
 
   if (payload?.type === "block_actions") {
+    // The dashboard card's overflow menu: treat the chosen option as a click on
+    // the original button, so every handler below stays unchanged (#219).
+    const picked = payload.actions?.[0];
+    if (picked?.action_id === DASH_MORE_ACTION && picked.selected_option?.value) {
+      const chosen = picked.selected_option.value;
+      payload.actions = [
+        {
+          action_id: chosen,
+          // Route options carry their target as the value, as the old button did.
+          value: chosen.startsWith(ROUTE_ACTION_PREFIX) ? chosen.slice(ROUTE_ACTION_PREFIX.length) : chosen,
+        },
+      ];
+    }
     // The "Declare incident" Home-tab button opens a modal. views.open needs
     // the trigger_id promptly, so open it inline (awaited) before we ack.
     const action = payload.actions?.[0];
