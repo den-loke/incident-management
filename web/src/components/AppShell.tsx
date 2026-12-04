@@ -188,7 +188,7 @@ function MobileNav({ path, who }: { path: string; who: string }) {
       <span className="truncate text-sm font-semibold">{current?.label ?? "Incidents"}</span>
       {open &&
         createPortal(
-          <div className="fixed inset-0 z-50 bg-black/40" onClick={() => setOpen(false)}>
+          <div data-backdrop className="fixed inset-0 z-50 bg-black/40" onClick={() => setOpen(false)}>
             <div
               role="dialog"
               aria-modal="true"
