@@ -11,6 +11,7 @@ import {
   buildIntentClassifier,
   applyIntent,
   explicitUpdateBody,
+  isEmptyUpdateInstruction,
   isQuestion,
   invalidSeverityLevel,
   invalidSeverityReply,
@@ -266,6 +267,16 @@ export async function routeSlackEvent(
     // incident and nothing else (#201).
     const otherAnswer = await answerAboutOtherIncident(env, db, event, row.incident_id);
     if (otherAnswer) return otherAnswer;
+    if (isEmptyUpdateInstruction(event.text ?? "")) {
+      await buildRouterSlack(env)
+        .postMessage(
+          event.channel,
+          `<@${event.user ?? "there"}> Add the text after \`update:\`, for example \`update: pool raised, monitoring\`. Nothing was posted.`,
+          answerThreadTs(event),
+        )
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "update-empty" };
+    }
     let intent = await buildIntentClassifier(env).classify(event.text ?? "");
     // "update: <body>" posts the body as typed; the model only picks the
     // action, it never gets to trim or reword a responder's update (#208).

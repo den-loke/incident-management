@@ -142,6 +142,19 @@ describe("conversational control — router dispatch", () => {
     expect(updates.some((u) => u.body.endsWith(": pool raised"))).toBe(true);
   });
 
+  it("@bot update: with nothing after it posts nothing and tells the sender (#237)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV empty update");
+    const before = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    for (const text of ["<@U_BOT> update:", "<@U_BOT> update:   ", "<@U_BOT> post an update:"]) {
+      const res = await routeSlackEvent(mention(channelId, text), env as any);
+      expect(res).toMatchObject({ action: "answered", intent: "update-empty" });
+    }
+    const after = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    expect(after.length).toBe(before.length);
+    expect(after.some((u) => u.body.includes("Update requested by"))).toBe(false);
+    expect(slack.posted.some((m: any) => m.text.includes("Add the text after"))).toBe(true);
+  });
+
   it("@bot update please → posts an update", async () => {
     const { incidentId, channelId } = await declareInChannel("CV update");
     const res = await routeSlackEvent(mention(channelId, "<@U_BOT> update please"), env as any);
