@@ -3,11 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
+import { SeverityBadge } from "@/components/StatusBadge";
 import { Select } from "@/components/ui/form";
 import * as api from "@/lib/api";
 import type { FollowUp, HistoryIncident } from "@/types";
 import { ListRow } from "@/components/ui/list-row";
-import { SEVERITY_LABEL, ROUTING_PATH_LABEL, INCIDENT_LABEL } from "@/types";
+import { ROUTING_PATH_LABEL, INCIDENT_LABEL } from "@/types";
 
 function fmt(iso: string): string {
   const d = new Date(iso);
@@ -128,7 +129,7 @@ function History() {
                   }
                   aside={
                     <>
-                      <Badge variant="outline">{SEVERITY_LABEL[h.severity]}</Badge>
+                      <SeverityBadge severity={h.severity} />
                       <Badge variant="outline">{ROUTING_PATH_LABEL[h.routing_path]}</Badge>
                       <Badge variant={h.status === "resolved" ? "outline" : "default"}>{INCIDENT_LABEL[h.status]}</Badge>
                     </>

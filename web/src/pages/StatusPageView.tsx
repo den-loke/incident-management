@@ -1,8 +1,8 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { ComponentBadge, IncidentBadge } from "@/components/StatusBadge";
+import { ComponentBadge, IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
-import { overallLine, fmt, fmtDuration, worstIncident } from "@/components/incidentUi";
+import { overallLine, fmt, fmtDuration, sortBySeverity, worstIncident } from "@/components/incidentUi";
 import { Link } from "@/lib/router";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
@@ -23,7 +23,7 @@ function Dot({ healthy, active }: { healthy: boolean; active: boolean }) {
 }
 
 export function StatusPageView({ data }: { data: StatusResponse }) {
-  const active = data.incidents.filter((i) => i.status !== "resolved" && !i.is_drill);
+  const active = sortBySeverity(data.incidents.filter((i) => i.status !== "resolved" && !i.is_drill));
   const line = overallLine(data.components, active.length > 0);
   const worst = worstIncident(active);
   const healthy = active.length === 0 && data.components.every((c) => c.status === "operational");
@@ -114,8 +114,8 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
                   <ListRow
                     to={`/incidents/${inc.id}`}
                     title={inc.name}
-                    meta={<>{SEVERITY_LABEL[inc.severity]} · {regionsLabel(inc.regions)} · opened {fmt(inc.created_at)}</>}
-                    aside={<IncidentBadge status={inc.status} />}
+                    meta={<>{regionsLabel(inc.regions)} · opened {fmt(inc.created_at)}</>}
+                    aside={<><SeverityBadge severity={inc.severity} /><IncidentBadge status={inc.status} /></>}
                   />
                 </div>
               ))}

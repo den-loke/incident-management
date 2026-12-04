@@ -1,13 +1,13 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { IncidentBadge } from "@/components/StatusBadge";
-import { fmt } from "@/components/incidentUi";
+import { IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
+import { fmt, sortBySeverity } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
 import type { Incident, StatusResponse } from "@/types";
-import { SEVERITY_LABEL, ROUTING_PATH_LABEL } from "@/types";
+import { ROUTING_PATH_LABEL } from "@/types";
 
 function Row({ inc }: { inc: Incident }) {
   return (
@@ -22,7 +22,7 @@ function Row({ inc }: { inc: Incident }) {
       }
       aside={
         <>
-          <Badge variant="outline">{SEVERITY_LABEL[inc.severity]}</Badge>
+          <SeverityBadge severity={inc.severity} />
           <Badge variant="outline">{ROUTING_PATH_LABEL[inc.routing_path]}</Badge>
           <IncidentBadge status={inc.status} />
         </>
@@ -55,7 +55,8 @@ function Group({ title, items }: { title: string; items: Incident[] }) {
 export function IncidentsListPage({ data }: { data: StatusResponse }) {
   const real = data.incidents.filter((i) => !i.is_drill);
   const drills = data.incidents.filter((i) => i.is_drill);
-  const active = real.filter((i) => i.status !== "resolved");
+  // Worst first, then longest open; the resolved list keeps the API's newest-first order.
+  const active = sortBySeverity(real.filter((i) => i.status !== "resolved"));
   const resolved = real.filter((i) => i.status === "resolved");
   return (
     <div className="space-y-10">

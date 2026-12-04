@@ -4,6 +4,8 @@ import {
   INCIDENT_LABEL,
   type ComponentStatus,
   type IncidentStatus,
+  type IncidentSeverity,
+  SEVERITY_LABEL,
 } from "@/types";
 import { cn } from "@/lib/utils";
 
@@ -49,4 +51,19 @@ export function IncidentBadge({ status }: { status: IncidentStatus }) {
       {INCIDENT_LABEL[status]}
     </Badge>
   );
+}
+
+/** Severity at a glance, still monochrome: SEV1 filled black, SEV2 outline, SEV3 muted (#216). */
+export function SeverityBadge({ severity }: { severity: IncidentSeverity }) {
+  if (severity === "sev1") {
+    return <Badge variant="default" className="font-semibold">{SEVERITY_LABEL[severity]}</Badge>;
+  }
+  if (severity === "sev3") {
+    return (
+      <Badge variant="secondary" className="font-normal text-muted-foreground">
+        {SEVERITY_LABEL[severity]}
+      </Badge>
+    );
+  }
+  return <Badge variant="outline">{SEVERITY_LABEL[severity]}</Badge>;
 }
