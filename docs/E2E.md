@@ -55,7 +55,7 @@ export ZENDESK_WEBHOOK_SECRET=…               # optional; zendesk-to-incident 
 npm run e2e                                  # all scenarios
 npm run e2e -- --only sev1-lifecycle         # one scenario
 npm run e2e -- --purge                       # purge drill incidents afterwards
-npm run e2e -- --retry                       # retry a failure once; a pass on retry is marked flaky
+npm run e2e -- --retry                       # retry a failure once under its own run id (<run>-r2); a pass on retry is marked flaky
 npm run e2e:nightly                          # --purge-before --retry (what the nightly run uses)
 ```
 
