@@ -17,6 +17,7 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { isRoutingPath, type IncidentSeverity } from "../status/types";
+import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
@@ -251,6 +252,31 @@ export const MCP_TOOLS: ToolDef[] = [
         target_id: id, source: "mcp", detail: { regions },
       });
       return { incident_id: id, regions: regionsLabel(regions) };
+    },
+  },
+  {
+    name: "set_components",
+    description:
+      "Set which status-page components an open incident affects (by component id, as listed in the status payload). While it is open those components show as degraded on the Status page. An empty list clears them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        components: { type: "array", items: { type: "string" }, description: "Component ids, e.g. cmp_ordering. [] clears." },
+      },
+      required: ["incident_id", "components"],
+    },
+    handler: async (env, args, agentName) => {
+      const components = await parseComponentIds(env, args.components, true);
+      const id = await requireOpenIncident(env, args);
+      const outcome = await setIncidentComponents(env, id, components);
+      if (outcome === "resolved") throw resolvedError(id);
+      if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
+      await recordAudit(env, {
+        actor: `mcp:${agentName}`, action: "incident.components.set", target_type: "incident",
+        target_id: id, source: "mcp", detail: { components },
+      });
+      return { incident_id: id, components };
     },
   },
   {

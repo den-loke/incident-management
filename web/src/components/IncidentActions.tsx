@@ -1,6 +1,7 @@
 import { Siren } from "lucide-react";
 import { Field } from "@/components/ui/page";
 import { RegionPicker } from "@/components/Regions";
+import { ComponentPicker, type PickableComponent } from "@/components/ComponentPicker";
 import type { RegionId } from "@/types";
 import { useEffect, useState } from "react";
 import { Link } from "@/lib/router";
@@ -37,8 +38,14 @@ export function DeclareIncidentDialog({
   const [severity, setSeverity] = useState("sev2");
   const [routingPath, setRoutingPath] = useState("internal");
   const [regions, setRegions] = useState<RegionId[]>([]);
+  const [components, setComponents] = useState<string[]>([]);
+  const [allComponents, setAllComponents] = useState<PickableComponent[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || allComponents.length) return;
+    api.fetchStatus().then((s) => setAllComponents(s.components)).catch(() => {});
+  }, [open, allComponents.length]);
   // Hint lines come from the same fixed criteria as the Decision guide (#215).
   const [flow, setFlow] = useState<api.DecisionFlow | null>(null);
   useEffect(() => {
@@ -54,6 +61,7 @@ export function DeclareIncidentDialog({
     setSeverity("sev2");
     setRoutingPath("internal");
     setRegions([]);
+    setComponents([]);
     setErr(null);
   }
 
@@ -61,7 +69,7 @@ export function DeclareIncidentDialog({
     setBusy(true);
     setErr(null);
     try {
-      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions);
+      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions, components);
       reset();
       onClose();
       onDone();
@@ -112,6 +120,9 @@ export function DeclareIncidentDialog({
         </Field>
         <Field label="Affected regions" hint="Leave on “All regions” if you’re not sure. You can change it later.">
           <RegionPicker value={regions} onChange={setRegions} disabled={busy} />
+        </Field>
+        <Field label="Affected components (optional)" hint="Ticked components show as degraded on the Status page while this incident is open.">
+          <ComponentPicker all={allComponents} value={components} onChange={setComponents} disabled={busy} />
         </Field>
         <Field label="First update (optional)">
           <Textarea value={body} onChange={(e) => setBody(e.target.value)} />

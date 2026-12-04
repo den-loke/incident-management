@@ -3,9 +3,10 @@
 // The React SPA (web/) renders this; the Worker no longer renders HTML.
 
 import { REGIONS, readRegions, type RegionId } from "../regions";
+import { overlayIncidents, readComponentIds, type ComponentWithIncident } from "../incidentComponents";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
-import type { Component, Incident, IncidentUpdate } from "../status/types";
+import type { Incident, IncidentUpdate } from "../status/types";
 import type { Env } from "../env";
 import type { Session } from "../auth/session";
 import type { RoleAssignment } from "../roles/types";
@@ -22,6 +23,8 @@ export interface PendingResolution {
 export interface IncidentView extends Omit<Incident, "regions"> {
   /** Affected regions; [] = all regions. */
   regions: RegionId[];
+  /** Affected status-page components (ids); [] = none marked. */
+  components: string[];
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
@@ -37,7 +40,7 @@ export interface IncidentView extends Omit<Incident, "regions"> {
 
 export interface StatusPayload {
   viewer: { user_id: string; name: string };
-  components: Component[];
+  components: ComponentWithIncident[];
   incidents: IncidentView[];
   maintenance: MaintenanceWindow[];
   /** The fixed region list, for pickers and labels. */
@@ -64,7 +67,7 @@ export async function loadStatus(
 ): Promise<StatusPayload> {
   const db = new D1Db(env.DB);
   const sink = new InternalStatusSink(db);
-  const components = await sink.listComponents();
+  const components = await overlayIncidents(env, await sink.listComponents());
 
   // Recent incidents: unresolved first, then most-recent resolved.
   // Real and drill incidents are fetched separately so a burst of E2E drills
@@ -127,6 +130,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
     return {
       ...inc,
       regions: readRegions((inc as { regions?: string }).regions),
+      components: readComponentIds((inc as { components?: string }).components),
       updates: byUpdates.get(inc.id) ?? [],
       roles: byRoles.get(inc.id) ?? [],
       pending_resolution: p ? { requested_by: p.requested_by, requested_at: p.requested_at, note: p.note } : null,

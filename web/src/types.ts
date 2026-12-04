@@ -43,6 +43,8 @@ export interface Component {
   name: string;
   status: ComponentStatus;
   updated_at: string;
+  /** The open incident pulling this component down, when there is one. */
+  incident?: { id: string; name: string };
 }
 
 export interface IncidentUpdate {
@@ -81,6 +83,8 @@ export interface Incident {
   routing_path: RoutingPath;
   /** Affected regions; [] = all regions. */
   regions?: RegionId[];
+  /** Affected status-page components (ids); [] = none marked. */
+  components?: string[];
   /** 1 for E2E/practice drills: listed apart from real incidents, never on the status overview. */
   is_drill?: number;
   created_at: string;

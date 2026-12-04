@@ -66,7 +66,7 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
       <section>
         <h2 className="text-base font-semibold tracking-tight">Components</h2>
         <p className="mb-3 mt-0.5 text-sm text-muted-foreground">
-          Each part of the product and its health. Scheduled maintenance changes these automatically; incidents are listed below and don’t change them yet.
+          Each part of the product and its health. Scheduled maintenance changes these automatically, and an open incident marks the components it affects as degraded until it is resolved.
         </p>
         <Card>
           <CardContent className="p-0">
@@ -80,7 +80,17 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
                 <div key={c.id}>
                   {i > 0 && <Separator />}
                   <div className="flex items-center justify-between px-5 py-3.5">
-                    <span className="text-sm font-medium">{c.name}</span>
+                    <span className="min-w-0 text-sm font-medium">
+                      {c.name}
+                      {c.incident ? (
+                        <Link
+                          to={`/incidents/${c.incident.id}`}
+                          className="ml-2 text-xs font-normal text-muted-foreground underline underline-offset-2 hover:text-foreground hover:no-underline"
+                        >
+                          {c.incident.id}
+                        </Link>
+                      ) : null}
+                    </span>
                     <ComponentBadge status={c.status} />
                   </div>
                 </div>

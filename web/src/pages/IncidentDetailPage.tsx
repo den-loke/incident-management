@@ -12,6 +12,7 @@ import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
+import { ComponentPicker, componentsLabel, type PickableComponent } from "@/components/ComponentPicker";
 import type { RegionId } from "@/types";
 import { uname } from "@/lib/utils";
 import { SlackText } from "@/components/SlackText";
@@ -119,10 +120,12 @@ function PropertiesRail({
   incident,
   names,
   onChange,
+  allComponents,
 }: {
   incident: Incident;
   names?: Record<string, string>;
   onChange: () => void;
+  allComponents: PickableComponent[];
 }) {
   const d = deriveDurations(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
@@ -137,6 +140,7 @@ function PropertiesRail({
       </CardHeader>
       <CardContent className="space-y-4">
         <RegionsProp incident={incident} onChange={onChange} />
+        <ComponentsProp incident={incident} all={allComponents} onChange={onChange} />
         <Separator />
         {/* Timestamps & durations */}
         <div>
@@ -247,6 +251,77 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
     <div className="space-y-2 text-sm">
       <span className="text-muted-foreground">Regions affected</span>
       <RegionPicker value={value} onChange={setValue} disabled={busy} />
+      {err && <p className="text-xs text-bad">Couldn’t save: {err}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={busy} onClick={save}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Affected status-page components; editable while the incident is open (#231). */
+function ComponentsProp({
+  incident,
+  all,
+  onChange,
+}: {
+  incident: Incident;
+  all: PickableComponent[];
+  onChange: () => void;
+}) {
+  const open = incident.status !== "resolved";
+  const current = incident.components ?? [];
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState<string[]>(current);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setIncidentComponents(incident.id, value);
+      setEditing(false);
+      onChange();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="mt-3 flex items-baseline justify-between gap-4 text-sm">
+        <span className="shrink-0 text-muted-foreground">Components</span>
+        <span className="flex items-baseline gap-2 text-right">
+          <span className="font-medium">{componentsLabel(current, all)}</span>
+          {open ? (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              onClick={() => {
+                setValue(current);
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+          ) : null}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 space-y-2 text-sm">
+      <span className="text-muted-foreground">Components affected</span>
+      <p className="text-xs text-muted-foreground">Ticked components show as degraded on the Status page while this is open.</p>
+      <ComponentPicker all={all} value={value} onChange={setValue} disabled={busy} />
       {err && <p className="text-xs text-bad">Couldn’t save: {err}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>
@@ -446,7 +521,7 @@ export function IncidentDetailPage({
                 </Card>
               ) : null}
             </div>
-            <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} />
+            <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} allComponents={data.components} />
           </div>
         </>
       )}
