@@ -92,6 +92,8 @@ export interface Incident {
   identified_at: string | null;
   closed_at: string | null;
   last_updated_at: string | null;
+  /** Who declared it (audit actor), or null for older incidents. */
+  declared_by?: string | null;
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;

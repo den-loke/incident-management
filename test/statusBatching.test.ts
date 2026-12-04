@@ -31,6 +31,20 @@ describe("loadStatus batching (#252)", () => {
     }
   });
 
+  it("reports who declared each incident from the audit log (#270)", async () => {
+    const a = await declareIncident(env as any, "Declarer A");
+    const b = await declareIncident(env as any, "Declarer B");
+    ids.push(a.incidentId, b.incidentId);
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id IN (?, ?)").bind(a.incidentId, b.incidentId).run();
+    await env.DB.prepare(
+      "INSERT INTO audit_log (id, actor, action, target_type, target_id) VALUES ('dc-a', 'web:U_DECL', 'incident.declare', 'incident', ?)",
+    ).bind(a.incidentId).run();
+    const data = await loadStatus(env as any, { user_id: "U1", team_id: "T1", name: "x", exp: 0 } as any);
+    expect(data.incidents.find((i) => i.id === a.incidentId)!.declared_by).toBe("web:U_DECL");
+    expect(data.incidents.find((i) => i.id === b.incidentId)!.declared_by).toBeNull();
+    await env.DB.prepare("DELETE FROM audit_log WHERE id = 'dc-a'").run();
+  });
+
   it("keeps each incident's updates, roles and channel to itself", async () => {
     const a = await declareIncident(env as any, "Batch A");
     const b = await declareIncident(env as any, "Batch B");

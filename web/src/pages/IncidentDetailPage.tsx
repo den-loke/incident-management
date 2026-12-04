@@ -15,6 +15,7 @@ import { RegionPicker, regionsLabel } from "@/components/Regions";
 import { ComponentPicker, componentsLabel, type PickableComponent } from "@/components/ComponentPicker";
 import type { RegionId } from "@/types";
 import { uname } from "@/lib/utils";
+import { actorLabel } from "@/components/AuditSection";
 import { SlackText } from "@/components/SlackText";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
@@ -145,6 +146,7 @@ function PropertiesRail({
         {/* Timestamps & durations */}
         <div>
           <Prop label="Declared">{fmt(incident.created_at)}</Prop>
+          {incident.declared_by ? <Prop label="Declared by">{actorLabel(incident.declared_by, names)}</Prop> : null}
           {incident.identified_at ? (
             <Prop label="Identified">{fmt(incident.identified_at)}</Prop>
           ) : null}
@@ -412,10 +414,7 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
         ) : null}
       </CardHeader>
       <CardContent>
-        {items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No updates yet.</p>
-        ) : (
-          <ol className="space-y-4">
+        <ol className="space-y-4">
             {items.map((item, i) => {
               if (item.kind === "message") {
                 const m = item.message;
@@ -448,8 +447,18 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
                 </li>
               );
             })}
-          </ol>
-        )}
+            <li className="space-y-1" data-testid="timeline-declared">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">Declared</Badge>
+                <time className="text-xs text-muted-foreground">{fmt(incident.created_at)}</time>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
+                {" as "}{incident.severity.toUpperCase()}.
+                {items.length === 0 ? " No updates posted yet." : ""}
+              </p>
+            </li>
+        </ol>
       </CardContent>
     </Card>
   );
