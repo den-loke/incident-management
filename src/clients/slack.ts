@@ -31,6 +31,9 @@ export interface SlackClient {
   history(channel: string, limit?: number): Promise<SlackMessage[]>;
   /** Add a reaction emoji to a message (used to seed ✅/❌ affordances). */
   addReaction(channel: string, ts: string, emoji: string): Promise<void>;
+  /** Remove one of the bot's own reactions (reactions.remove). Optional: used to
+   * clear seeded ✅/❌ affordances once a decision is made. */
+  removeReaction?(channel: string, ts: string, emoji: string): Promise<void>;
   /** Publish a Block Kit view to a user's App Home tab. */
   viewsPublish(userId: string, blocks: unknown[]): Promise<void>;
   /** Open a modal view in response to a trigger (e.g. a Home-tab button). */
@@ -132,6 +135,15 @@ export class WebApiSlackClient implements SlackClient {
     } catch (e) {
       // already_reacted is benign (e.g. re-seeding an affordance).
       if (!String(e).includes("already_reacted")) throw e;
+    }
+  }
+
+  async removeReaction(channel: string, ts: string, emoji: string): Promise<void> {
+    try {
+      await this.call("reactions.remove", { channel, timestamp: ts, name: emoji });
+    } catch (e) {
+      // no_reaction is benign: the reaction was never there or already gone.
+      if (!String(e).includes("no_reaction")) throw e;
     }
   }
 

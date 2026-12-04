@@ -1,12 +1,13 @@
-import { env } from "cloudflare:test";
+import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyReaction, closePendingSuggestions } from "../src/incidents/suggestions";
+import { applyPublishButton, applyReaction, closePendingSuggestions, recordSuggestion } from "../src/incidents/suggestions";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { __setPostmortemSummarizer } from "../src/postmortem/service";
 import { __setDeclareSlackClient, declareIncident, resolveIncident } from "../src/incidents/commands";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
-import { suggestPostmortemPublish } from "../src/postmortem/suggest";
+import { PM_KEEP_DRAFT_ACTION, PM_PUBLISH_ACTION, suggestPostmortemPublish } from "../src/postmortem/suggest";
 import { PostmortemStore } from "../src/postmortem/store";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
@@ -20,6 +21,7 @@ let slack: FakeSlackClient;
 async function clean() {
   for (const id of [LONE, ...created]) {
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(id).run();
     await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(id).run();
     await env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id).run();
     await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id = ?").bind(id).run();
@@ -37,6 +39,34 @@ async function publishSuggestions(incidentId: string) {
   return r.results;
 }
 
+/** A signed block_actions click on a message's button, through the real endpoint. */
+async function clickOn(user: string, channel: string, messageTs: string, action_id: string, value: string) {
+  const payload = {
+    type: "block_actions",
+    user: { id: user },
+    channel: { id: channel },
+    container: { type: "message", message_ts: messageTs, channel_id: channel },
+    actions: [{ action_id, value }],
+  };
+  const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+  const t = String(Math.floor(Date.now() / 1000));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.SLACK_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${t}:${raw}`));
+  const sig = `v0=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  const ctx = createExecutionContext();
+  const res = await handleSlackInteractivity(
+    new Request("https://example.com/slack/interactivity", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": t, "X-Slack-Signature": sig },
+      body: raw,
+    }),
+    env as any,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
 async function pmStatus(incidentId: string) {
   return env.DB.prepare("SELECT status, published_at FROM postmortems WHERE incident_id = ?")
     .bind(incidentId).first<{ status: string; published_at: string | null }>();
@@ -50,7 +80,7 @@ async function declareAndResolve(name: string): Promise<string> {
   return incidentId;
 }
 
-describe("post-mortem publish suggestion (✅/❌ producer)", () => {
+describe("post-mortem publish suggestion (Publish / Keep as draft buttons)", () => {
   beforeEach(async () => {
     slack = new FakeSlackClient(false);
     __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
@@ -69,44 +99,96 @@ describe("post-mortem publish suggestion (✅/❌ producer)", () => {
     await clean();
   });
 
-  it("resolve posts one tracked suggestion in the incident channel and seeds ✅/❌", async () => {
+  it("resolve posts one tracked prompt with Publish / Keep as draft buttons and no reactions", async () => {
     const incidentId = await declareAndResolve("PM suggest posts");
     const rows = await publishSuggestions(incidentId);
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe("pending");
 
-    const msg = slack.posted.find((p) => p.ts === rows[0].ts);
+    const msg = slack.postedBlocks.find((p) => p.ts === rows[0].ts);
     expect(msg?.channel).toBe(rows[0].channel);
     expect(msg?.text).toContain(incidentId);
-    expect(msg?.text).toContain("React ✅ to publish");
-    const seeded = slack.reactions.filter((r) => r.ts === rows[0].ts).map((r) => r.emoji);
-    expect(seeded).toEqual(["white_check_mark", "x"]);
+    expect(msg?.text).not.toContain("React");
+    const actions = (msg?.blocks as any[]).find((b) => b.type === "actions");
+    expect(actions.elements.map((e: any) => e.action_id)).toEqual([PM_PUBLISH_ACTION, PM_KEEP_DRAFT_ACTION]);
+    expect(slack.reactions.filter((r) => r.ts === rows[0].ts)).toHaveLength(0);
     expect((await pmStatus(incidentId))?.status).toBe("draft");
   });
 
-  it("✅ on the suggestion publishes the post-mortem", async () => {
+  it("Publish publishes the post-mortem and the prompt loses its buttons", async () => {
     const incidentId = await declareAndResolve("PM suggest accept");
     const [sug] = await publishSuggestions(incidentId);
-    const out = await applyReaction(env as any, sug.channel, sug.ts, "white_check_mark", "U_pm_acceptor");
+    const out = await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_acceptor");
     expect(out).toEqual({ result: "accepted", kind: "publish_postmortem" });
     const pm = await pmStatus(incidentId);
     expect(pm?.status).toBe("published");
     expect(pm?.published_at).toBeTruthy();
-    // The prompt is rewritten so the channel sees it went out (#189).
     const upd = slack.updated.find((u) => u.ts === sug.ts && u.channel === sug.channel);
     expect(upd?.text).toContain("published by <@U_pm_acceptor>");
-    expect(upd?.text).not.toContain("React ✅");
+    expect((upd?.blocks as any[]).some((b) => b.type === "actions")).toBe(false);
   });
 
-  it("❌ keeps the post-mortem as a draft", async () => {
+  it("a real Publish click through the interactivity endpoint publishes", async () => {
+    const incidentId = await declareAndResolve("PM suggest click endpoint");
+    const [sug] = await publishSuggestions(incidentId);
+    const res = await clickOn("U_pm_clicker", sug.channel, sug.ts, PM_PUBLISH_ACTION, incidentId);
+    expect(res.status).toBe(200);
+    expect((await pmStatus(incidentId))?.status).toBe("published");
+    expect((await publishSuggestions(incidentId))[0].decided_by).toBe("U_pm_clicker");
+    const audit = await env.DB.prepare(
+      "SELECT detail FROM audit_log WHERE action = 'suggestion.accept' AND target_id = ? ORDER BY rowid DESC LIMIT 1",
+    ).bind(incidentId).first<{ detail: string }>();
+    expect(audit?.detail).toContain("button");
+  });
+
+  it("Keep as draft keeps the post-mortem a draft and removes the buttons", async () => {
     const incidentId = await declareAndResolve("PM suggest reject");
     const [sug] = await publishSuggestions(incidentId);
-    const out = await applyReaction(env as any, sug.channel, sug.ts, "x", "U_pm_rejecter");
+    const out = await applyPublishButton(env as any, sug.channel, sug.ts, false, "U_pm_rejecter");
     expect(out).toEqual({ result: "rejected", kind: "publish_postmortem" });
     expect((await pmStatus(incidentId))?.status).toBe("draft");
     expect((await publishSuggestions(incidentId))[0].status).toBe("rejected");
     const upd = slack.updated.find((u) => u.ts === sug.ts);
     expect(upd?.text).toContain("kept as a draft by <@U_pm_rejecter>");
+    expect((upd?.blocks as any[]).some((b) => b.type === "actions")).toBe(false);
+  });
+
+  it("a ✅/❌ reaction on a button prompt does nothing", async () => {
+    const incidentId = await declareAndResolve("PM suggest stray reaction");
+    const [sug] = await publishSuggestions(incidentId);
+    expect(await applyReaction(env as any, sug.channel, sug.ts, "white_check_mark", "U_pm_react"))
+      .toEqual({ result: "ignored", reason: "buttons_only" });
+    expect(await applyReaction(env as any, sug.channel, sug.ts, "x", "U_pm_react"))
+      .toEqual({ result: "ignored", reason: "buttons_only" });
+    expect((await pmStatus(incidentId))?.status).toBe("draft");
+    expect((await publishSuggestions(incidentId))[0].status).toBe("pending");
+  });
+
+  it("a second click after the decision re-settles the prompt and changes nothing", async () => {
+    const incidentId = await declareAndResolve("PM suggest double click");
+    const [sug] = await publishSuggestions(incidentId);
+    await applyPublishButton(env as any, sug.channel, sug.ts, false, "U_pm_first");
+    const out = await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_second");
+    expect(out).toEqual({ result: "ignored", reason: "already_decided" });
+    expect((await pmStatus(incidentId))?.status).toBe("draft");
+    const last = slack.updated.filter((u) => u.ts === sug.ts).at(-1);
+    expect(last?.text).toContain("kept as a draft by <@U_pm_first>");
+  });
+
+  it("a legacy ✅ prompt still publishes on ✅ and clears the bot's seeded reactions", async () => {
+    const incidentId = await declareAndResolve("PM suggest legacy");
+    const [btn] = await publishSuggestions(incidentId);
+    // Simulate a prompt posted before the buttons: no ui payload, seeded ✅/❌.
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ? AND kind = 'publish_postmortem'").bind(incidentId).run();
+    const ts = await slack.postMessage(btn.channel, "legacy prompt");
+    await recordSuggestion(env as any, { incidentId, channel: btn.channel, ts, kind: "publish_postmortem" });
+    await slack.addReaction(btn.channel, ts, "white_check_mark");
+    await slack.addReaction(btn.channel, ts, "x");
+
+    const out = await applyReaction(env as any, btn.channel, ts, "white_check_mark", "U_pm_legacy");
+    expect(out).toEqual({ result: "accepted", kind: "publish_postmortem" });
+    expect((await pmStatus(incidentId))?.status).toBe("published");
+    expect(slack.reactions.filter((r) => r.ts === ts)).toHaveLength(0);
   });
 
   it("does not post a second prompt while one is pending", async () => {
@@ -133,25 +215,28 @@ describe("post-mortem publish suggestion (✅/❌ producer)", () => {
     expect(slack.posted.filter((p) => p.channel === "C_pmsug_lone")).toHaveLength(0);
   });
 
-  it("a ✅ after the post-mortem was published elsewhere is a no-op", async () => {
+  it("Publish after the post-mortem was published elsewhere is a no-op", async () => {
     const incidentId = await declareAndResolve("PM suggest late accept");
     const [sug] = await publishSuggestions(incidentId);
     await new PostmortemStore(new D1Db(env.DB)).publish(incidentId);
     const before = (await pmStatus(incidentId))?.published_at;
 
-    const out = await applyReaction(env as any, sug.channel, sug.ts, "white_check_mark", "U_pm_late");
+    const out = await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_late");
     expect(out.result).toBe("accepted");
     expect((await pmStatus(incidentId))?.published_at).toBe(before);
   });
 
-  it("publishing from the web closes the pending prompt so a late reaction does nothing", async () => {
+  it("publishing from the web closes the pending prompt so a late click does nothing", async () => {
     const incidentId = await declareAndResolve("PM suggest web publish");
     await closePendingSuggestions(env as any, incidentId, "publish_postmortem", "accepted", "web:U_pm_web");
     const [sug] = await publishSuggestions(incidentId);
     expect(sug.status).toBe("accepted");
     expect(sug.decided_by).toBe("web:U_pm_web");
     expect(slack.updated.find((u) => u.ts === sug.ts)?.text).toContain("published by <@U_pm_web> (web)");
-    const out = await applyReaction(env as any, sug.channel, sug.ts, "x", "U_pm_after");
-    expect(out).toEqual({ result: "ignored", reason: "not_a_suggestion" });
+    const out = await applyPublishButton(env as any, sug.channel, sug.ts, false, "U_pm_after");
+    expect(out).toEqual({ result: "ignored", reason: "already_decided" });
+    // The late click must not change anything (this test never published).
+    expect((await pmStatus(incidentId))?.status).toBe("draft");
+    expect((await publishSuggestions(incidentId))[0].decided_by).toBe("web:U_pm_web");
   });
 });

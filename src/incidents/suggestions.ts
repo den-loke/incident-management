@@ -3,7 +3,9 @@
 //
 // When the bot posts a suggestion (confirm-resolve, publish-postmortem, ...) it
 // records the message via recordSuggestion(). A reaction_added ✅/❌ on that exact
-// (channel, ts) is resolved here and dispatched to the matching action. Reactions
+// (channel, ts) is resolved here and dispatched to the matching action. The
+// post-mortem publish prompt uses buttons instead (applyPublishButton); its
+// reactions are ignored unless it predates the buttons. Reactions
 // on any message NOT tracked in incident_suggestions are ignored — this is
 // deliberately not "pin/act on any message".
 
@@ -67,13 +69,18 @@ export async function recordSuggestion(
   );
 }
 
-function parsePayload(raw: string | null): { requestedBy?: string } | null {
+function parsePayload(raw: string | null): { requestedBy?: string; ui?: string } | null {
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as { requestedBy?: string };
+    return JSON.parse(raw) as { requestedBy?: string; ui?: string };
   } catch {
     return null;
   }
+}
+
+/** A prompt posted with buttons: decided by clicks only, never by reactions. */
+function isButtonPrompt(sug: Suggestion): boolean {
+  return parsePayload(sug.payload)?.ui === "buttons";
 }
 
 async function findPending(
@@ -90,7 +97,7 @@ async function findPending(
 export type ReactionOutcome =
   | { result: "accepted"; kind: SuggestionKind }
   | { result: "rejected"; kind: SuggestionKind }
-  | { result: "ignored"; reason: "not_a_suggestion" | "already_decided" | "unknown_emoji" | "self_reaction" };
+  | { result: "ignored"; reason: "not_a_suggestion" | "already_decided" | "unknown_emoji" | "self_reaction" | "buttons_only" };
 
 /**
  * Handle a reaction_added on a message. Only acts when (channel, ts) is a pending
@@ -110,6 +117,8 @@ export async function applyReaction(
   const db = new D1Db(env.DB);
   const sug = await findPending(db, channel, ts);
   if (!sug) return { result: "ignored", reason: "not_a_suggestion" };
+  // Button prompts (post-mortem publish) ignore stray ✅/❌ reactions.
+  if (isButtonPrompt(sug)) return { result: "ignored", reason: "buttons_only" };
 
   // The requester's own ✅ on a confirm-resolve must not consume the
   // suggestion: confirmResolve would refuse it (two-person rule), and the
@@ -123,8 +132,20 @@ export async function applyReaction(
     }
   }
 
+  return decide(env, sug, accept, userId, "reaction");
+}
+
+/** Claim a pending suggestion for one decision and dispatch it. First wins. */
+async function decide(
+  env: Env,
+  sug: Suggestion,
+  accept: boolean,
+  userId: string,
+  via: "reaction" | "button",
+): Promise<ReactionOutcome> {
+  const db = new D1Db(env.DB);
   // Atomically claim the decision: first accept/reject wins. The WHERE status =
-  // 'pending' guard means a racing second reaction updates zero rows.
+  // 'pending' guard means a racing second decision updates zero rows.
   const decision = accept ? "accepted" : "rejected";
   await db.run(
     "UPDATE incident_suggestions SET status = ?, decided_by = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
@@ -135,13 +156,13 @@ export async function applyReaction(
     [sug.id],
   );
   // Someone else won the race between our read and update.
-  if (!claimed || claimed.decided_by !== userId) {
+  if (!claimed || claimed.decided_by !== userId || claimed.status !== decision) {
     return { result: "ignored", reason: "already_decided" };
   }
 
   await auditSlack(env, userId, accept ? "suggestion.accept" : "suggestion.reject", { type: "incident", id: sug.incident_id }, {
     kind: sug.kind,
-    via: "reaction",
+    via,
   });
   if (accept) {
     await dispatchAccept(env, sug, userId);
@@ -149,6 +170,34 @@ export async function applyReaction(
   }
   await dispatchReject(env, sug, userId);
   return { result: "rejected", kind: sug.kind };
+}
+
+/**
+ * A click on the post-mortem prompt's Publish / Keep as draft button. Acts only
+ * on a pending publish_postmortem suggestion at (channel, ts). When the prompt
+ * was already decided (double click, or published on the web) the message is
+ * re-settled so no live buttons linger.
+ */
+export async function applyPublishButton(
+  env: Env,
+  channel: string,
+  ts: string,
+  publish: boolean,
+  userId: string,
+): Promise<ReactionOutcome> {
+  const db = new D1Db(env.DB);
+  const sug = await findPending(db, channel, ts);
+  if (sug && sug.kind === "publish_postmortem") return decide(env, sug, publish, userId, "button");
+
+  const done = await db.get<Suggestion>(
+    "SELECT * FROM incident_suggestions WHERE channel = ? AND ts = ? AND kind = 'publish_postmortem'",
+    [channel, ts],
+  );
+  if (!done) return { result: "ignored", reason: "not_a_suggestion" };
+  const pm = await new PostmortemStore(db).get(done.incident_id);
+  const by = done.decided_by ?? userId;
+  await settlePublishPrompt(env, done, pm?.status === "published" ? "already_published" : "kept_draft", by);
+  return { result: "ignored", reason: "already_decided" };
 }
 
 async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promise<void> {
@@ -239,6 +288,8 @@ async function settlePublishPrompt(
       { incidentId: sug.incident_id, channel: sug.channel, ts: sug.ts },
       outcome,
       userId,
+      // Legacy ✅/❌ prompts carry the bot's seeded reactions; clear them.
+      { clearSeededReactions: !isButtonPrompt(sug) },
     );
   } catch {
     /* non-fatal: the decision stands even if Slack can't be edited */

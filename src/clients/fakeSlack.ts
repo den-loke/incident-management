@@ -89,6 +89,11 @@ export class FakeSlackClient implements SlackClient {
     if (this.log) console.log(`[fake-slack] addReaction(${channel}, ${ts}, :${emoji}:)`);
   }
 
+  async removeReaction(channel: string, ts: string, emoji: string): Promise<void> {
+    this.reactions = this.reactions.filter((r) => !(r.channel === channel && r.ts === ts && r.emoji === emoji));
+    if (this.log) console.log(`[fake-slack] removeReaction(${channel}, ${ts}, :${emoji}:)`);
+  }
+
   async viewsPublish(userId: string, blocks: unknown[]): Promise<void> {
     // Keep only the latest published view per user (mirrors Slack's semantics).
     this.publishedViews = this.publishedViews.filter((v) => v.userId !== userId);
