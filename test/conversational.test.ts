@@ -234,6 +234,39 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("<@U_ALICE>"))).toBe(true);
   });
 
+  it("@bot escalate says so when the DM could not be delivered (#279)", async () => {
+    const { channelId } = await declareInChannel("CV escalate fail");
+    slack.posted.length = 0;
+    const real = slack.postMessage.bind(slack);
+    slack.postMessage = async (channel: string, text: string, threadTs?: string) => {
+      if (channel === "U_ALICE") throw new Error("cannot_dm_bot");
+      return real(channel, text, threadTs);
+    };
+    await routeSlackEvent(mention(channelId, "<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("escalated to"))).toBe(false);
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("could not be delivered"))).toBe(true);
+  });
+
+  it("the escalated person joining the channel is acknowledged once (#279)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV escalate ack");
+    await routeSlackEvent(mention(channelId, "<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    slack.posted.length = 0;
+    const join = (user: string) =>
+      routeSlackEvent(
+        { type: "event_callback", authorizations: [{ user_id: "U_BOT" }], event: { type: "member_joined_channel", channel: channelId, user } } as any,
+        env as any,
+      );
+    const other = await join("U_RANDOM");
+    expect(other.intent).not.toBe("escalation-ack");
+    const res = await join("U_ALICE");
+    expect(res.intent).toBe("escalation-ack");
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("<@U_ALICE> acknowledged"))).toBe(true);
+    slack.posted.length = 0;
+    await join("U_ALICE");
+    expect(slack.posted.some((p) => p.text.includes("acknowledged"))).toBe(false);
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(incidentId).run();
+  });
+
   it("@bot resolve → requests joint resolution", async () => {
     const { incidentId, channelId } = await declareInChannel("CV resolve");
     const res = await routeSlackEvent(mention(channelId, "<@U_BOT> resolve please"), env as any);

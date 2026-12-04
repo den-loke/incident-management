@@ -312,8 +312,8 @@ export async function applyIntent(
       const { buildRouterSlack } = await import("../router");
       const slack = buildRouterSlack(env);
       const reason = intent.text ? `: “${intent.text}”` : ".";
-      await slack.postMessage(intent.target, `:rotating_light: <@${userId}> is pulling you into <#${channelId}>${reason}`).catch(() => {});
-      await slack.postMessage(channelId, `<@${userId}> escalated to <@${intent.target}> for more hands${reason}`).catch(() => {});
+      const { escalateToUser } = await import("./escalate");
+      await escalateToUser(env, slack, { incidentId, channelId, from: userId, target: intent.target, reason, via: "mention" });
       return { applied: "escalate" };
     }
     case "summarize": {

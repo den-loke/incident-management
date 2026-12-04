@@ -322,17 +322,11 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
           "SELECT channel FROM incident_channels WHERE incident_id = ?",
           [incidentId],
         );
-        const mention = chan?.channel ? `<#${chan.channel}>` : "an incident";
         const reason = msg ? `: “${msg}”` : ".";
-        await slack
-          .postMessage(target, `:rotating_light: <@${userId}> is pulling you into ${mention}${reason}`)
-          .catch(() => {});
         if (chan?.channel) {
-          await slack
-            .postMessage(chan.channel, `<@${userId}> escalated to <@${target}> for more hands${reason}`)
-            .catch(() => {});
+          const { escalateToUser } = await import("./escalate");
+          await escalateToUser(env, slack, { incidentId, channelId: chan.channel, from: userId, target, reason, via: "modal" });
         }
-        await auditSlack(env, userId, "incident.escalate", { type: "incident", id: incidentId }, { target });
       }
       return true;
     }
