@@ -186,11 +186,17 @@ function OverrideDialog({
 }
 
 function EscalationPathDiagram({ path }: { path: OncallEscalationPath }) {
+  // A fixed explainer, so it stays folded away until someone wants it (#218).
   return (
-    <Section
-      title="Escalation path"
-      description={`What happens when nobody acknowledges an alert. Each level waits ${path.ack_timeout_minutes} minutes for an ack before moving on. Anyone on the rotation can ack to stop it. This ladder is fixed.`}
-    >
+    <details className="group mb-10">
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-base font-semibold tracking-tight [&::-webkit-details-marker]:hidden">
+        <span className="text-muted-foreground transition-transform group-open:rotate-90" aria-hidden>›</span>
+        Escalation path
+        <span className="text-sm font-normal text-muted-foreground">how an unacknowledged alert escalates</span>
+      </summary>
+      <p className="mb-3 mt-2 max-w-2xl text-sm text-muted-foreground">
+        {`What happens when nobody acknowledges an alert. Each level waits ${path.ack_timeout_minutes} minutes for an ack before moving on. Anyone on the rotation can ack to stop it. This ladder is fixed.`}
+      </p>
       <Card>
         <CardContent className="p-0">
           {path.steps.map((s, i) => (
@@ -212,7 +218,7 @@ function EscalationPathDiagram({ path }: { path: OncallEscalationPath }) {
           ))}
         </CardContent>
       </Card>
-    </Section>
+    </details>
   );
 }
 

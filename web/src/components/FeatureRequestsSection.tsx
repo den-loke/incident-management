@@ -95,6 +95,8 @@ export function FeatureRequestsSection() {
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The list comes first; the form opens from a button (#218).
+  const [suggesting, setSuggesting] = useState(false);
   const [focusId] = useState(() => new URLSearchParams(window.location.search).get("id"));
   const focusRef = useRef<HTMLDivElement | null>(null);
 
@@ -160,6 +162,7 @@ export function FeatureRequestsSection() {
       setDetails("");
       setSort("new");
       setFilter("active");
+      setSuggesting(false);
       await load();
     } catch (e) {
       setError(String((e as Error).message ?? e));
@@ -205,6 +208,7 @@ export function FeatureRequestsSection() {
         </p>
       )}
 
+      {suggesting ? (
       <Section title="Suggest something" description="Check the list first: if it's already there, upvote it instead.">
         <form className="max-w-2xl space-y-3" onSubmit={submit}>
           <Field label="What would you like?" hint={`${title.length}/${TITLE_MAX}`}>
@@ -241,11 +245,16 @@ export function FeatureRequestsSection() {
         </form>
       </Section>
 
+      ) : null}
+
       <Section
         title="Requests"
         description="Sorted by votes so the most wanted ideas are on top. Done and declined ones are under All."
         action={
           <>
+            <Button size="sm" onClick={() => setSuggesting((v) => !v)} aria-expanded={suggesting}>
+              {suggesting ? "Close" : "Suggest something"}
+            </Button>
             <Select aria-label="Filter by status" value={filter} onChange={(e) => setFilter(e.target.value as Filter)} className="h-8 w-auto">
               <option value="active">Active ({counts.active ?? 0})</option>
               <option value="all">All ({counts.all ?? 0})</option>
@@ -281,7 +290,7 @@ export function FeatureRequestsSection() {
             ) : shown.length === 0 ? (
               <EmptyState title={data.requests.length === 0 ? "No requests yet" : "Nothing with this status"}>
                 {data.requests.length === 0
-                  ? "Be the first: type your idea above and press Add request."
+                  ? "Be the first: press Suggest something."
                   : "Pick All in the filter to see every request."}
               </EmptyState>
             ) : (

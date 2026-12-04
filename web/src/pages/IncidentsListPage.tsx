@@ -6,6 +6,8 @@ import { fmt, fmtDuration, sortBySeverity } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
+import { useState } from "react";
+import { Select } from "@/components/ui/form";
 import type { Incident, StatusResponse } from "@/types";
 import { ROUTING_PATH_LABEL } from "@/types";
 
@@ -55,7 +57,13 @@ function Group({ title, items }: { title: string; items: Incident[] }) {
 }
 
 export function IncidentsListPage({ data }: { data: StatusResponse }) {
-  const real = data.incidents.filter((i) => !i.is_drill);
+  // Severity and route filters live here now (they used to be an Incident history section on Follow-ups).
+  const [severity, setSeverity] = useState("");
+  const [route, setRoute] = useState("");
+  const filtering = Boolean(severity || route);
+  const real = data.incidents.filter(
+    (i) => !i.is_drill && (!severity || i.severity === severity) && (!route || i.routing_path === route),
+  );
   const drills = data.incidents.filter((i) => i.is_drill);
   // Worst first, then longest open; the resolved list keeps the API's newest-first order.
   const active = sortBySeverity(real.filter((i) => i.status !== "resolved"));
@@ -66,6 +74,22 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
         title="Incidents"
         live
         description="Everything declared so far. Open one to post updates, change severity, resolve it or write the post-mortem."
+        actions={
+          <>
+            <Select className="h-8 w-auto" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label="Filter by severity">
+              <option value="">All severities</option>
+              <option value="sev1">SEV1</option>
+              <option value="sev2">SEV2</option>
+              <option value="sev3">SEV3</option>
+            </Select>
+            <Select className="h-8 w-auto" value={route} onChange={(e) => setRoute(e.target.value)} aria-label="Filter by route">
+              <option value="">All routes</option>
+              <option value="internal">Internal</option>
+              <option value="external">External</option>
+              <option value="support">Support only</option>
+            </Select>
+          </>
+        }
       />
       {data.incidents.length === 0 ? (
         <Card>
@@ -76,9 +100,14 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
         </Card>
       ) : (
         <>
+          {filtering && active.length + resolved.length === 0 ? (
+            <Card>
+              <EmptyState title="No incidents match">Try “All severities” and “All routes”.</EmptyState>
+            </Card>
+          ) : null}
           <Group title="Active" items={active} />
           <Group title="Resolved" items={resolved} />
-          <Group title="Drills (E2E and practice)" items={drills} />
+          {!filtering ? <Group title="Drills (E2E and practice)" items={drills} /> : null}
         </>
       )}
     </div>

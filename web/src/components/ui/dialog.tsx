@@ -26,6 +26,7 @@ export function Dialog({
   // header would otherwise be trapped in the header's containing block.
   return createPortal(
     <div
+      data-backdrop
       className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4"
       onClick={onClose}
     >

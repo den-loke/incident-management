@@ -102,6 +102,11 @@
   html {
     scrollbar-gutter: stable;
   }
+  /* A fixed backdrop can't paint over the reserved gutter, so darken the page
+     canvas by the same 40% black while any backdrop is open (#218). */
+  html:has([data-backdrop]) {
+    background-color: color-mix(in srgb, hsl(var(--surface)) 60%, black);
+  }
   body {
     @apply bg-surface text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;

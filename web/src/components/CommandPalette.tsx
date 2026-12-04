@@ -9,7 +9,7 @@
 // Dependency-free: no cmdk library, matching the project's zero-dep hash router.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { navigate } from "@/lib/router";
+import { navigate, useRoute } from "@/lib/router";
 import { NAV } from "@/components/AppShell";
 import { SEVERITY_LABEL, INCIDENT_LABEL, type StatusResponse } from "@/types";
 import { askQuestion, type AskResponse } from "@/lib/api";
@@ -23,6 +23,10 @@ interface Command {
   /** Extra words folded into the match haystack (aliases, incident names). */
   keywords?: string;
   hint?: string;
+  /** Set on per-incident actions: shown only on that incident's page or when its id is typed (#218). */
+  actionFor?: string;
+  /** Set on "Go to INC-n" rows of resolved incidents: shown only once something is typed. */
+  searchOnly?: boolean;
   run: () => void;
 }
 
@@ -90,6 +94,7 @@ function buildCommands(
       title: `${handle} — ${inc.name}`,
       keywords: `${inc.id} ${inc.name} ${meta}`,
       hint: meta,
+      searchOnly: !isOpen,
       run: () => {
         navigate(detailPath);
         close();
@@ -108,6 +113,7 @@ function buildCommands(
           title: `${label} on ${handle}`,
           keywords: `${inc.name} ${verb}`,
           hint: inc.name,
+          actionFor: inc.id,
           run: () => {
             navigate(detailPath);
             close();
@@ -149,6 +155,7 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  const path = useRoute();
   const commands = useMemo(
     () => buildCommands(data, onDeclare, onClose),
     [data, onDeclare, onClose],
@@ -165,7 +172,16 @@ export function CommandPalette({
 
   const filtered = useMemo(() => {
     const q = query.trim();
-    const hits = commands.filter((c) => matches(q, `${c.title} ${c.keywords ?? ""}`));
+    const here = decodeURIComponent(path.match(/^\/incidents\/([^/]+)/)?.[1] ?? "").toLowerCase();
+    const typed = q.toLowerCase();
+    const hits = commands.filter((c) => {
+      if (!matches(q, `${c.title} ${c.keywords ?? ""}`)) return false;
+      // Default view: Declare, active incidents, pages. Per-incident actions
+      // appear on that incident's page or when its id is typed.
+      if (c.actionFor && !(c.actionFor.toLowerCase() === here || typed.includes(incidentHandle(c.actionFor).toLowerCase()) || typed.includes(c.actionFor.toLowerCase()))) return false;
+      if (c.searchOnly && !q) return false;
+      return true;
+    });
     // Tier 3: anything that reads like a question can be asked of the data.
     if (q.length >= 3) {
       const askCmd: Command = { id: "ask", group: "Ask", title: `Ask: ${q}`, hint: "answers from incident data", run: () => runAsk(q) };
@@ -173,7 +189,7 @@ export function CommandPalette({
       return q.includes(" ") || q.endsWith("?") || hits.length === 0 ? [askCmd, ...hits] : [...hits, askCmd];
     }
     return hits;
-  }, [commands, query, runAsk]);
+  }, [commands, query, runAsk, path]);
 
   // Reset transient state each time the palette opens.
   useEffect(() => {
@@ -229,6 +245,7 @@ export function CommandPalette({
 
   return (
     <div
+      data-backdrop
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-[12vh]"
       onMouseDown={onClose}
       role="presentation"
