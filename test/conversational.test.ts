@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { ruleClassify, stripMention, isQuestion, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { ruleClassify, stripMention, isQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
@@ -61,6 +61,14 @@ describe("intent — ruleClassify", () => {
     expect(isQuestion("<@U_BOT> summarize please")).toBe(false);
     expect(isQuestion("<@U_BOT> post a summary")).toBe(false);
   });
+  it("explicitUpdateBody returns the text after `update:` verbatim (#208)", () => {
+    expect(explicitUpdateBody("<@U_BOT> update: pool raised, monitoring")).toBe("pool raised, monitoring");
+    expect(explicitUpdateBody("<@U_BOT> post an update: vendor says ETA 10:30")).toBe("vendor says ETA 10:30");
+    expect(explicitUpdateBody("<@U_BOT> Update:  multi\nline  ")).toBe("multi\nline");
+    expect(explicitUpdateBody("<@U_BOT> update please")).toBeUndefined();
+    expect(explicitUpdateBody("<@U_BOT> update:")).toBeUndefined();
+    expect(explicitUpdateBody("<@U_BOT> set status to identified: update: x")).toBeUndefined();
+  });
   it("gibberish → unknown", () => {
     expect(ruleClassify("<@U_BOT> asdfghjkl").action).toBe("unknown");
   });
@@ -101,6 +109,37 @@ describe("conversational control — router dispatch", () => {
     const { incidentId, channelId } = await declareIncident(env as any, name);
     return { incidentId, channelId };
   }
+
+  it("@bot update: <body> posts the body as typed even when the model trims it (#208)", async () => {
+    // A model classifier that picks the right action but shortens the text.
+    __setIntentClassifier(() => ({
+      classify: async () => ({ action: "update", text: "balance service connection pool raised" }),
+    }));
+    const { incidentId, channelId } = await declareInChannel("CV verbatim update");
+    const res = await routeSlackEvent(
+      mention(channelId, "<@U_BOT> update: balance service connection pool raised, monitoring"),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "mention-actioned", intent: "update" });
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    expect(updates.some((u) => u.body.endsWith("balance service connection pool raised, monitoring"))).toBe(true);
+  });
+
+  it("an update without an explicit colon body keeps the classifier's text (#208)", async () => {
+    __setIntentClassifier(() => ({
+      classify: async () => ({ action: "update", text: "pool raised" }),
+    }));
+    const { incidentId, channelId } = await declareInChannel("CV model update");
+    await routeSlackEvent(mention(channelId, "<@U_BOT> please let everyone know the pool was raised"), env as any);
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    expect(updates.some((u) => u.body.endsWith(": pool raised"))).toBe(true);
+  });
 
   it("@bot update please → posts an update", async () => {
     const { incidentId, channelId } = await declareInChannel("CV update");
