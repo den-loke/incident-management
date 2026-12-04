@@ -20,6 +20,7 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
     <div className="space-y-10">
       <PageHeader
         title="Status"
+        live
         description="How our product is doing right now. Only people in our Slack workspace can see this page."
       />
 

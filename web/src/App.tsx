@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { LiveContext, useAutoRefresh } from "@/lib/live";
 import { fetchIncident, fetchStatus, UnauthorizedError } from "@/lib/api";
 import { LoginScreen } from "@/components/LoginScreen";
 import { AppShell } from "@/components/AppShell";
@@ -33,38 +34,37 @@ function IncidentRoute({ data, onChange }: { data: StatusResponse; onChange: () 
   const inList = data.incidents.some((i) => i.id === id);
   // Incidents older than the status payload's recent window are fetched by id,
   // so links to them still open (#154). Refetched whenever the payload changes.
-  const [extra, setExtra] = useState<{ id: string; data: StatusResponse } | "missing" | null>(null);
+  // The previous result stays on screen while a background refresh runs, so the
+  // page never remounts and typed text survives (#212).
+  const [extra, setExtra] = useState<{ id: string; data: StatusResponse | "missing" } | null>(null);
   useEffect(() => {
     if (inList) return;
     let cancelled = false;
-    setExtra(null);
     fetchIncident(id)
       .then((r) => {
         if (cancelled) return;
-        setExtra(
-          r
+        setExtra({
+          id,
+          data: r
             ? {
-                id,
-                data: {
-                  ...data,
-                  incidents: [...data.incidents, r.incident],
-                  user_names: { ...data.user_names, ...r.user_names },
-                },
+                ...data,
+                incidents: [...data.incidents, r.incident],
+                user_names: { ...data.user_names, ...r.user_names },
               }
             : "missing",
-        );
+        });
       })
-      .catch(() => !cancelled && setExtra("missing"));
+      .catch(() => !cancelled && setExtra({ id, data: "missing" }));
     return () => {
       cancelled = true;
     };
   }, [id, inList, data]);
   if (inList) return <IncidentDetailPage id={id} data={data} onChange={onChange} />;
-  if (extra === null || (extra !== "missing" && extra.id !== id)) {
+  if (extra === null || extra.id !== id) {
     return <p className="text-sm text-muted-foreground">Loading incident…</p>;
   }
   return (
-    <IncidentDetailPage id={id} data={extra === "missing" ? data : extra.data} onChange={onChange} />
+    <IncidentDetailPage id={id} data={extra.data === "missing" ? data : extra.data} onChange={onChange} />
   );
 }
 
@@ -93,10 +93,19 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useCommandPalette();
   const [declareOpen, setDeclareOpen] = useState(false);
 
+  const [live, setLive] = useState<{ updatedAt: number | null; tick: number }>({ updatedAt: null, tick: 0 });
+  const lastRefresh = useRef(0);
+  const getLastRefresh = useCallback(() => lastRefresh.current, []);
+
   const load = useCallback(() => {
     let cancelled = false;
+    lastRefresh.current = Date.now();
     fetchStatus()
-      .then((data) => !cancelled && setState({ kind: "ready", data }))
+      .then((data) => {
+        if (cancelled) return;
+        setState({ kind: "ready", data });
+        setLive((l) => ({ updatedAt: Date.now(), tick: l.tick + 1 }));
+      })
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof UnauthorizedError) setState({ kind: "login" });
@@ -108,6 +117,21 @@ export default function App() {
   }, []);
 
   useEffect(() => load(), [load]);
+
+  // Background refresh: a failed refetch keeps what's on screen rather than
+  // replacing the page with an error (only a lost session shows the login).
+  const refresh = useCallback(() => {
+    lastRefresh.current = Date.now();
+    fetchStatus()
+      .then((data) => {
+        setState((s) => (s.kind === "ready" || s.kind === "error" ? { kind: "ready", data } : s));
+        setLive((l) => ({ updatedAt: Date.now(), tick: l.tick + 1 }));
+      })
+      .catch((err) => {
+        if (err instanceof UnauthorizedError) setState({ kind: "login" });
+      });
+  }, []);
+  useAutoRefresh(refresh, state.kind === "ready", getLastRefresh);
 
   if (state.kind === "loading") {
     return (
@@ -126,7 +150,7 @@ export default function App() {
     );
   }
   return (
-    <>
+    <LiveContext.Provider value={live}>
       <NavigationBridge />
       <AppShell
         viewer={state.data.viewer}
@@ -146,6 +170,6 @@ export default function App() {
         onClose={() => setDeclareOpen(false)}
         onDone={load}
       />
-    </>
+    </LiveContext.Provider>
   );
 }

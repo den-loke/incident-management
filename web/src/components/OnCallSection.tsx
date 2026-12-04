@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useLive } from "@/lib/live";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
@@ -375,7 +376,9 @@ export function OnCallSection() {
       .catch(() => setEngineering(null));
   }, []);
 
-  useEffect(() => load(), [load]);
+  // Reload with the app-wide refresh (#212); state is kept so nothing remounts.
+  const { tick } = useLive();
+  useEffect(() => load(), [load, tick]);
 
   if (err) {
     return (

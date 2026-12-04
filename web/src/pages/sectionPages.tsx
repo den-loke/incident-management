@@ -19,6 +19,7 @@ export function OnCallPage() {
     <div>
       <PageHeader
         title="On-call"
+        live
         description="Who gets paged when an alert fires, and in what order. Engineering takes turns on a rotation you manage here."
       />
       <OnCallSection />
