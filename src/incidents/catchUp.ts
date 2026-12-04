@@ -8,6 +8,7 @@ import { SEVERITY_LABEL, ROUTING_PATH_LABEL } from "../status/types";
 import { RoleStore } from "../roles/store";
 import { neutralizeBroadcasts } from "../slack/escape";
 import { buildRouterSlack } from "../router";
+import { auditSlack } from "../audit/log";
 
 /** Joins within this long of the incident being declared are the initial invites: stay quiet. */
 export const CATCH_UP_QUIET_MS = 90_000;
@@ -75,5 +76,6 @@ export async function sendCatchUp(env: Env, incidentId: string, channelId: strin
   const text = await catchUpText(env, incidentId, userId);
   if (!text) return false;
   await buildRouterSlack(env).postEphemeral(channelId, userId, text).catch(() => {});
+  await auditSlack(env, userId, "incident.catch_up", { type: "incident", id: incidentId }).catch(() => {});
   return true;
 }
