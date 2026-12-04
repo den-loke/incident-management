@@ -559,11 +559,12 @@ export default {
       if (Date.parse(endsAt) <= Date.parse(startsAt)) {
         return json({ error: "end_before_start" }, 400);
       }
-      const known = await new D1Db(env.DB).get<{ id: string }>(
-        "SELECT id FROM oncall_responders WHERE id = ?",
+      const known = await new D1Db(env.DB).get<{ id: string; active: number }>(
+        "SELECT id, active FROM oncall_responders WHERE id = ?",
         [responder],
       );
       if (!known) return json({ error: "unknown_responder" }, 400);
+      if (known.active !== 1) return json({ error: "inactive_responder" }, 400);
       const id = await setOverride(env, responder, startsAt, endsAt);
       return json({ id }, 201);
     }

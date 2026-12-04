@@ -11,7 +11,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Responder } from "./rotation";
-import { generateShifts } from "./rotation";
+import { generateShifts, nextResponder } from "./rotation";
 import { resolveNames } from "../slack/directory";
 
 export interface ResponderInput {
@@ -77,7 +77,19 @@ export async function updateResponder(
   const name = patch.name?.trim() || existing.name;
   const phone = patch.phone === undefined ? existing.phone : patch.phone;
   const active = patch.active === undefined ? existing.active : patch.active ? 1 : 0;
+  // Deactivating someone takes them off call now, not at the next changeover:
+  // hand the base shift they are holding to the next active responder in the
+  // rotation (computed before the flag flips, while they still have a place).
+  const deactivating = existing.active === 1 && active === 0;
+  const successor = deactivating ? await nextResponder(env, id) : null;
   await db.run("UPDATE oncall_responders SET name = ?, phone = ?, active = ? WHERE id = ?", [name, phone, active, id]);
+  if (deactivating && successor && successor.id !== id) {
+    const nowIso = new Date().toISOString();
+    await db.run(
+      "UPDATE oncall_shifts SET responder = ? WHERE responder = ? AND is_override = 0 AND starts_at <= ? AND ends_at > ?",
+      [successor.id, id, nowIso, nowIso],
+    );
+  }
   await regenerateFutureShifts(env);
   return db.get<Responder>("SELECT id, name, phone, active, sort_order FROM oncall_responders WHERE id = ?", [id]);
 }

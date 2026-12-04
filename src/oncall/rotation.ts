@@ -192,7 +192,7 @@ export async function setOverride(
 
 /**
  * Who is on call at `at`. An override covering `at` wins; otherwise the base
- * shift covering `at`. Returns null when nobody is scheduled (empty rotation) —
+ * shift covering `at`. Shifts held by inactive responders are ignored. Returns null when nobody is scheduled (empty rotation) —
  * callers must handle this without deadlocking (fallback channel, skip escalation).
  */
 export async function whoIsOnCall(
@@ -201,18 +201,19 @@ export async function whoIsOnCall(
 ): Promise<Responder | null> {
   const db = new D1Db(env.DB);
   const iso = at.toISOString();
-  const shift = await db.get<{ responder: string }>(
-    `SELECT responder FROM oncall_shifts
-      WHERE starts_at <= ? AND ends_at > ?
-      ORDER BY is_override DESC, starts_at DESC
+  // Inactive (deactivated) responders are never on call: their shifts and
+  // overrides are skipped, so the next covering shift wins or, if none, the
+  // caller's no-one-on-call fallback applies.
+  const row = await db.get<Responder>(
+    `SELECT r.id, r.name, r.phone, r.active, r.sort_order
+       FROM oncall_shifts s
+       JOIN oncall_responders r ON r.id = s.responder
+      WHERE s.starts_at <= ? AND s.ends_at > ? AND r.active = 1
+      ORDER BY s.is_override DESC, s.starts_at DESC
       LIMIT 1`,
     [iso, iso],
   );
-  if (!shift) return null;
-  return db.get<Responder>(
-    "SELECT id, name, phone, active, sort_order FROM oncall_responders WHERE id = ?",
-    [shift.responder],
-  );
+  return row ?? null;
 }
 
 /**
