@@ -122,6 +122,15 @@ describe("role claims follow the routing path (#160)", () => {
     ]);
   });
 
+  it("refuses any role claim on a resolved incident and leaves the record alone (#238)", async () => {
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved', resolved_at = ? WHERE id = 'inc_int'").bind(new Date().toISOString()).run();
+    const out = await claimRole(env as any, "inc_int", "C_INT", "customer_support_lead", "U_SUP");
+    expect(out).toEqual({ kind: "resolved" });
+    expect(await new RoleStore(new D1Db(env.DB)).list("inc_int")).toHaveLength(0);
+    expect(slack.ephemeral).toHaveLength(1);
+    expect(slack.ephemeral[0].text).toContain("already resolved");
+  });
+
   it("still allows the Customer Support Lead on external, and both roles on internal", async () => {
     expect(await claimRole(env as any, "inc_ext", "C_EXT", "customer_support_lead", "U_SUP")).toEqual({ kind: "claimed" });
     expect(await claimRole(env as any, "inc_int", "C_INT", "engineering_lead", "U_ENG")).toEqual({ kind: "claimed" });

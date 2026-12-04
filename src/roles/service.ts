@@ -10,6 +10,7 @@ import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "./store";
 import { INCIDENT_ROLES, ROLE_LABEL, type IncidentRole } from "./types";
 import type { RoutingPath } from "../status/types";
+import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 
 // Which roles apply per routing path (hard-coded — see ROADMAP routing paths).
 // internal = full response (both roles). external (upstream/partner) and
@@ -108,7 +109,9 @@ export type ClaimOutcome =
   | { kind: "takeover"; previous: string }
   | { kind: "unchanged" }
   /** Refused: the incident's routing path has no such role (#160). */
-  | { kind: "not_applicable" };
+  | { kind: "not_applicable" }
+  /** Refused: the incident is resolved, so its roles are part of the closed record (#238). */
+  | { kind: "resolved" };
 
 /** Ephemeral reply to a claim the routing path doesn't use. Exported for tests. */
 export function notApplicableText(role: IncidentRole, path: RoutingPath = "external"): string {
@@ -135,6 +138,14 @@ export async function claimRole(
   slackUserId: string,
 ): Promise<ClaimOutcome> {
   const db = new D1Db(env.DB);
+  if (await isIncidentResolved(env, incidentId)) {
+    try {
+      await buildSlack(env).postEphemeral(channelId, slackUserId, resolvedNotice(incidentId));
+    } catch {
+      /* non-fatal */
+    }
+    return { kind: "resolved" };
+  }
   // Only roles the incident's routing path uses can be claimed: an external
   // incident has no Engineering Lead, so an old card's button (or a forged
   // click) must not give it one the Slack card then hides (#160).
