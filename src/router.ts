@@ -181,6 +181,19 @@ export async function routeSlackEvent(
     }
     return { action: "home-published" };
   }
+  // Someone joined a channel: if it's an incident's, catch them up privately (#266).
+  if (event.type === "member_joined_channel" && event.user && event.channel) {
+    const ourBots = (envelope.authorizations ?? []).map((a) => a.user_id);
+    if (ourBots.includes(event.user)) return { action: "ignored" };
+    const joined = await new D1Db(env.DB).get<{ incident_id: string }>(
+      "SELECT incident_id FROM incident_channels WHERE channel = ?",
+      [event.channel],
+    );
+    if (!joined) return { action: "ignored" };
+    const { sendCatchUp } = await import("./incidents/catchUp");
+    const sent = await sendCatchUp(env, joined.incident_id, event.channel, event.user);
+    return { action: sent ? "answered" : "ignored", incidentId: joined.incident_id, channelId: event.channel, intent: "catch-up" };
+  }
   if (event.type !== "message" && event.type !== "app_mention") {
     return { action: "ignored" };
   }
