@@ -736,6 +736,34 @@ export default {
       });
       return json({ ok: true, components });
     }
+    // POST /api/incidents/:id/roles {role} — the signed-in person claims (or takes over) a role,
+    // same as the Slack claim buttons.
+    const rolesMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/roles$/);
+    if (request.method === "POST" && rolesMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const body = await readJson(request);
+      const role = body?.role;
+      if (role !== "engineering_lead" && role !== "customer_support_lead") return json({ error: "invalid_role" }, 400);
+      const id = decodeURIComponent(rolesMatch[1]);
+      const chan = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ?").bind(id).first<{ channel: string }>();
+      const exists = await env.DB.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").bind(id).first();
+      if (!exists) return json({ error: "not_found" }, 404);
+      const { claimRole } = await import("./roles/service");
+      const outcome = await claimRole(env, id, chan?.channel ?? "", role, session.user_id);
+      if (outcome.kind === "resolved") return json({ error: "resolved" }, 409);
+      if (outcome.kind === "not_applicable") return json({ error: "not_applicable" }, 400);
+      if (outcome.kind !== "unchanged") {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "incident.role.claim",
+          target_type: "incident",
+          target_id: id,
+          detail: { role, outcome: outcome.kind },
+        });
+      }
+      return json({ ok: true, outcome: outcome.kind });
+    }
     // PUT /api/incidents/:id/routing {routing_path} — switch route (#202).
     const routingMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/routing$/);
     if (request.method === "PUT" && routingMatch) {

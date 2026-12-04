@@ -29,6 +29,7 @@ import {
   rolesForPath,
   type Incident,
   type IncidentMessage,
+  type IncidentRole,
   type IncidentUpdate,
   type StatusResponse,
 } from "@/types";
@@ -122,12 +123,28 @@ function PropertiesRail({
   names,
   onChange,
   allComponents,
+  viewerId,
 }: {
   incident: Incident;
   names?: Record<string, string>;
   onChange: () => void;
   allComponents: PickableComponent[];
+  viewerId: string;
 }) {
+  const [claiming, setClaiming] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const claim = async (role: IncidentRole) => {
+    setClaiming(role);
+    setClaimError(null);
+    try {
+      await api.claimRole(incident.id, role);
+      onChange();
+    } catch (e) {
+      setClaimError((e as Error).message);
+    } finally {
+      setClaiming(null);
+    }
+  };
   const d = deriveDurations(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
   const slackUrl = incident.channel
@@ -170,20 +187,35 @@ function PropertiesRail({
         <div className="space-y-1">
           {rolesForPath(incident.routing_path).map((role) => {
             const uid = byRole.get(role);
+            const mine = uid === viewerId;
             return (
               <div key={role} className="flex items-center justify-between gap-4 py-1 text-sm">
                 <span className="text-muted-foreground">{ROLE_LABEL[role]}</span>
-                {uid ? (
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <Initials name={uname(uid, names)} />
-                    {uname(uid, names)}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">unassigned</span>
-                )}
+                <span className="flex items-center gap-2">
+                  {uid ? (
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <Initials name={uname(uid, names)} />
+                      {mine ? "You" : uname(uid, names)}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">unassigned</span>
+                  )}
+                  {!mine && incident.status !== "resolved" ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      disabled={claiming !== null}
+                      onClick={() => claim(role)}
+                    >
+                      {uid ? "Take over" : "Claim"}
+                    </Button>
+                  ) : null}
+                </span>
               </div>
             );
           })}
+          {claimError ? <p className="text-xs text-destructive">Couldn't update the role ({claimError}).</p> : null}
         </div>
         {/* Links */}
         {slackUrl ? (
@@ -530,7 +562,7 @@ export function IncidentDetailPage({
                 </Card>
               ) : null}
             </div>
-            <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} allComponents={data.components} />
+            <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} allComponents={data.components} viewerId={data.viewer.user_id} />
           </div>
         </>
       )}
