@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import { isRegionId, parseRegions, setIncidentRegions } from "./regions";
+import { parseComponentIds, setIncidentComponents } from "./incidentComponents";
 import type { Env } from "./env";
 import { verifySlackRequest } from "./slack/verify";
 import { routeSlackEvent } from "./router";
@@ -638,6 +639,12 @@ export default {
       const severity = isIncidentSeverity(body?.severity) ? body.severity : undefined;
       const routingPath = isRoutingPath(body?.routing_path) ? body.routing_path : undefined;
       const regions = parseRegions(body?.regions);
+      let components: string[];
+      try {
+        components = await parseComponentIds(env, body?.components, true);
+      } catch (e) {
+        return json({ error: "invalid_components", message: (e as Error).message }, 400);
+      }
       const result = await declareIncident(env, name, note, severity, routingPath, {
         declaredBy: session.user_id,
         regions,
@@ -650,12 +657,15 @@ export default {
         const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.`;
         return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
       }
+      if (components.length > 0) {
+        await env.DB.prepare("UPDATE incidents SET components = ? WHERE id = ?").bind(JSON.stringify(components), result.incidentId).run();
+      }
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.declare",
         target_type: "incident",
         target_id: result.incidentId,
-        detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions },
+        detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions, components },
       });
       return json(result, 201);
     }
@@ -682,6 +692,31 @@ export default {
         });
       }
       return ok ? json({ ok: true, regions }) : json({ error: "not_found" }, 404);
+    }
+    // PUT /api/incidents/:id/components {components: ["cmp_…"]} — [] = none marked (#231). Open incidents only.
+    const componentsMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/components$/);
+    if (request.method === "PUT" && componentsMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const body = await readJson(request);
+      let components: string[];
+      try {
+        components = await parseComponentIds(env, body?.components, true);
+      } catch (e) {
+        return json({ error: "invalid_components", message: (e as Error).message }, 400);
+      }
+      const id = decodeURIComponent(componentsMatch[1]);
+      const outcome = await setIncidentComponents(env, id, components);
+      if (outcome === "not_found") return json({ error: "not_found" }, 404);
+      if (outcome === "resolved") return json({ error: "resolved" }, 409);
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.components.set",
+        target_type: "incident",
+        target_id: id,
+        detail: { components },
+      });
+      return json({ ok: true, components });
     }
     // PUT /api/incidents/:id/routing {routing_path} — switch route (#202).
     const routingMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/routing$/);

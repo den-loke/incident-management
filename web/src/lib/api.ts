@@ -56,8 +56,14 @@ export function declareIncident(
   severity?: string,
   routingPath?: string,
   regions?: string[],
+  components?: string[],
 ): Promise<void> {
-  return postJson("/api/incidents", { name, body, severity, routing_path: routingPath, regions });
+  return postJson("/api/incidents", { name, body, severity, routing_path: routingPath, regions, components });
+}
+
+/** Set which status-page components an open incident affects ([] = none marked). */
+export function setIncidentComponents(incidentId: string, components: string[]): Promise<void> {
+  return reqJson(`/api/incidents/${encodeURIComponent(incidentId)}/components`, "PUT", { components });
 }
 
 /** Set an incident's affected regions ([] = all regions). */

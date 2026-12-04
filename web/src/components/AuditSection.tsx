@@ -49,6 +49,7 @@ const ACTION_LABEL: Record<string, string> = {
   "feature_request.status": "Changed a feature request’s status",
   "incident.message.post": "Posted a message",
   "incident.regions.set": "Changed affected regions",
+  "incident.components.set": "Changed affected components",
   "incident.route.set": "Changed route",
   "maintenance.schedule": "Scheduled maintenance",
   "mcp_agent_token.create": "Created an MCP agent token",
