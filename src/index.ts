@@ -31,6 +31,7 @@ import {
   type IncidentStatus,
 } from "./status/types";
 import { D1Db } from "./status/d1";
+import { InternalStatusSink } from "./status/internalSink";
 import { PostmortemStore } from "./postmortem/store";
 import { generatePostmortemDraft } from "./postmortem/service";
 import { buildPostIncidentFlow } from "./postmortem/postIncidentFlow";
@@ -215,6 +216,8 @@ async function handleSlackEvents(
 }
 
 // Post-mortem edit limits (keeps one request from storing megabytes).
+const MAINT_MAX_MS = 90 * 24 * 60 * 60 * 1000; // longest maintenance window
+const MAINT_BODY_MAX = 5_000;
 const PM_FIELD_MAX = 20_000;
 const PM_ITEMS_MAX = 50;
 const PM_ITEM_MAX = 2_000;
@@ -602,9 +605,19 @@ export default {
       if (Date.parse(endsAt) <= Date.now()) {
         return json({ error: "already_ended" }, 400);
       }
-      const components = Array.isArray(body?.components)
+      // Bounds: a window nobody can read or that outlives the plan is a mistake.
+      if (Date.parse(endsAt) - Date.parse(startsAt) > MAINT_MAX_MS) return json({ error: "window_too_long" }, 400);
+      if (typeof body?.body === "string" && body.body.length > MAINT_BODY_MAX) return json({ error: "body_too_long" }, 400);
+      const requested = Array.isArray(body?.components)
         ? (body.components as unknown[]).filter((c): c is string => typeof c === "string")
         : [];
+      const components = [...new Set(requested)];
+      if (components.length > 20) return json({ error: "too_many_components" }, 400);
+      if (components.length > 0) {
+        // Only real components: an unknown id used to be accepted and then did nothing.
+        const known = new Set((await new InternalStatusSink(new D1Db(env.DB)).listComponents()).map((c) => c.id));
+        if (components.some((c) => !known.has(c))) return json({ error: "unknown_component" }, 400);
+      }
       const w = await scheduleMaintenance(env, {
         title,
         body: typeof body?.body === "string" ? body.body : undefined,

@@ -140,6 +140,19 @@ describe("on-call web section (slice 6)", () => {
     expect(long.status).toBe(400);
   });
 
+  it("maintenance windows must name real components and stay within bounds", async () => {
+    const c = await cookie();
+    const base = { starts_at: "2030-01-03T00:00:00Z", ends_at: "2030-01-03T01:00:00Z" };
+    const err = async (body: object) => {
+      const r = await post("/api/maintenance", c, { title: "Bounds", ...base, ...body });
+      return [r.status, ((await r.json()) as { error?: string }).error] as const;
+    };
+    expect(await err({ components: ["cmp_does_not_exist"] })).toEqual([400, "unknown_component"]);
+    expect(await err({ body: "x".repeat(5001) })).toEqual([400, "body_too_long"]);
+    expect(await err({ ends_at: "2031-01-03T00:00:00Z" })).toEqual([400, "window_too_long"]);
+    expect(await err({ components: Array.from({ length: 21 }, (_, i) => `c${i}`) })).toEqual([400, "too_many_components"]);
+  });
+
   it("POST override validates and inserts an is_override shift", async () => {
     const c = await cookie();
     expect((await post("/api/oncall/overrides", null, {})).status).toBe(401);
