@@ -75,8 +75,7 @@ export async function loadStatus(
     ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 0 ${order} LIMIT 25`)),
     ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 1 ${order} LIMIT 10`)),
   ];
-  const views: IncidentView[] = [];
-  for (const inc of incidents) views.push(await toIncidentView(env, db, inc));
+  const views = await toIncidentViews(env, db, incidents);
 
   return {
     viewer: { user_id: session.user_id, name: session.name },
@@ -85,6 +84,59 @@ export async function loadStatus(
     maintenance: await listMaintenance(env),
     regions: REGIONS.map((r) => ({ id: r.id, label: r.label })),
   };
+}
+
+function groupBy<T extends { incident_id: string }>(rows: T[]): Map<string, T[]> {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    const list = m.get(r.incident_id);
+    if (list) list.push(r);
+    else m.set(r.incident_id, [r]);
+  }
+  return m;
+}
+
+/**
+ * Full views for several incidents with ONE query per kind of data (not seven
+ * per incident): the status page showed 35 incidents with about 250 sequential
+ * D1 round trips and took 24 s (#252).
+ */
+async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<IncidentView[]> {
+  if (incs.length === 0) return [];
+  const ids = incs.map((i) => i.id);
+  const ph = ids.map(() => "?").join(",");
+  const [updates, roles, pending, chans, links, messages] = await Promise.all([
+    db.all<IncidentUpdate & { incident_id: string }>(`SELECT * FROM incident_updates WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
+    db.all<RoleAssignment & { incident_id: string }>(`SELECT * FROM incident_roles WHERE incident_id IN (${ph}) ORDER BY role`, ids),
+    db.all<PendingResolution & { incident_id: string }>(
+      `SELECT incident_id, requested_by, requested_at, note FROM incident_resolution_requests WHERE incident_id IN (${ph}) AND confirmed_at IS NULL`,
+      ids,
+    ),
+    db.all<{ incident_id: string; channel: string }>(`SELECT incident_id, channel FROM incident_channels WHERE incident_id IN (${ph})`, ids),
+    db.all<ExternalLink & { incident_id: string }>(`SELECT * FROM incident_external_links WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
+    db.all<IncidentMessage & { incident_id: string }>(`SELECT * FROM incident_messages WHERE incident_id IN (${ph}) ORDER BY ts, created_at`, ids),
+  ]);
+  const byUpdates = groupBy(updates);
+  const byRoles = groupBy(roles);
+  const byLinks = groupBy(links);
+  const byMessages = groupBy(messages);
+  const byPending = new Map(pending.map((p) => [p.incident_id, p]));
+  const byChan = new Map(chans.map((c) => [c.incident_id, c.channel]));
+  return incs.map((inc) => {
+    const channel = byChan.get(inc.id) ?? null;
+    const p = byPending.get(inc.id);
+    return {
+      ...inc,
+      regions: readRegions((inc as { regions?: string }).regions),
+      updates: byUpdates.get(inc.id) ?? [],
+      roles: byRoles.get(inc.id) ?? [],
+      pending_resolution: p ? { requested_by: p.requested_by, requested_at: p.requested_at, note: p.note } : null,
+      channel,
+      channel_url: channel ? slackChannelUrl(env, channel) : null,
+      external_links: byLinks.get(inc.id) ?? [],
+      messages: byMessages.get(inc.id) ?? [],
+    } as IncidentView;
+  });
 }
 
 /** One incident's full view (timeline, roles, channel, links, messages). */
