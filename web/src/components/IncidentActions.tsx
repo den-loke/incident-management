@@ -2,7 +2,8 @@ import { Siren } from "lucide-react";
 import { Field } from "@/components/ui/page";
 import { RegionPicker } from "@/components/Regions";
 import type { RegionId } from "@/types";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "@/lib/router";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/form";
@@ -38,6 +39,14 @@ export function DeclareIncidentDialog({
   const [regions, setRegions] = useState<RegionId[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // Hint lines come from the same fixed criteria as the Decision guide (#215).
+  const [flow, setFlow] = useState<api.DecisionFlow | null>(null);
+  useEffect(() => {
+    if (!open || flow) return;
+    api.fetchDecisionFlow().then(setFlow).catch(() => {});
+  }, [open, flow]);
+  const sevHint = flow?.severity.find((c) => c.severity === severity)?.headline;
+  const routeHint = flow?.routing.find((r) => r.path === routingPath)?.headline;
 
   function reset() {
     setName("");
@@ -67,30 +76,46 @@ export function DeclareIncidentDialog({
     <Dialog open={open} onClose={() => !busy && onClose()} title="Declare incident">
       <ErrorLine msg={err} />
       <div className="space-y-3">
-        <Input
-          autoFocus
-          placeholder="Incident name (e.g. Checkout returning 500s)"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <Select value={severity} onChange={(e) => setSeverity(e.target.value)}>
-          <option value="sev1">SEV1 · Major</option>
-          <option value="sev2">SEV2 · Partial</option>
-          <option value="sev3">SEV3 · Minor</option>
-        </Select>
-        <Select value={routingPath} onChange={(e) => setRoutingPath(e.target.value)}>
-          <option value="internal">Internal (our systems)</option>
-          <option value="external">External (upstream / partner)</option>
-          <option value="support">Support only (minor, no Engineering)</option>
-        </Select>
+        <Field label="Incident name">
+          <Input
+            autoFocus
+            placeholder="e.g. Checkout returning 500s"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <div className="space-y-1.5">
+          <Field label="Severity" hint={sevHint}>
+            <Select value={severity} onChange={(e) => setSeverity(e.target.value)}>
+              <option value="sev1">SEV1 · Major</option>
+              <option value="sev2">SEV2 · Partial</option>
+              <option value="sev3">SEV3 · Minor</option>
+            </Select>
+          </Field>
+          <p className="text-xs text-muted-foreground">
+            Not sure?{" "}
+            <Link
+              to="/decision-guide"
+              onClick={onClose}
+              className="font-medium text-foreground underline underline-offset-4"
+            >
+              Open the decision guide
+            </Link>
+          </p>
+        </div>
+        <Field label="Route" hint={routeHint}>
+          <Select value={routingPath} onChange={(e) => setRoutingPath(e.target.value)}>
+            <option value="internal">Internal (our systems)</option>
+            <option value="external">External (upstream / partner)</option>
+            <option value="support">Support only (minor, no Engineering)</option>
+          </Select>
+        </Field>
         <Field label="Affected regions" hint="Leave on “All regions” if you’re not sure. You can change it later.">
           <RegionPicker value={regions} onChange={setRegions} disabled={busy} />
         </Field>
-        <Textarea
-          placeholder="First update (optional)"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
+        <Field label="First update (optional)">
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} />
+        </Field>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
             Cancel
