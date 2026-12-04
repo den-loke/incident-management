@@ -76,6 +76,8 @@ export interface DashboardState {
   regions?: RegionId[];
   /** The latest human-written update (#224): text, author mrkdwn, ISO time. */
   latestUpdate?: { text: string; by?: string; at?: string };
+  /** The latest auto-generated summary of the channel: text, ISO time. */
+  currentSummary?: { text: string; at?: string };
 }
 
 /** Card text limit for the latest update (a section allows 3000 chars). */
@@ -95,6 +97,20 @@ function latestUpdateBlocks(u: DashboardState["latestUpdate"]): unknown[] {
   const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: `*Latest update*\n${text}` } }];
   if (meta) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: meta }] });
   return blocks;
+}
+
+/**
+ * The auto-generated summary, as a small grey context block headed
+ * "📝 Current summary": visibly secondary to people's own updates. Shared by
+ * the pinned card and the channel post the auto-summary makes.
+ */
+export function currentSummaryBlock(text: string, at?: string): unknown {
+  const body = text.length > LATEST_UPDATE_MAX ? `${text.slice(0, LATEST_UPDATE_MAX - 1)}…` : text;
+  const when = at ? ` · ${slackDate(at)}` : "";
+  return {
+    type: "context",
+    elements: [{ type: "mrkdwn", text: `:memo: *Current summary* _(auto-generated${when})_\n${body}` }],
+  };
 }
 
 /** Plain-text fallback (notifications, no-blocks clients). */
@@ -130,6 +146,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       ],
     },
     ...latestUpdateBlocks(s.latestUpdate),
+    ...(s.currentSummary?.text ? [currentSummaryBlock(s.currentSummary.text, s.currentSummary.at)] : []),
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
   ];
 
@@ -191,8 +208,10 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     latest_update: string | null;
     latest_update_by: string | null;
     latest_update_at: string | null;
+    current_summary: string | null;
+    current_summary_at: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions, latest_update, latest_update_by, latest_update_at FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -212,6 +231,9 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     regions: readRegions(inc.regions),
     latestUpdate: inc.latest_update
       ? { text: inc.latest_update, by: inc.latest_update_by ?? undefined, at: inc.latest_update_at ?? undefined }
+      : undefined,
+    currentSummary: inc.current_summary
+      ? { text: inc.current_summary, at: inc.current_summary_at ?? undefined }
       : undefined,
   };
 }

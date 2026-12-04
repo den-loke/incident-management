@@ -172,6 +172,34 @@ export class Incident implements DurableObject {
   }
 
   /**
+   * Post an auto-generated summary as a small, labelled "📝 Current summary"
+   * note (a context block) rather than a full-size message that reads like a
+   * second copy of whatever was said just before, and mirror it on the pinned
+   * card. Recorded in the transcript like every other bot post.
+   */
+  private async postCurrentSummary(
+    slack: SlackClient,
+    incidentId: string,
+    channelId: string,
+    summary: string,
+  ): Promise<string> {
+    const text = neutralizeBroadcasts(summary);
+    const { currentSummaryBlock, refreshDashboard } = await import("./incidents/dashboard");
+    const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
+    await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
+    try {
+      await new D1Db(this.env.DB).run(
+        "UPDATE incidents SET current_summary = ?, current_summary_at = ? WHERE id = ?",
+        [text, new Date().toISOString(), incidentId],
+      );
+      await refreshDashboard(this.env, incidentId);
+    } catch {
+      /* non-fatal: the card is a mirror; the summary is already posted */
+    }
+    return ts;
+  }
+
+  /**
    * Remember what a summary covered, so the next tick only reacts to activity
    * that came after it, and never to our own posts (which would make every
    * summary trigger the next one).
@@ -182,7 +210,12 @@ export class Incident implements DurableObject {
     await this.state.storage.put(KEY.lastPostedTs, postedTs);
   }
 
-  /** Channel messages newer than the last summary, excluding our bot's own posts. */
+  /**
+   * Channel messages newer than the last summary, excluding our bot's own posts
+   * and messages addressed to the bot ("@bot what's going on?", "@bot set
+   * severity…"): the bot answers or acts on those directly, so they must not
+   * also set off an auto-summary that lands right under the answer.
+   */
   private async freshMessages(messages: SlackMessage[]): Promise<SlackMessage[]> {
     let botUser = await this.state.storage.get<string>(KEY.botUser);
     if (!botUser) {
@@ -194,7 +227,11 @@ export class Incident implements DurableObject {
       }
     }
     const lastSeen = Number((await this.state.storage.get<string>(KEY.lastSeenTs)) ?? "0") || 0;
-    return messages.filter((m) => (Number(m.ts) || 0) > lastSeen && (!botUser || m.user !== botUser));
+    return messages.filter(
+      (m) =>
+        (Number(m.ts) || 0) > lastSeen &&
+        (!botUser || (m.user !== botUser && !m.text.trimStart().startsWith(`<@${botUser}>`))),
+    );
   }
 
   /**
@@ -501,7 +538,7 @@ export class Incident implements DurableObject {
           if (await this.isResolved()) return true;
           const now = await this.currentStatus(incidentId);
           await this.buildSink().appendIncidentUpdate(incidentId, summary, now);
-          const postedTs = await this.postAndRecord(slack, incidentId, channelId, summary);
+          const postedTs = await this.postCurrentSummary(slack, incidentId, channelId, summary);
           await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
             status: now,
           });

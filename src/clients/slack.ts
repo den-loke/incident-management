@@ -13,8 +13,9 @@ export interface SlackClient {
   createChannel(name: string): Promise<string>;
   /** Archive a channel (conversations.archive). Used to clean up drill channels. */
   archiveChannel(channel: string): Promise<void>;
-  /** Post a message to a channel; returns the posted message ts. */
-  postMessage(channel: string, text: string): Promise<string>;
+  /** Post a message to a channel; returns the posted message ts. With
+   * `threadTs`, the message is a threaded reply under that message. */
+  postMessage(channel: string, text: string, threadTs?: string): Promise<string>;
   /** Post a Block Kit message with fallback text; returns the posted message ts. */
   postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string>;
   /** Post a message only one user in the channel can see (chat.postEphemeral). */
@@ -82,8 +83,12 @@ export class WebApiSlackClient implements SlackClient {
     }
   }
 
-  async postMessage(channel: string, text: string): Promise<string> {
-    const data = await this.call<{ ts: string }>("chat.postMessage", { channel, text });
+  async postMessage(channel: string, text: string, threadTs?: string): Promise<string> {
+    const data = await this.call<{ ts: string }>("chat.postMessage", {
+      channel,
+      text,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+    });
     return data.ts;
   }
 

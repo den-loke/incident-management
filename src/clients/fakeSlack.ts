@@ -9,7 +9,7 @@ export class FakeSlackClient implements SlackClient {
   channels = new Map<string, SlackMessage[]>();
   created: string[] = [];
   archived: string[] = [];
-  posted: { channel: string; text: string; ts: string }[] = [];
+  posted: { channel: string; text: string; ts: string; threadTs?: string }[] = [];
   ephemeral: { channel: string; user: string; text: string; blocks?: unknown[] }[] = [];
   postedBlocks: { channel: string; text: string; blocks: unknown[]; ts: string }[] = [];
   updated: { channel: string; ts: string; text: string; blocks: unknown[] }[] = [];
@@ -39,12 +39,16 @@ export class FakeSlackClient implements SlackClient {
     return id;
   }
 
-  async postMessage(channel: string, text: string): Promise<string> {
+  async postMessage(channel: string, text: string, threadTs?: string): Promise<string> {
     const ts = this.nextTs();
-    const msgs = this.channels.get(channel) ?? [];
-    msgs.push({ user: "incident-bot", text, ts });
-    this.channels.set(channel, msgs);
-    this.posted.push({ channel, text, ts });
+    // A threaded reply is not top-level channel history (conversations.history
+    // leaves thread replies out), so it is only recorded in `posted`.
+    if (!threadTs) {
+      const msgs = this.channels.get(channel) ?? [];
+      msgs.push({ user: "incident-bot", text, ts });
+      this.channels.set(channel, msgs);
+    }
+    this.posted.push(threadTs ? { channel, text, ts, threadTs } : { channel, text, ts });
     if (this.log) console.log(`[fake-slack] postMessage(${channel}): ${text}`);
     return ts;
   }

@@ -128,11 +128,19 @@ describe("Incident DO lifecycle", () => {
     expect(alarmUpdate.status).toBe("investigating");
     expect(summarizer.calls.length).toBe(1); // OpenAI was consulted once
 
-    // It was posted to the incident channel.
-    const postedTexts = slack.posted
-      .filter((p) => p.channel === channelId)
-      .map((p) => p.text);
-    expect(postedTexts).toContain(alarmUpdate.body);
+    // It was posted to the incident channel as a small, labelled
+    // "Current summary" context block, not a full-size message.
+    const summaryPost = slack.postedBlocks.find((p) => p.channel === channelId && p.text.includes(alarmUpdate.body));
+    expect(summaryPost?.text).toBe(`:memo: Current summary: ${alarmUpdate.body}`);
+    const block = summaryPost!.blocks[0] as { type: string; elements: { text: string }[] };
+    expect(block.type).toBe("context");
+    expect(block.elements[0].text).toContain("*Current summary*");
+    expect(block.elements[0].text).toContain(alarmUpdate.body);
+    // The pinned card carries it too.
+    const card = await env.DB.prepare("SELECT current_summary FROM incidents WHERE id = ?")
+      .bind(incidentId)
+      .first<{ current_summary: string }>();
+    expect(card?.current_summary).toBe(alarmUpdate.body);
 
     // The loop rescheduled (still open).
     await runInDurableObject(stub, async (_instance, state) => {
@@ -207,6 +215,30 @@ describe("Incident DO lifecycle", () => {
       await instance.alarm?.();
     });
     expect(await count()).toBe(base + 1);
+  });
+
+  it("a message addressed to the bot doesn't set off an auto-summary under the bot's answer", async () => {
+    const incidentId = "inc_test_alarm_mention";
+    const stub = stubFor(incidentId);
+    const { channelId } = (await (
+      await stub.fetch(command({ cmd: "declare", name: "Missing points", id: incidentId }))
+    ).json()) as { channelId: string };
+    const tick = () => runInDurableObject(stub, async (instance) => instance.alarm?.());
+
+    // A first summary teaches the DO its own bot user id.
+    slack.seedMessage(channelId, "U_SUP", "One merchant reports missing points");
+    await tick();
+    expect(summarizer.calls.length).toBe(1);
+
+    // Only a question to the bot since: the bot answers it, so no summary.
+    slack.seedMessage(channelId, "U_MGR", "<@incident-bot> what's going on here?");
+    await tick();
+    expect(summarizer.calls.length).toBe(1);
+
+    // Real responder chat still gets summarized.
+    slack.seedMessage(channelId, "U_ENG", "14 tickets from 6 merchants across AU and NZ");
+    await tick();
+    expect(summarizer.calls.length).toBe(2);
   });
 
   it("a summary that finishes after a resolve doesn't reopen the incident (#193)", async () => {
