@@ -214,6 +214,11 @@ async function handleSlackEvents(
   return json({ ok: true });
 }
 
+// Post-mortem edit limits (keeps one request from storing megabytes).
+const PM_FIELD_MAX = 20_000;
+const PM_ITEMS_MAX = 50;
+const PM_ITEM_MAX = 2_000;
+
 export default {
   async fetch(
     request: Request,
@@ -995,6 +1000,20 @@ export default {
       // PUT => save human edits.
       if (request.method === "PUT") {
         const b = await readJson(request);
+        // Unknown incident: 404, not an FK failure that surfaces as an HTML 500.
+        const known = await new D1Db(env.DB).get("SELECT id FROM incidents WHERE id = ?", [incidentId]);
+        if (!known) return json({ error: "not_found" }, 404);
+        // A published post-mortem is final; saving silently did nothing before.
+        if ((await store.get(incidentId))?.status === "published") return json({ error: "already_published" }, 409);
+        const fields = [b?.summary, b?.impact, b?.root_cause, b?.contributing_factors];
+        const items = Array.isArray(b?.action_items) ? (b.action_items as unknown[]) : [];
+        if (
+          fields.some((f) => typeof f === "string" && f.length > PM_FIELD_MAX) ||
+          items.length > PM_ITEMS_MAX ||
+          items.some((x) => typeof x === "string" && x.length > PM_ITEM_MAX)
+        ) {
+          return json({ error: "too_long" }, 400);
+        }
         const pm = await store.saveDraft(incidentId, {
           summary: str(b?.summary),
           impact: str(b?.impact),
