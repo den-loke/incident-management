@@ -11,6 +11,8 @@ export interface ActionItem {
   done: boolean;
   created_at: string;
   jira_key: string | null;
+  owner_slack_id?: string | null;
+  due_at?: string | null;
 }
 
 export interface Postmortem {

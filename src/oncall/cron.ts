@@ -12,6 +12,7 @@ import { generateShifts } from "./rotation";
 import { sweepEscalations } from "./escalation";
 import { pollPartnerStatus } from "./partnerMonitor";
 import { reconcileMaintenance } from "../maintenance/service";
+import { sweepActionItemNudges } from "../postmortem/nudges";
 import { sweepStakeholderReminders } from "../incidents/reminders";
 
 // Cron expressions declared in wrangler.jsonc [triggers].
@@ -38,6 +39,8 @@ export async function runOncallScheduled(
       // gone quiet past its severity threshold. Piggybacks the 1-min tick; the
       // per-severity + last_reminded_at gating keeps it from nudging every minute.
       await sweepStakeholderReminders(env);
+      // Overdue post-mortem follow-ups: DM the owner (#275). Self-throttled.
+      await sweepActionItemNudges(env);
       // Partner status-page monitor: piggyback on the 1-min sweep but poll only
       // every 5th minute (partner feeds are cheap but per-minute is impolite).
       // No new cron trigger needed. No-op when PARTNER_STATUS_FEEDS is unset.

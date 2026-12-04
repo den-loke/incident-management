@@ -302,7 +302,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_follow_ups",
     description:
-      "Cross-incident follow-up action items (open/done, owner, linked Jira key, which incident). Defaults to open-only.",
+      "Cross-incident follow-up action items (open/done, owner, due date, overdue flag, linked Jira key, which incident). Defaults to open-only.",
     inputSchema: {
       type: "object",
       properties: { open_only: { type: "boolean", description: "Only outstanding items (default true)." } },

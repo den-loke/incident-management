@@ -1121,7 +1121,29 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const b = await readJson(request);
       const store = new PostmortemStore(new D1Db(env.DB));
-      await store.setActionItemDone(decodeURIComponent(aiMatch[1]), b?.done === true);
+      const itemId = decodeURIComponent(aiMatch[1]);
+      // Owner and due date (#275): only the keys sent change; null clears.
+      const patch: { owner?: string | null; owner_slack_id?: string | null; due_at?: string | null } = {};
+      if (b && "owner_slack_id" in b) {
+        const v = b.owner_slack_id;
+        if (v !== null && !(typeof v === "string" && /^[UW][A-Z0-9]{2,20}$/.test(v))) return json({ error: "bad_owner" }, 400);
+        patch.owner_slack_id = v as string | null;
+      }
+      if (b && "owner" in b) {
+        const v = b.owner;
+        if (v !== null && !(typeof v === "string" && v.length <= 100)) return json({ error: "bad_owner" }, 400);
+        patch.owner = v as string | null;
+      }
+      if (b && "due_at" in b) {
+        const v = b.due_at;
+        if (v !== null && !(typeof v === "string" && !Number.isNaN(Date.parse(v)))) return json({ error: "bad_due_at" }, 400);
+        patch.due_at = v === null ? null : new Date(v as string).toISOString();
+      }
+      if (b && typeof b.done === "boolean") await store.setActionItemDone(itemId, b.done);
+      else if (!Object.keys(patch).length) await store.setActionItemDone(itemId, false); // legacy: bare POST reopened
+      if (Object.keys(patch).length && !(await store.setActionItemOwnerDue(itemId, patch))) {
+        return json({ error: "not_found" }, 404);
+      }
       return json({ ok: true });
     }
 
