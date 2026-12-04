@@ -17,6 +17,7 @@ import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
 import { neutralizeBroadcasts } from "./slack/escape";
+import { isRepeatSummary } from "./incidents/summaryDedupe";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
@@ -204,10 +205,10 @@ export class Incident implements DurableObject {
    * that came after it, and never to our own posts (which would make every
    * summary trigger the next one).
    */
-  private async markSummarized(messages: SlackMessage[], postedTs: string): Promise<void> {
+  private async markSummarized(messages: SlackMessage[], postedTs?: string): Promise<void> {
     const newest = Math.max(Number(postedTs) || 0, ...messages.map((m) => Number(m.ts) || 0));
     await this.state.storage.put(KEY.lastSeenTs, String(newest));
-    await this.state.storage.put(KEY.lastPostedTs, postedTs);
+    if (postedTs) await this.state.storage.put(KEY.lastPostedTs, postedTs);
   }
 
   /**
@@ -536,6 +537,16 @@ export class Incident implements DurableObject {
         // and a resolve may have landed meanwhile (#193).
         const stop = await this.exclusive(async () => {
           if (await this.isResolved()) return true;
+          // Nothing new compared with the summary already on the card: skip the
+          // post, but mark the messages covered so the next tick isn't set off
+          // by the same activity (#219).
+          const prev = await new D1Db(this.env.DB)
+            .get<{ current_summary: string | null }>("SELECT current_summary FROM incidents WHERE id = ?", [incidentId])
+            .catch(() => undefined);
+          if (isRepeatSummary(prev?.current_summary, summary)) {
+            await this.markSummarized(messages);
+            return false;
+          }
           const now = await this.currentStatus(incidentId);
           await this.buildSink().appendIncidentUpdate(incidentId, summary, now);
           const postedTs = await this.postCurrentSummary(slack, incidentId, channelId, summary);

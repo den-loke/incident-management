@@ -23,6 +23,9 @@ import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { rolesForPath } from "../roles/service";
 import { CLAIM_ACTION_PREFIX } from "../roles/service";
 import { ROUTE_ACTION_PREFIX } from "./routing";
+
+/** The dashboard card's overflow menu; each option's value is an existing control/route action id. */
+export const DASH_MORE_ACTION = "inc_dash_more";
 import {
   ROUTING_PATH_LABEL,
   SEVERITY_LABEL,
@@ -175,13 +178,23 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       elements: [
         btn("Post update", CONTROL_UPDATE_ACTION),
         btn("Change status", CONTROL_STATUS_ACTION),
-        btn("Escalate", CONTROL_ESCALATE_ACTION),
-        btn("Change severity", CONTROL_SEVERITY_ACTION),
-        btn("Request resolve", CONTROL_RESOLVE_ACTION, "danger"),
-        // Internal ↔ Support only (#202): the other route is one click away.
-        s.routingPath === "internal"
-          ? { ...btn("Support only (no Engineering)", `${ROUTE_ACTION_PREFIX}support`), value: "support" }
-          : { ...btn("Needs Engineering", `${ROUTE_ACTION_PREFIX}internal`), value: "internal" },
+        // A routine, cancellable two-person step: primary, not the red danger style (#219).
+        btn("Request resolve", CONTROL_RESOLVE_ACTION, "primary"),
+        // The rarer controls live in an overflow menu so the card stays short on
+        // mobile (#219). Choosing one is mapped back to its original action id
+        // by the interactivity handler (see DASH_MORE_ACTION).
+        {
+          type: "overflow",
+          action_id: DASH_MORE_ACTION,
+          options: [
+            { text: { type: "plain_text", text: "Escalate" }, value: CONTROL_ESCALATE_ACTION },
+            { text: { type: "plain_text", text: "Change severity" }, value: CONTROL_SEVERITY_ACTION },
+            // Internal ↔ Support only (#202): the other route is one choice away.
+            s.routingPath === "internal"
+              ? { text: { type: "plain_text", text: "Support only (no Engineering)" }, value: `${ROUTE_ACTION_PREFIX}support` }
+              : { text: { type: "plain_text", text: "Needs Engineering" }, value: `${ROUTE_ACTION_PREFIX}internal` },
+          ],
+        },
       ],
     });
   }
