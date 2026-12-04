@@ -4,8 +4,9 @@
 // When the bot posts a suggestion (confirm-resolve, publish-postmortem, ...) it
 // records the message via recordSuggestion(). A reaction_added ✅/❌ on that exact
 // (channel, ts) is resolved here and dispatched to the matching action. The
-// post-mortem publish prompt uses buttons instead (applyPublishButton); its
-// reactions are ignored unless it predates the buttons. Reactions
+// prompts posted with buttons (confirm-resolve, post-mortem publish, Statuspage;
+// payload ui = "buttons") ignore reactions; only prompts from before the buttons
+// still take ✅/❌. Reactions
 // on any message NOT tracked in incident_suggestions are ignored — this is
 // deliberately not "pin/act on any message".
 
@@ -173,31 +174,71 @@ async function decide(
 }
 
 /**
- * A click on the post-mortem prompt's Publish / Keep as draft button. Acts only
- * on a pending publish_postmortem suggestion at (channel, ts). When the prompt
- * was already decided (double click, or published on the web) the message is
- * re-settled so no live buttons linger.
+ * A click on a suggestion prompt's accept/reject button (post-mortem Publish /
+ * Keep as draft, Statuspage Publish / Skip). Acts only on a pending suggestion
+ * of `kind` at (channel, ts). When it was already decided (double click,
+ * superseded, or decided on the web) the message is re-settled so no live
+ * buttons linger.
  */
-export async function applyPublishButton(
+export async function applySuggestionButton(
   env: Env,
   channel: string,
   ts: string,
-  publish: boolean,
+  kind: "publish_postmortem" | "statuspage_update",
+  accept: boolean,
   userId: string,
 ): Promise<ReactionOutcome> {
   const db = new D1Db(env.DB);
   const sug = await findPending(db, channel, ts);
-  if (sug && sug.kind === "publish_postmortem") return decide(env, sug, publish, userId, "button");
+  if (sug && sug.kind === kind) return decide(env, sug, accept, userId, "button");
 
   const done = await db.get<Suggestion>(
-    "SELECT * FROM incident_suggestions WHERE channel = ? AND ts = ? AND kind = 'publish_postmortem'",
-    [channel, ts],
+    "SELECT * FROM incident_suggestions WHERE channel = ? AND ts = ? AND kind = ?",
+    [channel, ts, kind],
   );
   if (!done) return { result: "ignored", reason: "not_a_suggestion" };
-  const pm = await new PostmortemStore(db).get(done.incident_id);
   const by = done.decided_by ?? userId;
-  await settlePublishPrompt(env, done, pm?.status === "published" ? "already_published" : "kept_draft", by);
+  if (kind === "publish_postmortem") {
+    const pm = await new PostmortemStore(db).get(done.incident_id);
+    await settlePublishPrompt(env, done, pm?.status === "published" ? "already_published" : "kept_draft", by);
+  } else {
+    const outcome = done.decided_by === "system:superseded" ? "superseded" : done.status === "accepted" ? "approved" : "skipped";
+    await settleStatuspage(env, done, outcome, by);
+  }
   return { result: "ignored", reason: "already_decided" };
+}
+
+/** Back-compat name for the post-mortem prompt's buttons. */
+export function applyPublishButton(env: Env, channel: string, ts: string, publish: boolean, userId: string) {
+  return applySuggestionButton(env, channel, ts, "publish_postmortem", publish, userId);
+}
+
+async function settleStatuspage(
+  env: Env,
+  sug: Suggestion,
+  outcome: "approved" | "skipped" | "superseded",
+  userId: string,
+): Promise<void> {
+  try {
+    const { settleStatuspagePrompt } = await import("../status/statuspageGate");
+    const { buildDeclareSlack } = await import("./commands");
+    let payload = {};
+    try {
+      payload = sug.payload ? JSON.parse(sug.payload) : {};
+    } catch {
+      /* keep empty */
+    }
+    await settleStatuspagePrompt(
+      await buildDeclareSlack(env),
+      { channel: sug.channel, ts: sug.ts },
+      payload,
+      outcome,
+      userId,
+      { clearSeededReactions: !isButtonPrompt(sug) },
+    );
+  } catch {
+    /* non-fatal */
+  }
 }
 
 async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promise<void> {
@@ -241,6 +282,9 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
       }
       const { isIncidentStatus } = await import("../status/types");
       if (!payload.body || !isIncidentStatus(payload.status)) break;
+      // The prompt says who approved it and loses its buttons; the publish
+      // result follows as its own message.
+      await settleStatuspage(env, sug, "approved", userId);
       const { publishStatuspageUpdate } = await import("../status/statuspageGate");
       const { buildDeclareSlack } = await import("./commands");
       const out = await publishStatuspageUpdate(
@@ -270,6 +314,9 @@ async function dispatchReject(env: Env, sug: Suggestion, userId: string): Promis
   }
   if (sug.kind === "publish_postmortem") {
     await settlePublishPrompt(env, sug, "kept_draft", userId);
+  }
+  if (sug.kind === "statuspage_update") {
+    await settleStatuspage(env, sug, "skipped", userId);
   }
 }
 

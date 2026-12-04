@@ -25,6 +25,8 @@ export interface ResolutionRequest {
 }
 
 export const CONFIRM_RESOLVE_ACTION = "confirm_resolve";
+/** Cancel the pending request from its card (replaces the old ❌ reaction). */
+export const CANCEL_RESOLVE_ACTION = "cancel_resolve";
 
 let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setJointResolveSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
@@ -67,6 +69,12 @@ export function confirmResolveBlocks(requestedBy: string, note?: string | null):
           action_id: CONFIRM_RESOLVE_ACTION,
           value: "confirm",
         },
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Cancel" },
+          action_id: CANCEL_RESOLVE_ACTION,
+          value: "cancel",
+        },
       ],
     },
   ];
@@ -100,22 +108,20 @@ export async function requestResolve(
     const slack = buildSlack(env);
     const ts = await slack.postBlocks(
       channelId,
-      `Resolve requested by ${mentionOf(requestedBy)}. A different person should confirm: click Confirm resolve or react ✅.`,
+      `Resolve requested by ${mentionOf(requestedBy)}. A different person should confirm: click Confirm resolve, or Cancel.`,
       confirmResolveBlocks(requestedBy, note),
     );
-    // Track the message so a ✅ reaction confirms (emoji path alongside the button).
+    // Track the card so confirm/cancel can rewrite it. ui "buttons": reactions
+    // on it are ignored (only cards from before the buttons take ✅/❌).
     await recordSuggestion(env, {
       incidentId,
       channel: channelId,
       ts,
       kind: "confirm_resolve",
-      payload: { requestedBy },
+      payload: { requestedBy, ui: "buttons" },
     });
-    // Seed affordances so responders see the ✅/❌ options without discovering them.
-    await slack.addReaction(channelId, ts, "white_check_mark");
-    await slack.addReaction(channelId, ts, "x");
   } catch {
-    /* non-fatal — the Block Kit button still works if reaction seeding fails */
+    /* non-fatal */
   }
   return getResolutionRequest(env, incidentId);
 }
@@ -160,6 +166,20 @@ export async function confirmResolve(
   return { ok: true };
 }
 
+/** On a card from before the buttons, remove the bot's own seeded ✅/❌. */
+async function clearLegacyReactions(env: Env, msg: { channel: string; ts: string; payload: string | null }): Promise<void> {
+  if (msg.payload?.includes('"ui":"buttons"')) return;
+  const slack = buildSlack(env);
+  if (!slack.removeReaction) return;
+  for (const emoji of ["white_check_mark", "x"]) {
+    try {
+      await slack.removeReaction(msg.channel, msg.ts, emoji);
+    } catch {
+      /* non-fatal */
+    }
+  }
+}
+
 /** Strip a surface prefix (`web:`) so the same person compares equal everywhere. */
 function personOf(actor: string): string {
   return actor.replace(/^web:/, "");
@@ -199,8 +219,8 @@ async function markRequestConfirmed(
 ): Promise<void> {
   try {
     const db = new D1Db(env.DB);
-    const msg = await db.get<{ channel: string; ts: string }>(
-      `SELECT channel, ts FROM incident_suggestions
+    const msg = await db.get<{ channel: string; ts: string; payload: string | null }>(
+      `SELECT channel, ts, payload FROM incident_suggestions
          WHERE incident_id = ? AND kind = 'confirm_resolve'
          ORDER BY created_at DESC LIMIT 1`,
       [incidentId],
@@ -219,13 +239,14 @@ async function markRequestConfirmed(
       text,
       confirmedResolveBlocks(req.requested_by, confirmedBy, req.note),
     );
+    await clearLegacyReactions(env, msg);
   } catch {
     /* non-fatal: the incident is resolved either way */
   }
 }
 
 /**
- * Cancel a pending resolve request: someone rejected it (❌ on the request card)
+ * Cancel a pending resolve request: someone rejected it (Cancel on the request card)
  * or the incident's status moved after it was made, so its note no longer
  * describes reality. Removes the pending request (the Confirm button, ✅ and the
  * web confirm then find nothing to confirm), closes the card's pending ✅/❌
@@ -250,8 +271,8 @@ export async function cancelResolveRequest(
 
   try {
     const db = new D1Db(env.DB);
-    const msg = await db.get<{ channel: string; ts: string; status: string }>(
-      `SELECT channel, ts, status FROM incident_suggestions
+    const msg = await db.get<{ channel: string; ts: string; status: string; payload: string | null }>(
+      `SELECT channel, ts, status, payload FROM incident_suggestions
          WHERE incident_id = ? AND kind = 'confirm_resolve'
          ORDER BY created_at DESC LIMIT 1`,
       [incidentId],
@@ -264,10 +285,11 @@ export async function cancelResolveRequest(
     );
     const why =
       "by" in reason
-        ? `rejected by ${mentionOf(reason.by)}`
+        ? `by ${mentionOf(reason.by)}`
         : `the status moved to ${reason.status} after it was made`;
     const text = `Resolve request cancelled: ${why}. Requested by ${mentionOf(req.requested_by)}.`;
     await buildSlack(env).updateMessage(msg.channel, msg.ts, text, cancelledResolveBlocks(req, why));
+    await clearLegacyReactions(env, msg);
   } catch {
     /* non-fatal: the request is gone either way */
   }

@@ -438,14 +438,16 @@ Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
 
   **Candidate suggestion producers** (the substrate is generic; each is a `kind` +
   payload the ✅/❌ dispatcher knows how to apply):
-  - **Joint-resolve confirm** — Eng requests resolve → ✅ confirms (reactor ≠
-    requester still enforced). *Exists today.*
+  - **Joint-resolve confirm** — Eng requests resolve → **Confirm resolve** / **Cancel**
+    buttons (confirmer ≠ requester still enforced). Moved off ✅/❌ reactions; cards from
+    before the change still take them. *Exists today.*
   - **Post-mortem publish** — auto-draft ready → **Publish** / **Keep as draft** buttons
     (moved off ✅/❌ reactions: the buttons vanish once decided, stray reactions are
     ignored; prompts posted before the change still take ✅/❌). **✅ Wired**
     (`src/postmortem/suggest.ts`: posted once after resolve; a web publish closes it).
   - **Status-page mirror (≥ severity)** — "post this update to the status page?" →
-    👍/✅ mirror, ❌ internal-only. **✅ Wired** (`src/status/statuspageGate.ts`, #94).
+    **Publish to Statuspage** / **Skip** buttons (moved off 👍/❌; superseded proposals
+    lose their buttons). **✅ Wired** (`src/status/statuspageGate.ts`, #94).
   - **Severity-change suggestion** — AI/ticket-volume signal suggests a bump
     ("looks like SEV1?") → ✅ applies `setSeverity`, ❌ dismiss.
   - **Auto-drafted status update** — the 15-min AI summary posted as a *suggested*

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StatuspageSink } from "../src/status/statuspageSink";
 import { __setStatuspageOptions, proposeStatuspageUpdate } from "../src/status/statuspageGate";
 import { buildStatusSink, D1Db } from "../src/status";
-import { applyReaction } from "../src/incidents/suggestions";
+import { applyReaction, applySuggestionButton, recordSuggestion } from "../src/incidents/suggestions";
 import { __setDeclareSlackClient } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 
@@ -150,38 +150,65 @@ describe("the 👍 gate", () => {
     expect(out.posted).toBe(true);
   });
 
-  it("asks the Support Lead, and 👍 publishes to Statuspage", async () => {
+  it("asks the Support Lead, and Publish publishes to Statuspage", async () => {
     await seed("sev2");
     const out = await proposeStatuspageUpdate(spEnv(), slack, INC, { body: "Payments are failing for some customers.", status: "identified" });
     if (!out.posted) throw new Error("expected a proposal");
-    expect(slack.posted[0].text).toContain(`<@${CSL}>, approve`);
+    expect(slack.posted[0].text).toContain(`<@${CSL}>, publish`);
+    const actions = (slack.postedBlocks[0].blocks as any[]).find((b) => b.type === "actions");
+    expect(actions.elements.map((e: any) => e.action_id)).toEqual(["sp_publish", "sp_skip"]);
+    expect(slack.reactions).toHaveLength(0);
     expect(slack.posted[0].text).toContain("> Payments are failing for some customers.");
     expect(sp.calls).toHaveLength(0); // nothing goes out before the 👍
 
-    // applyReaction builds env-less Slack via the declare override; the gate reads env.
-    const res = await applyReaction(spEnv(), CHAN, out.ts, "+1", "U_APPROVER");
+    // A stray 👍 does nothing on a button prompt.
+    expect(await applyReaction(spEnv(), CHAN, out.ts, "+1", "U_APPROVER")).toEqual({ result: "ignored", reason: "buttons_only" });
+    expect(sp.calls).toHaveLength(0);
+
+    const res = await applySuggestionButton(spEnv(), CHAN, out.ts, "statuspage_update", true, "U_APPROVER");
     expect(res).toEqual({ result: "accepted", kind: "statuspage_update" });
     expect(sp.calls).toHaveLength(1);
     expect(sp.calls[0].body.incident).toMatchObject({ status: "identified", body: "Payments are failing for some customers." });
     expect(slack.posted.at(-1)!.text).toContain("Published to Statuspage, approved by <@U_APPROVER>");
+    // The proposal keeps its text, loses its buttons, and says who approved it.
+    const upd = slack.updated.find((u) => u.ts === out.ts)!;
+    expect(upd.text).toContain("Approved for customers by <@U_APPROVER>");
+    expect(upd.text).toContain("> Payments are failing for some customers.");
+    expect((upd.blocks as any[]).some((b) => b.type === "actions")).toBe(false);
     const link = await env.DB.prepare("SELECT external_key, created_by FROM incident_external_links WHERE incident_id = ? AND provider = 'statuspage'").bind(INC).first();
     expect(link).toEqual({ external_key: "sp1", created_by: "slack:U_APPROVER" });
     const audit = await env.DB.prepare("SELECT action FROM audit_log WHERE target_id = ? ORDER BY at").bind(INC).all<{ action: string }>();
     expect(audit.results.map((r) => r.action)).toEqual(["suggestion.accept", "statuspage.publish"]);
   });
 
-  it("❌ skips it, and a newer proposal supersedes an older pending one", async () => {
+  it("Skip skips it, and a newer proposal supersedes an older pending one", async () => {
     await seed("sev1", false);
     const first = await proposeStatuspageUpdate(spEnv(), slack, INC, { body: "one", status: "investigating" });
     const second = await proposeStatuspageUpdate(spEnv(), slack, INC, { body: "two", status: "identified" });
     if (!first.posted || !second.posted) throw new Error("expected proposals");
-    expect(slack.posted[0].text).toContain("Approve with :+1:");
+    expect(slack.posted[0].text).toContain("Publish this to customers, or skip it?");
+    // The superseded prompt loses its buttons right away.
+    const sup = slack.updated.find((u) => u.ts === first.ts)!;
+    expect(sup.text).toContain("Superseded by a newer update");
+    expect((sup.blocks as any[]).some((b) => b.type === "actions")).toBe(false);
     expect((await suggestions()).map((s) => s.status)).toEqual(["rejected", "pending"]);
 
-    // A 👍 on the superseded one does nothing.
-    expect(await applyReaction(spEnv(), CHAN, first.ts, "+1", "U_X")).toEqual({ result: "ignored", reason: "not_a_suggestion" });
-    expect(await applyReaction(spEnv(), CHAN, second.ts, "x", "U_X")).toEqual({ result: "rejected", kind: "statuspage_update" });
+    // Publish on the superseded one does nothing.
+    expect(await applySuggestionButton(spEnv(), CHAN, first.ts, "statuspage_update", true, "U_X")).toEqual({ result: "ignored", reason: "already_decided" });
+    expect(await applySuggestionButton(spEnv(), CHAN, second.ts, "statuspage_update", false, "U_X")).toEqual({ result: "rejected", kind: "statuspage_update" });
+    expect(slack.updated.filter((u) => u.ts === second.ts).at(-1)!.text).toContain("Skipped by <@U_X>");
     expect(sp.calls).toHaveLength(0);
+  });
+
+  it("a legacy 👍 proposal still publishes on 👍 and clears the bot's seeded reactions", async () => {
+    await seed("sev1");
+    const ts = await slack.postMessage(CHAN, "legacy proposal");
+    await recordSuggestion(spEnv(), { incidentId: INC, channel: CHAN, ts, kind: "statuspage_update", payload: { body: "old", status: "investigating" } });
+    await slack.addReaction(CHAN, ts, "+1");
+    await slack.addReaction(CHAN, ts, "x");
+    expect(await applyReaction(spEnv(), CHAN, ts, "+1", "U_APPROVER")).toEqual({ result: "accepted", kind: "statuspage_update" });
+    expect(sp.calls).toHaveLength(1);
+    expect(slack.reactions.filter((r) => r.ts === ts)).toHaveLength(0);
   });
 
   it("reports a failed publish in the channel", async () => {
@@ -190,7 +217,7 @@ describe("the 👍 gate", () => {
     __setStatuspageOptions({ fetch: down.fetchFn, sleep: async () => {} });
     const out = await proposeStatuspageUpdate(spEnv(), slack, INC, { body: "x", status: "investigating" });
     if (!out.posted) throw new Error("expected a proposal");
-    await applyReaction(spEnv(), CHAN, out.ts, "+1", "U_APPROVER");
+    await applySuggestionButton(spEnv(), CHAN, out.ts, "statuspage_update", true, "U_APPROVER");
     expect(slack.posted.at(-1)!.text).toContain("Publishing to Statuspage failed");
   });
 });

@@ -47,8 +47,7 @@ export const sev1Lifecycle: Scenario = {
       });
     });
 
-    await ctx.step("Engineer's own ✅ is ignored", async () => {
-      await engineer.react(inc.channel, request.ts, "white_check_mark").catch(() => {});
+    await ctx.step("Engineer's own Confirm is refused", async () => {
       const res = await click(ctx.cfg, { userId: engineer.userId, channelId: inc.channel, messageTs: request.ts, actionId: "confirm_resolve" });
       check(res.ok, `self-confirm click: HTTP ${res.status}`);
       await sleep(5_000);
