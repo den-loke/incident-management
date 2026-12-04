@@ -161,7 +161,7 @@ export async function sweepStakeholderReminders(
         `:hourglass_flowing_sand: ${who} — resolve requested by ${mentionOf(inc.resolve_requested_by)} ` +
         `${elapsedLabel(env, sinceRequest)} ago and still waiting for a second person ` +
         `(${thresholdLabel(inc.severity, threshold)}). ` +
-        `Confirm it (Confirm resolve button or ✅ on the request) or reject it (❌) so the incident doesn't stay open.`;
+        `Click Confirm resolve or Cancel on the request so the incident doesn't stay open.`;
       action = "incident.resolve_pending_reminder";
     } else {
       // Clock since last activity: last update, else creation.

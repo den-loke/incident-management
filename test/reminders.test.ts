@@ -165,6 +165,8 @@ describe("stakeholder-waiting reminders", () => {
     expect(text).toContain("<@U_CSL>");
     expect(text).toContain("resolve requested by <@U0ENGINEER>");
     expect(text).toContain("waiting for a second person");
+    expect(text).toContain("Confirm resolve or Cancel");
+    expect(text).not.toMatch(/✅|❌/);
     expect(text).not.toContain("Post an update for stakeholders");
     const audit = await env.DB.prepare(
       "SELECT action FROM audit_log WHERE target_id = 'INC-10' ORDER BY rowid DESC LIMIT 1",
