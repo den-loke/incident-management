@@ -6,7 +6,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { IncidentBadge } from "@/components/StatusBadge";
+import { IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
 import { IncidentActions, PendingResolveBanner } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
@@ -22,7 +22,7 @@ import { UpdatedAgo } from "@/lib/live";
 import { useState, type ReactNode } from "react";
 import {
   ROLE_LABEL,
-  SEVERITY_LABEL,
+
   ROUTING_PATH_LABEL,
   rolesForPath,
   type Incident,
@@ -380,7 +380,7 @@ export function IncidentDetailPage({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h1 className="text-xl font-semibold">{incident.name}</h1>
             <div className="flex items-center gap-2">
-              <Badge variant="outline">{SEVERITY_LABEL[incident.severity]}</Badge>
+              <SeverityBadge severity={incident.severity} />
               <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
               <IncidentBadge status={incident.status} />
             </div>

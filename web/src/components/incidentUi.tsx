@@ -79,11 +79,15 @@ const SEVERITY_RANK: Record<Component["status"], number> = {
   major_outage: 4,
 };
 
-/** Highest severity first (sev1 < sev2 < sev3), then the one open longest. */
-export function worstIncident<T extends Pick<Incident, "severity" | "created_at">>(incidents: T[]): T | undefined {
+/** Active-incident order: highest severity first (sev1 < sev2 < sev3), then the one open longest. */
+export function sortBySeverity<T extends Pick<Incident, "severity" | "created_at">>(incidents: T[]): T[] {
   return [...incidents].sort(
     (a, b) => a.severity.localeCompare(b.severity) || a.created_at.localeCompare(b.created_at),
-  )[0];
+  );
+}
+
+export function worstIncident<T extends Pick<Incident, "severity" | "created_at">>(incidents: T[]): T | undefined {
+  return sortBySeverity(incidents)[0];
 }
 
 export function overallLine(components: Component[], hasActive: boolean): string {
