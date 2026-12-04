@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/form";
 import * as api from "@/lib/api";
 import type { FollowUp, HistoryIncident } from "@/types";
+import { ListRow } from "@/components/ui/list-row";
 import { SEVERITY_LABEL, ROUTING_PATH_LABEL, INCIDENT_LABEL } from "@/types";
 
 function fmt(iso: string): string {
@@ -50,17 +51,18 @@ function FollowUps() {
             items.map((f, i) => (
               <div key={f.id}>
                 {i > 0 && <Separator />}
-                <div className="flex items-start justify-between gap-3 px-4 py-2 text-sm">
-                  <div className="min-w-0">
-                    <span className={f.done ? "line-through text-muted-foreground" : ""}>{f.description}</span>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
+                <ListRow
+                  className="py-2.5"
+                  title={<span className={f.done ? "font-normal line-through text-muted-foreground" : "font-normal"}>{f.description}</span>}
+                  meta={
+                    <>
                       {f.incident_name}
                       {f.owner ? ` · @${f.owner}` : ""}
                       {f.jira_key ? ` · ${f.jira_key}` : ""}
-                    </div>
-                  </div>
-                  <Badge variant={f.done ? "outline" : "default"}>{f.done ? "Done" : "Open"}</Badge>
-                </div>
+                    </>
+                  }
+                  aside={<Badge variant={f.done ? "outline" : "default"}>{f.done ? "Done" : "Open"}</Badge>}
+                />
               </div>
             ))
           )}
@@ -114,21 +116,24 @@ function History() {
             items.map((h, i) => (
               <div key={h.id}>
                 {i > 0 && <Separator />}
-                <div className="flex items-start justify-between gap-3 px-4 py-2 text-sm">
-                  <div className="min-w-0">
-                    <span className="truncate">{h.name}</span>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
+                <ListRow
+                  className="py-2.5"
+                  title={<span className="font-normal">{h.name}</span>}
+                  meta={
+                    <>
                       {h.status === "resolved" && h.resolved_at ? `resolved ${fmt(h.resolved_at)}` : `opened ${fmt(h.created_at)}`}
                       {h.has_postmortem ? " · post-mortem" : ""}
                       {h.open_action_items > 0 ? ` · ${h.open_action_items} open action(s)` : ""}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge variant="outline">{SEVERITY_LABEL[h.severity]}</Badge>
-                    <Badge variant="outline">{ROUTING_PATH_LABEL[h.routing_path]}</Badge>
-                    <Badge variant={h.status === "resolved" ? "outline" : "default"}>{INCIDENT_LABEL[h.status]}</Badge>
-                  </div>
-                </div>
+                    </>
+                  }
+                  aside={
+                    <>
+                      <Badge variant="outline">{SEVERITY_LABEL[h.severity]}</Badge>
+                      <Badge variant="outline">{ROUTING_PATH_LABEL[h.routing_path]}</Badge>
+                      <Badge variant={h.status === "resolved" ? "outline" : "default"}>{INCIDENT_LABEL[h.status]}</Badge>
+                    </>
+                  }
+                />
               </div>
             ))
           )}

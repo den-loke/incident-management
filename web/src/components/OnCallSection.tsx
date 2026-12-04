@@ -10,6 +10,7 @@ import * as api from "@/lib/api";
 import type { OncallSection, OncallOpenAlert, OncallEscalationPath, OncallEscalationEvent } from "@/types";
 import { RosterEditor } from "@/components/RosterEditor";
 import { fmtDuration } from "@/components/incidentUi";
+import { ListRow } from "@/components/ui/list-row";
 import { uname } from "@/lib/utils";
 
 function fmt(iso: string): string {
@@ -47,17 +48,18 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
   }
 
   return (
-    <div className="px-5 py-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium">{alert.title}</span>
-            {alert.severity ? <Badge variant="outline">{alert.severity.toUpperCase()}</Badge> : null}
-            <AlertStatusBadge status={alert.status} />
-          </div>
-          <p className="text-xs text-muted-foreground">Received {fmt(alert.received_at)}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
+    <ListRow
+      className="py-4"
+      title={alert.title}
+      titleExtra={
+        <>
+          {alert.severity ? <Badge variant="outline">{alert.severity.toUpperCase()}</Badge> : null}
+          <AlertStatusBadge status={alert.status} />
+        </>
+      }
+      meta={<>Received {fmt(alert.received_at)}</>}
+      aside={
+        <>
           {alert.status === "firing" && (
             <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api.ackAlert(alert.id))}>
               {busy ? "…" : "Ack"}
@@ -70,8 +72,9 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
               Create incident
             </Button>
           )}
-        </div>
-      </div>
+        </>
+      }
+    >
       {alert.trail.length > 0 && (
         <ol className="mt-2 space-y-0.5 pl-1 text-xs text-muted-foreground">
           {alert.trail.map((t, i) => (
@@ -84,7 +87,7 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
         </ol>
       )}
       {err && <p className="mt-1 text-xs text-muted-foreground">Error: {err}</p>}
-    </div>
+    </ListRow>
   );
 }
 
@@ -320,9 +323,9 @@ export function EscalationTimeline({
                 <div key={group[0].alert_id}>
                   {gi > 0 && <Separator />}
                   <div className="px-4 py-3">
-                    <div className="mb-2 flex items-start justify-between gap-3">
+                    <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                       <div className="min-w-0">
-                        <span className="truncate text-sm font-medium">{head.alert_title}</span>
+                        <span className="break-words text-sm font-medium [overflow-wrap:anywhere]">{head.alert_title}</span>
                         {head.incident_id ? (
                           <span className="ml-2 text-xs text-muted-foreground">incident linked</span>
                         ) : null}
@@ -443,15 +446,16 @@ export function OnCallSection() {
               {section.upcoming.map((s, i) => (
                 <div key={`${s.responder}-${s.starts_at}`}>
                   {i > 0 && <Separator />}
-                  <div className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
-                    <span className="flex items-center gap-2 font-medium">
-                      {names?.[s.responder] ?? s.responder_name ?? s.responder}
-                      {s.is_override ? <Badge variant="secondary">Override</Badge> : null}
-                    </span>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {fmt(s.starts_at)} → {fmt(s.ends_at)}
-                    </span>
-                  </div>
+                  <ListRow
+                    className="py-3"
+                    title={names?.[s.responder] ?? s.responder_name ?? s.responder}
+                    titleExtra={s.is_override ? <Badge variant="secondary">Override</Badge> : null}
+                    aside={
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {fmt(s.starts_at)} → {fmt(s.ends_at)}
+                      </span>
+                    }
+                  />
                 </div>
               ))}
             </CardContent>
