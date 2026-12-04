@@ -100,6 +100,8 @@ export interface Incident {
   identified_at: string | null;
   closed_at: string | null;
   last_updated_at: string | null;
+  /** Check-back time of a Monitoring soak; update reminders pause until then. */
+  monitoring_until?: string | null;
   /** Who declared it (audit actor), or null for older incidents. */
   declared_by?: string | null;
   /** Planned maintenance overlapping this incident, or ended in the hour before it. */

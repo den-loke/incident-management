@@ -38,6 +38,7 @@ import {
 import { PM_KEEP_DRAFT_ACTION, PM_PUBLISH_ACTION } from "../postmortem/suggest";
 import { applySuggestionButton } from "../incidents/suggestions";
 import { SP_PUBLISH_ACTION, SP_SKIP_ACTION } from "../status/statuspageGate";
+import { SOAK_EXTEND_ACTION, extendSoak, soakSlackDate } from "../incidents/soak";
 
 interface BlockActionsPayload {
   type?: string;
@@ -261,6 +262,31 @@ async function applyBlockActions(
     const ts = payload.container?.message_ts ?? payload.message?.ts;
     if (!ts) return;
     await applySuggestionButton(env, channelId, ts, "statuspage_update", action.action_id === SP_PUBLISH_ACTION, userId);
+    return;
+  }
+
+  // Soak-ended prompt: watch for another 24 hours (#280).
+  if (action.action_id === SOAK_EXTEND_ACTION) {
+    const outcome = await extendSoak(env, row.incident_id);
+    await auditSlack(env, userId, "incident.soak_extend", { type: "incident", id: row.incident_id }, {
+      ok: outcome.ok,
+      until: outcome.ok ? outcome.until : null,
+    });
+    const slack = await buildDeclareSlack(env);
+    if (outcome.ok) {
+      await slack
+        .postMessage(
+          channelId,
+          `:eyes: <@${userId}> extended the soak. Monitoring until ${soakSlackDate(outcome.until)}; update reminders stay paused until then.`,
+        )
+        .catch(() => {});
+      const { refreshDashboard } = await import("../incidents/dashboard");
+      await refreshDashboard(env, row.incident_id);
+    } else {
+      await slack
+        .postEphemeral(channelId, userId, `${row.incident_id} isn't at Monitoring any more, so there is no soak to extend.`)
+        .catch(() => {});
+    }
     return;
   }
 

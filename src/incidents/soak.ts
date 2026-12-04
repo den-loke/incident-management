@@ -1,0 +1,171 @@
+/// <reference types="@cloudflare/workers-types" />
+// Monitoring soak (#280). Real incidents often end with "keep it open until
+// we've had 24 hours of quiet". Setting Monitoring can carry a check-back time
+// (`/incident status monitoring until 24h: fix deployed`, or the same phrase to
+// the bot). While that time is in the future the stale-update reminders pause;
+// when it arrives the reminder sweep posts ONE prompt with Request resolve and
+// Extend 24h buttons. Resolve reuses the two-person resolve unchanged.
+//
+// Hard-coded (single-tenant): the extension is 24 hours, the longest soak is 7
+// days. Durations go through the test time scale like every other timer.
+
+import type { Env } from "../env";
+import { scaledDurationMs } from "../timeScale";
+import { D1Db } from "../status/d1";
+import type { IncidentStatus } from "../status/types";
+import { CONTROL_RESOLVE_ACTION } from "./controls";
+export { soakDurationLabel } from "./soakFormat";
+
+/** Button on the soak-ended prompt: watch for another 24 hours. */
+export const SOAK_EXTEND_ACTION = "inc_soak_extend";
+
+const MINUTE = 60_000;
+/** Shortest and longest check-back a person can ask for (nominal time). */
+export const SOAK_MIN_MS = 5 * MINUTE;
+export const SOAK_MAX_MS = 7 * 24 * 60 * MINUTE;
+/** What "Extend 24h" adds (nominal time). */
+export const SOAK_EXTEND_MS = 24 * 60 * MINUTE;
+
+const UNIT_MS: Record<string, number> = { m: MINUTE, h: 60 * MINUTE, d: 24 * 60 * MINUTE };
+const DURATION = String.raw`(\d{1,4}(?:\.\d)?)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\b`;
+
+function durationMs(amount: string, unit: string): number | undefined {
+  const ms = Number(amount) * UNIT_MS[unit[0].toLowerCase()];
+  if (!Number.isFinite(ms) || ms <= 0) return undefined;
+  return Math.min(SOAK_MAX_MS, Math.max(SOAK_MIN_MS, ms));
+}
+
+export interface SoakRequest {
+  /** Nominal length of the soak, clamped to SOAK_MIN_MS..SOAK_MAX_MS. */
+  durationMs: number;
+  /** The note with the check-back phrase removed. */
+  rest: string;
+}
+
+/**
+ * A check-back phrase at the start of a Monitoring note: "until 24h: fix
+ * deployed", "for 2 days, watching error rate". Returns undefined when the note
+ * doesn't start with one, so an ordinary note is left exactly as typed.
+ */
+export function parseSoakNote(note: string): SoakRequest | undefined {
+  const m = note.trim().match(new RegExp(String.raw`^(?:until|for)\s+${DURATION}[\s:,.;\-—–]*`, "i"));
+  if (!m) return undefined;
+  const ms = durationMs(m[1], m[2]);
+  if (!ms) return undefined;
+  return { durationMs: ms, rest: note.trim().slice(m[0].length).trim() };
+}
+
+/**
+ * The same phrase in a message to the bot ("set status to monitoring until 24h:
+ * fix deployed"). Read from what the person typed, so it doesn't depend on a
+ * classifier carrying the phrase through.
+ */
+export function parseSoakMention(raw: string): SoakRequest | undefined {
+  const m = raw.match(new RegExp(String.raw`\bmonitoring\s+((?:until|for)\s+${DURATION}[\s\S]*)$`, "i"));
+  return m ? parseSoakNote(m[1]) : undefined;
+}
+
+/** "<!date^…>" so each reader sees the time in their own time zone. */
+export function soakSlackDate(iso: string): string {
+  const secs = Math.floor(Date.parse(iso) / 1000);
+  if (!Number.isFinite(secs)) return iso;
+  return `<!date^${secs}^{date_short_pretty} at {time}|${iso}>`;
+}
+
+/** The check-back time for a soak starting now, with the test time scale applied. */
+export function soakUntil(env: Env, nominalMs: number, now: Date = new Date()): string {
+  return new Date(now.getTime() + scaledDurationMs(env, nominalMs)).toISOString();
+}
+
+/** Is this incident inside a soak whose check-back time hasn't arrived? */
+export function soakActive(
+  inc: { status: IncidentStatus; monitoring_until?: string | null },
+  nowMs: number = Date.now(),
+): boolean {
+  return inc.status === "monitoring" && !!inc.monitoring_until && Date.parse(inc.monitoring_until) > nowMs;
+}
+
+/** The line the pinned card shows for a soak, or undefined when there is none. */
+export function soakLine(
+  inc: { status: IncidentStatus; monitoring_until?: string | null },
+  nowMs: number = Date.now(),
+): string | undefined {
+  if (inc.status !== "monitoring" || !inc.monitoring_until) return undefined;
+  return soakActive(inc, nowMs)
+    ? `:eyes: *Monitoring until* ${soakSlackDate(inc.monitoring_until)}. Update reminders are paused until then.`
+    : `:alarm_clock: *Soak ended* ${soakSlackDate(inc.monitoring_until)}. Resolve, or extend.`;
+}
+
+/** The one prompt posted when the check-back time arrives. */
+export function soakEndedText(who: string): string {
+  return `:alarm_clock: ${who} Soak ended. Resolve, or extend?`;
+}
+export function soakEndedBlocks(who: string): unknown[] {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: soakEndedText(who) } },
+    {
+      type: "actions",
+      block_id: "inc_soak_ended",
+      elements: [
+        // The existing two-person resolve: this only requests it.
+        { type: "button", text: { type: "plain_text", text: "Request resolve" }, action_id: CONTROL_RESOLVE_ACTION, style: "primary" },
+        { type: "button", text: { type: "plain_text", text: "Extend 24h" }, action_id: SOAK_EXTEND_ACTION },
+      ],
+    },
+  ];
+}
+
+/**
+ * Record what a status change means for the soak. Monitoring with a check-back
+ * starts (or restarts) one; Monitoring without one leaves a running soak alone;
+ * any other status ends it.
+ */
+export async function applySoakOnStatus(
+  env: Env,
+  incidentId: string,
+  status: IncidentStatus,
+  nominalMs?: number,
+): Promise<string | undefined> {
+  const db = new D1Db(env.DB);
+  if (status === "monitoring") {
+    if (!nominalMs) return undefined;
+    const until = soakUntil(env, nominalMs);
+    await db.run("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ?", [until, incidentId]);
+    return until;
+  }
+  await db.run(
+    "UPDATE incidents SET monitoring_until = NULL, soak_prompted_at = NULL WHERE id = ? AND monitoring_until IS NOT NULL",
+    [incidentId],
+  );
+  return undefined;
+}
+
+export type ExtendOutcome = { ok: true; until: string } | { ok: false; reason: "not_monitoring" | "not_found" };
+
+/**
+ * "Extend 24h": watch for another 24 hours from now (or from the current
+ * check-back time, if that is still ahead). Only while the incident is at
+ * Monitoring; the check and the write are one statement, so a resolve landing
+ * at the same moment can't be extended.
+ */
+export async function extendSoak(env: Env, incidentId: string, now: Date = new Date()): Promise<ExtendOutcome> {
+  const db = new D1Db(env.DB);
+  const inc = await db.get<{ status: IncidentStatus; monitoring_until: string | null }>(
+    "SELECT status, monitoring_until FROM incidents WHERE id = ?",
+    [incidentId],
+  );
+  if (!inc) return { ok: false, reason: "not_found" };
+  if (inc.status !== "monitoring") return { ok: false, reason: "not_monitoring" };
+  const from = Math.max(now.getTime(), inc.monitoring_until ? Date.parse(inc.monitoring_until) || 0 : 0);
+  // Never further out than the longest soak, however many times it is pressed.
+  const until = new Date(
+    Math.min(from + scaledDurationMs(env, SOAK_EXTEND_MS), now.getTime() + scaledDurationMs(env, SOAK_MAX_MS)),
+  ).toISOString();
+  const res = await env.DB.prepare(
+    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ? AND status = 'monitoring'",
+  )
+    .bind(until, incidentId)
+    .run();
+  if (!res.meta?.changes) return { ok: false, reason: "not_monitoring" };
+  return { ok: true, until };
+}

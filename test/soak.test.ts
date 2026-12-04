@@ -1,0 +1,355 @@
+import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  SOAK_EXTEND_ACTION,
+  SOAK_MAX_MS,
+  SOAK_MIN_MS,
+  extendSoak,
+  parseSoakMention,
+  parseSoakNote,
+  soakDurationLabel,
+  soakLine,
+} from "../src/incidents/soak";
+import { declareIncident, postIncidentUpdate, statusChangeNotice } from "../src/incidents/commands";
+import { applyIntent, ruleClassify } from "../src/incidents/intent";
+import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/incidents/reminders";
+import { dashboardBlocks, __setDashboardSlackClient } from "../src/incidents/dashboard";
+import { CONTROL_RESOLVE_ACTION } from "../src/incidents/controls";
+import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
+import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
+import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
+import { __setRolesSlackClient } from "../src/roles/service";
+import { __setStakeholderSlackClient } from "../src/stakeholders/service";
+import { __setDeclareSlackClient } from "../src/incidents/commands";
+import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { handleSlackInteractivity } from "../src/slack/interactivity";
+import { __setControlsSlackClient } from "../src/incidents/controls";
+
+const H = 60 * 60_000;
+const SIGNING_SECRET = "e2e-signing-secret";
+
+async function sign(rawBody: string, timestamp: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, enc.encode(`v0:${timestamp}:${rawBody}`));
+  return `v0=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function runCommand(fields: Record<string, string>): Promise<string> {
+  const raw = new URLSearchParams({ command: "/incident", ...fields }).toString();
+  const ts = String(Math.floor(Date.now() / 1000));
+  const req = new Request("https://example.com/slack/commands", {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "X-Slack-Request-Timestamp": ts,
+      "X-Slack-Signature": await sign(raw, ts),
+    },
+    body: raw,
+  });
+  const ctx = createExecutionContext();
+  const res = await handleSlackCommand(req, env as any, ctx);
+  await waitOnExecutionContext(ctx);
+  return ((await res.json().catch(() => null)) as { text?: string } | null)?.text ?? "";
+}
+
+/** A signed click on a button in the incident channel. */
+async function click(channel: string, user: string, actionId: string): Promise<Response> {
+  const payload = {
+    type: "block_actions",
+    user: { id: user },
+    channel: { id: channel },
+    trigger_id: "trig_soak",
+    container: { type: "message", message_ts: "1.1", channel_id: channel },
+    actions: [{ action_id: actionId }],
+  };
+  const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+  const ts = String(Math.floor(Date.now() / 1000));
+  const ctx = createExecutionContext();
+  const res = await handleSlackInteractivity(
+    new Request("https://example.com/slack/interactivity", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "X-Slack-Request-Timestamp": ts,
+        "X-Slack-Signature": await sign(raw, ts),
+      },
+      body: raw,
+    }),
+    env as any,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+async function soakRow(id: string) {
+  return env.DB.prepare(
+    "SELECT status, monitoring_until, soak_prompted_at, last_reminded_at FROM incidents WHERE id = ?",
+  )
+    .bind(id)
+    .first<{ status: string; monitoring_until: string | null; soak_prompted_at: string | null; last_reminded_at: string | null }>();
+}
+
+describe("monitoring soak: parsing (#280)", () => {
+  it("reads a check-back phrase at the start of a Monitoring note", () => {
+    expect(parseSoakNote("until 24h: fix deployed")).toEqual({ durationMs: 24 * H, rest: "fix deployed" });
+    expect(parseSoakNote("for 2 days, watching error rate")).toEqual({ durationMs: 48 * H, rest: "watching error rate" });
+    expect(parseSoakNote("until 90 min")).toEqual({ durationMs: 90 * 60_000, rest: "" });
+    expect(parseSoakNote("UNTIL 12 Hours - quiet so far")).toEqual({ durationMs: 12 * H, rest: "quiet so far" });
+  });
+
+  it("leaves an ordinary note alone", () => {
+    expect(parseSoakNote("fix deployed, watching for 24h")).toBeUndefined();
+    expect(parseSoakNote("until the vendor confirms")).toBeUndefined();
+    expect(parseSoakNote("for 0h")).toBeUndefined();
+    expect(parseSoakNote("")).toBeUndefined();
+  });
+
+  it("clamps to between 5 minutes and 7 days", () => {
+    expect(parseSoakNote("until 1m")?.durationMs).toBe(SOAK_MIN_MS);
+    expect(parseSoakNote("for 60 days")?.durationMs).toBe(SOAK_MAX_MS);
+  });
+
+  it("reads the phrase from a message to the bot", () => {
+    expect(parseSoakMention("set status to monitoring until 24h: fix deployed")).toEqual({ durationMs: 24 * H, rest: "fix deployed" });
+    expect(parseSoakMention("mark as monitoring")).toBeUndefined();
+    expect(parseSoakMention("set status to identified for 24h")).toBeUndefined();
+  });
+
+  it("labels durations the way people say them", () => {
+    expect(soakDurationLabel(24 * H)).toBe("24 h");
+    expect(soakDurationLabel(48 * H)).toBe("2 d");
+    expect(soakDurationLabel(12 * H)).toBe("12 h");
+    expect(soakDurationLabel(90 * 60_000)).toBe("90 min");
+  });
+
+  it("says when it will check back in the status notice", () => {
+    const text = statusChangeNotice("identified", "monitoring", "<@U1>", "fix deployed", 12 * H);
+    expect(text).toContain("Status changed from Identified to *Monitoring* by <@U1>: fix deployed");
+    expect(text).toContain("Checking back in 12 h");
+    expect(text).toContain("reminders are paused");
+    // No check-back, or not Monitoring: the notice is unchanged.
+    expect(statusChangeNotice("identified", "monitoring", "<@U1>", "x")).not.toContain("Checking back");
+    expect(statusChangeNotice("monitoring", "identified", "<@U1>", "x", 12 * H)).not.toContain("Checking back");
+  });
+
+  it("shows the soak on the pinned card", () => {
+    const base = { incidentId: "INC-SOAK-CARD", name: "x", severity: "sev2", routingPath: "internal", holders: {} } as const;
+    const future = new Date(Date.now() + H).toISOString();
+    const past = new Date(Date.now() - H).toISOString();
+    expect(JSON.stringify(dashboardBlocks({ ...base, status: "monitoring", monitoringUntil: future }))).toContain("Monitoring until");
+    expect(JSON.stringify(dashboardBlocks({ ...base, status: "monitoring", monitoringUntil: past }))).toContain("Soak ended");
+    expect(JSON.stringify(dashboardBlocks({ ...base, status: "monitoring" }))).not.toContain("Monitoring until");
+    // A check-back time left over from an earlier Monitoring spell is not shown.
+    expect(soakLine({ status: "identified", monitoring_until: future })).toBeUndefined();
+  });
+});
+
+describe("monitoring soak: end to end (#280)", () => {
+  let fake: FakeSlackClient;
+  const wipe = async () => {
+    for (const t of ["incident_resolution_requests", "incident_roles", "incident_updates", "incident_channels", "incidents"]) {
+      await env.DB.prepare(`DELETE FROM ${t}`).run();
+    }
+  };
+  beforeEach(async () => {
+    fake = new FakeSlackClient(false);
+    __setCommandsSlackClient(() => fake);
+    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
+    __setRolesSlackClient(() => fake);
+    __setStakeholderSlackClient(() => fake);
+    __setJointResolveSlackClient(() => fake);
+    __setDeclareSlackClient(() => fake);
+    __setDashboardSlackClient(() => fake);
+    __setReminderSlackClient(() => fake);
+    __setControlsSlackClient(() => fake);
+    await wipe();
+  });
+  afterEach(async () => {
+    __setCommandsSlackClient(undefined);
+    __resetIncidentClientOverrides();
+    __setRolesSlackClient(undefined);
+    __setStakeholderSlackClient(undefined);
+    __setJointResolveSlackClient(undefined);
+    __setDeclareSlackClient(undefined);
+    __setDashboardSlackClient(undefined);
+    __setReminderSlackClient(undefined);
+    __setControlsSlackClient(undefined);
+    await wipe();
+  });
+
+  it("/incident status monitoring until 24h starts a soak and keeps the phrase out of the note", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak slash");
+    const before = Date.now();
+    const text = await runCommand({ text: "status monitoring until 24h: fix deployed", user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("check back in 24 h");
+
+    const row = await soakRow(incidentId);
+    expect(row?.status).toBe("monitoring");
+    const until = Date.parse(row!.monitoring_until!);
+    expect(until).toBeGreaterThanOrEqual(before + 24 * H);
+    expect(until).toBeLessThan(Date.now() + 24 * H + 1000);
+
+    const update = await env.DB.prepare(
+      "SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'monitoring'",
+    ).bind(incidentId).first<{ body: string }>();
+    expect(update?.body).toContain("fix deployed");
+    expect(update?.body).not.toContain("until 24h");
+    expect(fake.posted.some((p) => p.text.includes("Checking back in 24 h"))).toBe(true);
+    // The pinned card was redrawn with the check-back time.
+    expect(JSON.stringify(fake.updated.at(-1)?.blocks ?? fake.postedBlocks.at(-1)?.blocks)).toContain("Monitoring until");
+  });
+
+  it("a plain Monitoring status sets no check-back time", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak none");
+    await runCommand({ text: "status monitoring fix deployed", user_id: "U_BOB", channel_id: channelId });
+    const row = await soakRow(incidentId);
+    expect(row?.status).toBe("monitoring");
+    expect(row?.monitoring_until).toBeNull();
+  });
+
+  it("the same phrase works when said to the bot", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak mention");
+    const raw = "<@UBOT> set status to monitoring for 12h: rollback done";
+    const outcome = await applyIntent(env as any, incidentId, channelId, "U_EVE", ruleClassify(raw), raw);
+    expect(outcome).toEqual({ applied: "status" });
+    const row = await soakRow(incidentId);
+    expect(Date.parse(row!.monitoring_until!) - Date.now()).toBeGreaterThan(12 * H - 5000);
+    const update = await env.DB.prepare(
+      "SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'monitoring'",
+    ).bind(incidentId).first<{ body: string }>();
+    expect(update?.body).toContain("rollback done");
+    expect(update?.body).not.toMatch(/for 12h/);
+  });
+
+  it("the phrase is found in what was typed even if the classifier drops it", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak dropped");
+    const raw = "<@UBOT> set status to monitoring until 6h: cache warmed";
+    await applyIntent(env as any, incidentId, channelId, "U_EVE", { action: "status", status: "monitoring", text: "cache warmed" }, raw);
+    expect((await soakRow(incidentId))?.monitoring_until).not.toBeNull();
+  });
+
+  it("pauses update reminders during the soak, then asks once at the check-back time", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak sweep");
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { by: "<@U_BOB>", soakMs: 24 * H });
+    const until = Date.parse((await soakRow(incidentId))!.monitoring_until!);
+    fake.posted.length = 0;
+    fake.postedBlocks.length = 0;
+
+    // Hours of quiet, far past the SEV2 15-minute threshold: nothing is posted.
+    expect((await sweepStakeholderReminders(env as any, new Date(until - 23 * H))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(env as any, new Date(until - 1000))).reminded).toBe(0);
+    expect(fake.posted).toHaveLength(0);
+
+    // The check-back time: one prompt with Request resolve and Extend 24h.
+    expect((await sweepStakeholderReminders(env as any, new Date(until + 1000))).reminded).toBe(1);
+    const prompt = fake.postedBlocks.find((b) => b.channel === channelId && b.text.includes("Soak ended"));
+    expect(prompt).toBeTruthy();
+    expect(prompt!.text).toContain("Resolve, or extend?");
+    const ids = JSON.stringify(prompt!.blocks);
+    expect(ids).toContain(CONTROL_RESOLVE_ACTION);
+    expect(ids).toContain(SOAK_EXTEND_ACTION);
+
+    // Never a second prompt; the next sweep a minute later posts nothing at all.
+    const posts = fake.posted.length;
+    expect((await sweepStakeholderReminders(env as any, new Date(until + 61_000))).reminded).toBe(0);
+    expect(fake.posted).toHaveLength(posts);
+    // Nobody answered: the ordinary reminder resumes a threshold after the prompt.
+    expect((await sweepStakeholderReminders(env as any, new Date(until + 16 * 60_000))).reminded).toBe(1);
+    expect(fake.posted.at(-1)?.text).toContain("no update on this incident");
+    expect(fake.posted.filter((p) => p.text.includes("Soak ended"))).toHaveLength(1);
+  });
+
+  it("Extend 24h moves the check-back time and re-arms the prompt", async () => {
+    const { incidentId } = await declareIncident(env as any, "Soak extend");
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { by: "<@U_BOB>", soakMs: H });
+    const until = Date.parse((await soakRow(incidentId))!.monitoring_until!);
+    await sweepStakeholderReminders(env as any, new Date(until + 1000));
+    expect((await soakRow(incidentId))?.soak_prompted_at).not.toBeNull();
+
+    const now = new Date(until + 5 * 60_000);
+    const out = await extendSoak(env as any, incidentId, now);
+    expect(out).toEqual({ ok: true, until: new Date(now.getTime() + 24 * H).toISOString() });
+    const row = await soakRow(incidentId);
+    expect(row?.soak_prompted_at).toBeNull();
+
+    // Quiet again until the new time, then one more prompt.
+    fake.postedBlocks.length = 0;
+    expect((await sweepStakeholderReminders(env as any, new Date(now.getTime() + 23 * H))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(env as any, new Date(now.getTime() + 24 * H + 1000))).reminded).toBe(1);
+    expect(fake.postedBlocks.filter((b) => b.text.includes("Soak ended"))).toHaveLength(1);
+  });
+
+  it("the prompt's buttons work from Slack: Extend 24h, then Request resolve", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak buttons");
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { soakMs: H });
+    await env.DB.prepare("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = ? WHERE id = ?")
+      .bind(new Date(Date.now() - 60_000).toISOString(), new Date().toISOString(), incidentId).run();
+
+    const before = Date.now();
+    expect((await click(channelId, "U_CARA", SOAK_EXTEND_ACTION)).status).toBe(200);
+    const row = await soakRow(incidentId);
+    expect(Date.parse(row!.monitoring_until!)).toBeGreaterThanOrEqual(before + 24 * H);
+    expect(row?.soak_prompted_at).toBeNull();
+    expect(fake.posted.some((p) => p.channel === channelId && p.text.includes("<@U_CARA> extended the soak"))).toBe(true);
+    const audit = await env.DB.prepare(
+      "SELECT actor FROM audit_log WHERE action = 'incident.soak_extend' AND target_id = ?",
+    ).bind(incidentId).first<{ actor: string }>();
+    expect(audit?.actor).toContain("U_CARA");
+
+    // Request resolve is the existing two-person flow: it only opens a request.
+    await click(channelId, "U_CARA", CONTROL_RESOLVE_ACTION);
+    const req = await env.DB.prepare(
+      "SELECT requested_by, confirmed_at FROM incident_resolution_requests WHERE incident_id = ?",
+    ).bind(incidentId).first<{ requested_by: string; confirmed_at: string | null }>();
+    expect(req?.requested_by).toBe("U_CARA");
+    expect(req?.confirmed_at).toBeNull();
+    expect((await soakRow(incidentId))?.status).toBe("monitoring");
+  });
+
+  it("Extend 24h on an incident that left Monitoring changes nothing and says why", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak stale button");
+    await click(channelId, "U_CARA", SOAK_EXTEND_ACTION);
+    expect((await soakRow(incidentId))?.monitoring_until).toBeNull();
+    expect(fake.ephemeral.some((e) => e.user === "U_CARA" && e.text.includes("no soak to extend"))).toBe(true);
+  });
+
+  it("an extension can never reach past the longest soak", async () => {
+    const { incidentId } = await declareIncident(env as any, "Soak cap");
+    await postIncidentUpdate(env as any, incidentId, "x", "monitoring", { soakMs: SOAK_MAX_MS });
+    const now = new Date();
+    const out = await extendSoak(env as any, incidentId, now);
+    expect(out.ok && Date.parse(out.until)).toBe(now.getTime() + SOAK_MAX_MS);
+  });
+
+  it("leaving Monitoring ends the soak, and a later extend is refused", async () => {
+    const { incidentId } = await declareIncident(env as any, "Soak regress");
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { soakMs: 24 * H });
+    // A plain note, or Monitoring again with no time, keeps the soak running.
+    await postIncidentUpdate(env as any, incidentId, "still quiet");
+    await postIncidentUpdate(env as any, incidentId, "still quiet", "monitoring");
+    expect((await soakRow(incidentId))?.monitoring_until).not.toBeNull();
+
+    await postIncidentUpdate(env as any, incidentId, "errors are back", "identified");
+    expect((await soakRow(incidentId))?.monitoring_until).toBeNull();
+    expect(await extendSoak(env as any, incidentId)).toEqual({ ok: false, reason: "not_monitoring" });
+    expect(await extendSoak(env as any, "INC-NOPE")).toEqual({ ok: false, reason: "not_found" });
+
+    // Back to being chased like any other open incident.
+    fake.posted.length = 0;
+    expect((await sweepStakeholderReminders(env as any, new Date(Date.now() + 16 * 60_000))).reminded).toBe(1);
+    expect(fake.posted.at(-1)?.text).toContain("no update on this incident");
+  });
+
+  it("the check-back time follows the test time scale", async () => {
+    const scaled = { ...env, DEPLOYMENT_ENV: "test", TIME_SCALE: "60" } as any;
+    const { incidentId } = await declareIncident(env as any, "Soak scaled");
+    const before = Date.now();
+    await postIncidentUpdate(scaled, incidentId, "x", "monitoring", { soakMs: 24 * H });
+    const until = Date.parse((await soakRow(incidentId))!.monitoring_until!);
+    expect(until - before).toBeGreaterThanOrEqual(24 * 60_000);
+    expect(until - before).toBeLessThan(24 * 60_000 + 5000);
+  });
+});

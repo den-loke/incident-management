@@ -98,6 +98,10 @@ shape". Rough value order:
   "Maintenance in progress / Recent maintenance" on the pinned card and web page, and
   the answerer and post-mortem draft get the window as context (#286,
   `src/maintenance/overlap.ts`; read-only over the same table).
+- **Monitoring soak** (#280) — **✅ DONE** (`src/incidents/soak.ts`, migration 0038):
+  "monitoring until 24h" sets a check-back time; update reminders pause until then,
+  then one "Soak ended. Resolve, or extend?" prompt (Request resolve / Extend 24h).
+  Shown on the pinned card and the web incident page.
 - **Insights dashboards** — **✅ DONE** (`GET /api/insights` + `InsightsSection`:
   volume by severity/path, monthly opened/resolved trend, MTTR per bucket + overall,
   action-item backlog; monochrome bar charts, period selector).

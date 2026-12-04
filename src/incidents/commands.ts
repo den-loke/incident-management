@@ -12,6 +12,7 @@ import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { isDrillName, markDrill } from "./drills";
+import { soakDurationLabel } from "./soakFormat";
 
 /** Build an internal command request for a DO stub. */
 export function commandRequest(command: unknown): Request {
@@ -270,9 +271,10 @@ export async function postIncidentUpdate(
   incidentId: string,
   body: string,
   status?: IncidentStatus,
-  opts: { by?: string } = {},
+  opts: { by?: string; /** Monitoring check-back, nominal ms (#280). */ soakMs?: number } = {},
 ): Promise<boolean> {
   const latest = latestUpdateParts(body, opts.by);
+  const soakMs = status === "monitoring" ? opts.soakMs : undefined;
   // A status change is announced as one (#224): "Status changed from
   // Identified to Monitoring by @x: note", not the bare note, which read as
   // the bot parroting the text back with no sign the status had changed.
@@ -281,7 +283,7 @@ export async function postIncidentUpdate(
     const prev = await new D1Db(env.DB)
       .get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [incidentId])
       .catch(() => undefined);
-    announce = statusChangeNotice(prev?.status, status, latest.by, latest.text);
+    announce = statusChangeNotice(prev?.status, status, latest.by, latest.text, soakMs);
   }
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, announce, requireOpen: true }));
@@ -297,6 +299,15 @@ export async function postIncidentUpdate(
       );
     } catch {
       /* non-fatal: the update itself is recorded */
+    }
+  }
+  if (status) {
+    // A check-back time starts a soak; leaving Monitoring ends one (#280).
+    try {
+      const { applySoakOnStatus } = await import("./soak");
+      await applySoakOnStatus(env, incidentId, status, soakMs);
+    } catch {
+      /* non-fatal: without it the incident is simply reminded as usual */
     }
   }
   if (status && status !== "resolved") {
@@ -346,6 +357,7 @@ export function statusChangeNotice(
   next: IncidentStatus,
   by: string | undefined,
   note: string | undefined,
+  soakMs?: number,
 ): string {
   const change =
     prev && prev !== next
@@ -353,7 +365,12 @@ export function statusChangeNotice(
       : `Status set to *${statusLabel(next)}*`;
   const who = by ? ` by ${by}` : "";
   const text = note ? `: ${note}` : ".";
-  return `${STATUS_NOTICE_EMOJI[next]} ${change}${who}${text}\n_:pushpin: Pinned incident summary updated._`;
+  // A soak (#280): say when the bot will check back, and that it will stay quiet until then.
+  const soak =
+    next === "monitoring" && soakMs
+      ? `\n:alarm_clock: Checking back in ${soakDurationLabel(soakMs)}. Update reminders are paused until then.`
+      : "";
+  return `${STATUS_NOTICE_EMOJI[next]} ${change}${who}${text}${soak}\n_:pushpin: Pinned incident summary updated._`;
 }
 
 function statusLabel(status: IncidentStatus): string {
