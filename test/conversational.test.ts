@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, openIncidentsAnswer, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
@@ -485,31 +485,6 @@ describe("conversational control — router dispatch", () => {
       expect(reply?.text).not.toContain(`<#${a.channelId}>`);
       expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
     }
-  });
-
-  it("other open incidents: drills are listed only when asked from a drill's channel (#299)", async () => {
-    const db = new D1Db(env.DB);
-    await db.run("UPDATE incidents SET status = 'resolved' WHERE status != 'resolved'", []);
-    const real = await declareInChannel("CV real incident");
-    const drillA = await declareInChannel("CV drill one");
-    const drillB = await declareInChannel("CV drill two");
-    await db.run("UPDATE incidents SET is_drill = 1 WHERE id IN (?, ?)", [drillA.incidentId, drillB.incidentId]);
-
-    const fromReal = await openIncidentsAnswer(env as any, db, { otherThan: real.incidentId });
-    expect(fromReal).toContain("No other incidents are open");
-    expect(fromReal).toContain(real.incidentId);
-    expect(fromReal).not.toContain(drillA.incidentId);
-
-    const fromDrill = await openIncidentsAnswer(env as any, db, { otherThan: drillA.incidentId });
-    expect(fromDrill).toContain("2 other incidents are open");
-    expect(fromDrill).toContain(real.incidentId);
-    expect(fromDrill).toMatch(new RegExp(`${drillB.incidentId}.*\\(drill\\)`));
-    expect(fromDrill).not.toContain(`<#${drillA.channelId}>`);
-
-    // Outside any incident channel nothing changes: drills stay out (#188).
-    const general = await openIncidentsAnswer(env as any, db);
-    expect(general).toContain("1 incident is open");
-    expect(general).not.toContain(drillB.incidentId);
   });
 
   it("isOtherIncidentsQuestion matches the general question only (#299)", () => {

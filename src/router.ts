@@ -437,9 +437,10 @@ export function mentionedIncidentId(text: string): string | undefined {
  */
 export async function openIncidentsAnswer(env: Env, db: D1Db, opts: { otherThan?: string } = {}): Promise<string> {
   const own = opts.otherThan;
-  const ownIsDrill = own
-    ? Boolean((await db.get<{ is_drill: number | null }>("SELECT is_drill FROM incidents WHERE id = ?", [own]))?.is_drill)
-    : false;
+  const ownRow = own
+    ? await db.get<{ is_drill: number | null; status: string }>("SELECT is_drill, status FROM incidents WHERE id = ?", [own])
+    : null;
+  const ownIsDrill = Boolean(ownRow?.is_drill);
   const rows = await db.all<{
     id: string;
     name: string;
@@ -466,7 +467,11 @@ export async function openIncidentsAnswer(env: Env, db: D1Db, opts: { otherThan?
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const all = base ? ` All incidents: <${base}/incidents|Incidents>.` : "";
   if (open.length === 0) {
-    if (own) return `No other incidents are open right now; ${own} is the only one.${all}`;
+    if (own) {
+      // Asked in a channel whose incident is already resolved, nothing is open at all.
+      const only = ownRow && ownRow.status !== "resolved" ? `; ${own} is the only one` : "";
+      return `No other incidents are open right now${only}.${all}`;
+    }
     return `No incidents are open right now. To start one, run \`/incident declare <what's wrong>\` or mention me with \`declare <what's wrong>\`.${all}`;
   }
   const SHOWN = 10;
