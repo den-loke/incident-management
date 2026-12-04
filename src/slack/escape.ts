@@ -18,8 +18,15 @@ export function escapeMrkdwn(s: string): string {
 }
 
 const BROADCAST = /<!(channel|here|everyone)(?:\|[^>]*)?>/gi;
+// User-group mentions: `<!subteam^S0123>` or `<!subteam^S0123|@eng>`.
+const SUBTEAM = /<!subteam\^[A-Za-z0-9]+(?:\|([^>]*))?>/gi;
 
-/** Turn `<!channel>` / `<!here>` / `<!everyone>` into inert `@channel` text. */
+/**
+ * Turn `<!channel>` / `<!here>` / `<!everyone>` and user-group mentions
+ * (`<!subteam^S…|@eng>`) into inert text (a zero-width space after the `@`).
+ */
 export function neutralizeBroadcasts(s: string): string {
-  return s.replace(BROADCAST, (_m, kind: string) => `@​${kind.toLowerCase()}`);
+  return s
+    .replace(BROADCAST, (_m, kind: string) => `@​${kind.toLowerCase()}`)
+    .replace(SUBTEAM, (_m, label: string | undefined) => `@​${(label ?? "team").replace(/^@/, "").replace(/[<>&]/g, "")}`);
 }
