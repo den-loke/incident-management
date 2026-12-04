@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UpdatedAgo } from "@/lib/live";
 
 /**
  * Page title + one line on what the page is for. Every page starts with this,
@@ -10,10 +11,13 @@ export function PageHeader({
   title,
   description,
   actions,
+  live,
 }: {
   title: string;
   description?: React.ReactNode;
   actions?: React.ReactNode;
+  /** Show "Updated 12s ago" for pages that refresh themselves. */
+  live?: boolean;
 }) {
   return (
     <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
@@ -21,7 +25,12 @@ export function PageHeader({
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description ? <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{description}</p> : null}
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions || live ? (
+        <div className="flex shrink-0 items-center gap-3">
+          {live ? <UpdatedAgo /> : null}
+          {actions}
+        </div>
+      ) : null}
     </div>
   );
 }

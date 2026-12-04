@@ -18,6 +18,7 @@ import { SlackText } from "@/components/SlackText";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import * as api from "@/lib/api";
+import { UpdatedAgo } from "@/lib/live";
 import { useState, type ReactNode } from "react";
 import {
   ROLE_LABEL,
@@ -363,9 +364,12 @@ export function IncidentDetailPage({
       {incident && open && pending ? (
         <PendingResolveBanner incidentId={incident.id} pending={pending} onDone={onChange} names={data.user_names} />
       ) : null}
-      <Link to="/incidents" className="text-sm text-muted-foreground hover:text-foreground">
-        ← All incidents
-      </Link>
+      <div className="flex items-center justify-between gap-3">
+        <Link to="/incidents" className="text-sm text-muted-foreground hover:text-foreground">
+          ← All incidents
+        </Link>
+        <UpdatedAgo />
+      </div>
       {!incident ? (
         <p className="text-sm text-muted-foreground">
           Incident not found. It may have been removed, or the link is stale.

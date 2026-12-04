@@ -61,6 +61,7 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
     <div className="space-y-10">
       <PageHeader
         title="Incidents"
+        live
         description="Everything declared so far. Open one to post updates, change severity, resolve it or write the post-mortem."
       />
       {data.incidents.length === 0 ? (
