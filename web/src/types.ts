@@ -75,6 +75,14 @@ export interface IncidentMessage {
   created_at: string;
 }
 
+export interface IncidentMaintenance {
+  id: string;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  in_progress: boolean;
+}
+
 export interface Incident {
   id: string;
   name: string;
@@ -94,6 +102,8 @@ export interface Incident {
   last_updated_at: string | null;
   /** Who declared it (audit actor), or null for older incidents. */
   declared_by?: string | null;
+  /** Planned maintenance overlapping this incident, or ended in the hour before it. */
+  maintenance?: IncidentMaintenance[];
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
