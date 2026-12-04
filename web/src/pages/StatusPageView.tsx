@@ -6,6 +6,7 @@ import { overallLine, fmt } from "@/components/incidentUi";
 import { Link } from "@/lib/router";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
+import { ListRow } from "@/components/ui/list-row";
 import { cn } from "@/lib/utils";
 import type { StatusResponse } from "@/types";
 import { SEVERITY_LABEL } from "@/types";
@@ -82,18 +83,12 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
               {active.map((inc, i) => (
                 <div key={inc.id}>
                   {i > 0 && <Separator />}
-                  <Link
+                  <ListRow
                     to={`/incidents/${inc.id}`}
-                    className="flex items-center justify-between px-5 py-3.5 transition-colors hover:bg-muted/50"
-                  >
-                    <span className="min-w-0">
-                      <span className="truncate text-sm font-medium">{inc.name}</span>
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {SEVERITY_LABEL[inc.severity]} · {regionsLabel(inc.regions)} · opened {fmt(inc.created_at)}
-                      </span>
-                    </span>
-                    <IncidentBadge status={inc.status} />
-                  </Link>
+                    title={inc.name}
+                    meta={<>{SEVERITY_LABEL[inc.severity]} · {regionsLabel(inc.regions)} · opened {fmt(inc.created_at)}</>}
+                    aside={<IncidentBadge status={inc.status} />}
+                  />
                 </div>
               ))}
             </CardContent>
@@ -121,19 +116,21 @@ function MaintenanceSummary({ windows }: { windows: StatusResponse["maintenance"
           {upcoming.map((w, i) => (
             <div key={w.id}>
               {i > 0 && <Separator />}
-              <div className="flex items-start justify-between gap-3 px-4 py-3 text-sm">
-                <div className="min-w-0">
-                  <span className="font-medium">{w.title}</span>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
+              <ListRow
+                title={w.title}
+                meta={
+                  <>
                     {fmt(w.starts_at)} → {fmt(w.ends_at)}
                     {` · ${regionsLabel(w.regions)}`}
                     {w.components.length ? ` · ${w.components.length} component${w.components.length === 1 ? "" : "s"}` : ""}
-                  </div>
-                </div>
-                <Badge variant={w.status === "active" ? "default" : "outline"}>
-                  {w.status === "active" ? "In progress" : "Scheduled"}
-                </Badge>
-              </div>
+                  </>
+                }
+                aside={
+                  <Badge variant={w.status === "active" ? "default" : "outline"}>
+                    {w.status === "active" ? "In progress" : "Scheduled"}
+                  </Badge>
+                }
+              />
             </div>
           ))}
         </CardContent>

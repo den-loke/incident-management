@@ -9,6 +9,7 @@ import { EmptyState, Field, Section } from "@/components/ui/page";
 import { PersonPicker } from "@/components/PersonPicker";
 import { Link } from "@/lib/router";
 import * as api from "@/lib/api";
+import { ListRow } from "@/components/ui/list-row";
 import type { OncallResponder } from "@/types";
 
 function rotationLength(days: number): string {
@@ -85,20 +86,14 @@ export function RosterEditor({
             responders.map((r, i) => (
               <div key={r.id}>
                 {i > 0 && <Separator />}
-                <div className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{i + 1}</span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-medium">{nameOf(r)}</span>
-                        {!r.active && <Badge variant="secondary">Paused</Badge>}
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {r.phone ? `Slack + SMS/voice to ${r.phone}` : "Paged in Slack only"}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                <ListRow
+                  className="py-3"
+                  leading={<span className="block w-5 text-right text-xs tabular-nums text-muted-foreground">{i + 1}</span>}
+                  title={nameOf(r)}
+                  titleExtra={!r.active ? <Badge variant="secondary">Paused</Badge> : null}
+                  meta={r.phone ? `Slack + SMS/voice to ${r.phone}` : "Paged in Slack only"}
+                  aside={
+                  <div className="flex flex-wrap items-center gap-1">
                     <Button variant="ghost" size="sm" disabled={busy || i === 0} onClick={() => move(i, -1)} aria-label="Move up">
                       <ArrowUp className="h-3.5 w-3.5" />
                     </Button>
@@ -130,7 +125,8 @@ export function RosterEditor({
                       Remove
                     </Button>
                   </div>
-                </div>
+                  }
+                />
               </div>
             ))
           )}
