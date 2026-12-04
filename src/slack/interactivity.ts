@@ -34,6 +34,8 @@ import {
   handleControlAction,
   submitControlModal,
 } from "../incidents/controls";
+import { PM_KEEP_DRAFT_ACTION, PM_PUBLISH_ACTION } from "../postmortem/suggest";
+import { applyPublishButton } from "../incidents/suggestions";
 
 interface BlockActionsPayload {
   type?: string;
@@ -42,6 +44,9 @@ interface BlockActionsPayload {
   trigger_id?: string;
   response_url?: string;
   actions?: { action_id?: string; value?: string }[];
+  // The message the clicked button sits on (block_actions from a message).
+  container?: { message_ts?: string };
+  message?: { ts?: string };
   // Present on view_submission payloads; read by submitDeclareModal.
   view?: unknown;
 }
@@ -220,6 +225,15 @@ async function applyBlockActions(
       const { resolvedNotice } = await import("../incidents/openGuard");
       await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, resolvedNotice(row.incident_id))).catch(() => {});
     }
+    return;
+  }
+
+  // Post-mortem publish prompt: Publish / Keep as draft. Anyone in the
+  // incident channel may decide, as with the ✅/❌ reactions this replaces.
+  if (action.action_id === PM_PUBLISH_ACTION || action.action_id === PM_KEEP_DRAFT_ACTION) {
+    const ts = payload.container?.message_ts ?? payload.message?.ts;
+    if (!ts) return;
+    await applyPublishButton(env, channelId, ts, action.action_id === PM_PUBLISH_ACTION, userId);
     return;
   }
 
