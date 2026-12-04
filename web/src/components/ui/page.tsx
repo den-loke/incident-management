@@ -26,7 +26,7 @@ export function PageHeader({
         {description ? <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{description}</p> : null}
       </div>
       {actions || live ? (
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-3">
           {live ? <UpdatedAgo /> : null}
           {actions}
         </div>
