@@ -176,11 +176,8 @@ export function isTeamKey(v: unknown): v is TeamKey {
 
 /** All fixed teams, resolved. Used by the web Teams view. */
 export async function resolveTeams(env: Env): Promise<Team[]> {
-  return [
-    await resolveTeam(env, "engineering"),
-    await resolveTeam(env, "support"),
-    await resolveTeam(env, "stakeholders"),
-  ];
+  // In parallel: each team is a separate round trip (Slack or D1).
+  return Promise.all([resolveTeam(env, "engineering"), resolveTeam(env, "support"), resolveTeam(env, "stakeholders")]);
 }
 
 /** Is a Slack user a member of the given team's linked group? False when unconfigured. */
