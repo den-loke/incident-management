@@ -119,7 +119,8 @@ describe("monitoring soak: parsing (#280)", () => {
   });
 
   it("labels durations the way people say them", () => {
-    expect(soakDurationLabel(24 * H)).toBe("1 d");
+    expect(soakDurationLabel(24 * H)).toBe("24 h");
+    expect(soakDurationLabel(48 * H)).toBe("2 d");
     expect(soakDurationLabel(12 * H)).toBe("12 h");
     expect(soakDurationLabel(90 * 60_000)).toBe("90 min");
   });
@@ -183,7 +184,7 @@ describe("monitoring soak: end to end (#280)", () => {
     const { incidentId, channelId } = await declareIncident(env as any, "Soak slash");
     const before = Date.now();
     const text = await runCommand({ text: "status monitoring until 24h: fix deployed", user_id: "U_BOB", channel_id: channelId });
-    expect(text).toContain("check back in 1 d");
+    expect(text).toContain("check back in 24 h");
 
     const row = await soakRow(incidentId);
     expect(row?.status).toBe("monitoring");
@@ -196,7 +197,7 @@ describe("monitoring soak: end to end (#280)", () => {
     ).bind(incidentId).first<{ body: string }>();
     expect(update?.body).toContain("fix deployed");
     expect(update?.body).not.toContain("until 24h");
-    expect(fake.posted.some((p) => p.text.includes("Checking back in 1 d"))).toBe(true);
+    expect(fake.posted.some((p) => p.text.includes("Checking back in 24 h"))).toBe(true);
     // The pinned card was redrawn with the check-back time.
     expect(JSON.stringify(fake.updated.at(-1)?.blocks ?? fake.postedBlocks.at(-1)?.blocks)).toContain("Monitoring until");
   });

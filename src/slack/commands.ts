@@ -264,7 +264,7 @@ async function handleStatus(
         by: `<@${payload.user_id}>`,
         soakMs: soak?.durationMs,
       });
-      await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash" });
+      await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash", ...(soak ? { soak_ms: soak.durationMs } : {}) });
     })(),
   );
   return ephemeral(
