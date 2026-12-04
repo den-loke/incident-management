@@ -126,6 +126,7 @@ export function IncidentActions({
   pending,
   onDone,
   names,
+  layout = "inline",
 }: {
   incidentId: string;
   severity: string;
@@ -133,7 +134,15 @@ export function IncidentActions({
   pending: { requested_by: string; note: string | null } | null;
   onDone: () => void;
   names?: Record<string, string>;
+  /**
+   * "inline" (default): selects, Post update and the pending-resolve text in one row.
+   * "header": for the incident page header (#211). Post update / Request resolve
+   * pin to the bottom of the screen below `sm`, and the pending-resolve prompt is
+   * left to <PendingResolveBanner/>.
+   */
+  layout?: "inline" | "header";
 }) {
+  const header = layout === "header";
   const [mode, setMode] = useState<null | "update" | "resolve">(null);
   const [body, setBody] = useState("");
   const [status, setStatus] = useState<IncidentStatus>("monitoring");
@@ -227,23 +236,44 @@ export function IncidentActions({
             <option value="external">External (partner)</option>
           </Select>
         ) : null}
-        <Button variant="outline" size="sm" onClick={() => setMode("update")}>
-          Post update
-        </Button>
-        {pending ? (
-          <>
-            <span className="text-xs text-muted-foreground">
-              Resolve requested by {uname(pending.requested_by.replace(/^web:/, ""), names)} — a different person confirms.
-            </span>
-            <Button size="sm" onClick={confirm} disabled={busy}>
-              {busy ? "Confirming…" : "Confirm resolve"}
-            </Button>
-          </>
-        ) : (
-          <Button variant="outline" size="sm" onClick={() => setMode("resolve")}>
-            Request resolve
+        <div
+          className={
+            header
+              ? "fixed inset-x-0 bottom-0 z-30 flex gap-2 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static sm:z-auto sm:border-0 sm:bg-transparent sm:p-0"
+              : "contents"
+          }
+          data-testid={header ? "incident-action-bar" : undefined}
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            className={header ? "flex-1 sm:flex-none" : undefined}
+            onClick={() => setMode("update")}
+          >
+            Post update
           </Button>
-        )}
+          {pending ? (
+            header ? null : (
+              <>
+                <span className="text-xs text-muted-foreground">
+                  Resolve requested by {uname(pending.requested_by.replace(/^web:/, ""), names)} — a different person confirms.
+                </span>
+                <Button size="sm" onClick={confirm} disabled={busy}>
+                  {busy ? "Confirming…" : "Confirm resolve"}
+                </Button>
+              </>
+            )
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className={header ? "flex-1 sm:flex-none" : undefined}
+              onClick={() => setMode("resolve")}
+            >
+              Request resolve
+            </Button>
+          )}
+        </div>
       </div>
       {err && <p className="mt-2 text-sm text-muted-foreground">Error: {err}</p>}
 
@@ -301,5 +331,54 @@ export function IncidentActions({
         </div>
       </Dialog>
     </>
+  );
+}
+
+/**
+ * A pending resolve is the first thing on the incident page (#211): who asked,
+ * and a Confirm button for a different person. The two-person rule is enforced
+ * server-side; this only surfaces it.
+ */
+export function PendingResolveBanner({
+  incidentId,
+  pending,
+  onDone,
+  names,
+}: {
+  incidentId: string;
+  pending: { requested_by: string; note: string | null };
+  onDone: () => void;
+  names?: Record<string, string>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function confirm() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.confirmResolve(incidentId);
+      onDone();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted px-4 py-3 text-sm">
+      <span>
+        <span className="font-medium">
+          Resolve requested by {uname(pending.requested_by.replace(/^web:/, ""), names)}.
+        </span>{" "}
+        <span className="text-muted-foreground">A different person confirms.</span>
+        {pending.note ? <span className="block text-muted-foreground">Note: {pending.note}</span> : null}
+        {err ? <span className="block text-muted-foreground">Error: {err}</span> : null}
+      </span>
+      <Button size="sm" onClick={confirm} disabled={busy}>
+        {busy ? "Confirming…" : "Confirm resolve"}
+      </Button>
+    </div>
   );
 }

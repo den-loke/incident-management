@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { IncidentBadge } from "@/components/StatusBadge";
-import { IncidentActions } from "@/components/IncidentActions";
+import { IncidentActions, PendingResolveBanner } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
@@ -354,7 +354,7 @@ export function IncidentDetailPage({
 }) {
   const incident = data.incidents.find((i) => i.id === id);
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-16 sm:pb-0">
       <Link to="/incidents" className="text-sm text-muted-foreground hover:text-foreground">
         ← All incidents
       </Link>
@@ -364,14 +364,49 @@ export function IncidentDetailPage({
         </p>
       ) : (
         <>
-          {/* Header */}
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <h1 className="text-xl font-semibold">{incident.name}</h1>
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">{SEVERITY_LABEL[incident.severity]}</Badge>
-              <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+          {/* A pending resolve is the first thing on the page. */}
+          {incident.status !== "resolved" && incident.pending_resolution ? (
+            <PendingResolveBanner
+              incidentId={incident.id}
+              pending={{
+                requested_by: incident.pending_resolution.requested_by,
+                note: incident.pending_resolution.note,
+              }}
+              onDone={onChange}
+              names={data.user_names}
+            />
+          ) : null}
+
+          {/* Header: title, then severity/route controls and the main actions,
+              so they are visible however long the timeline is. */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="text-xl font-semibold">{incident.name}</h1>
               <IncidentBadge status={incident.status} />
             </div>
+            {incident.status !== "resolved" ? (
+              <IncidentActions
+                layout="header"
+                incidentId={incident.id}
+                severity={incident.severity}
+                routingPath={incident.routing_path}
+                pending={
+                  incident.pending_resolution
+                    ? {
+                        requested_by: incident.pending_resolution.requested_by,
+                        note: incident.pending_resolution.note,
+                      }
+                    : null
+                }
+                onDone={onChange}
+                names={data.user_names}
+              />
+            ) : (
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">{SEVERITY_LABEL[incident.severity]}</Badge>
+                <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+              </div>
+            )}
           </div>
 
           {/* Two-column: timeline (main) + properties rail (side). */}
@@ -379,34 +414,14 @@ export function IncidentDetailPage({
             <div className="space-y-4">
               <ActivityTimeline incident={incident} names={data.user_names} />
               <ConversationBlock incident={incident} names={data.user_names} />
-              {incident.status !== "resolved" ? (
-                <Card>
-                  <CardContent className="pt-6">
-                    <IncidentActions
-                      incidentId={incident.id}
-                      severity={incident.severity}
-                      routingPath={incident.routing_path}
-                      pending={
-                        incident.pending_resolution
-                          ? {
-                              requested_by: incident.pending_resolution.requested_by,
-                              note: incident.pending_resolution.note,
-                            }
-                          : null
-                      }
-                      onDone={onChange}
-                      names={data.user_names}
-                    />
-                  </CardContent>
-                </Card>
-              ) : (
+              {incident.status === "resolved" ? (
                 <Card>
                   <CardContent className="pt-6">
                     <PostIncidentFlowSection incidentId={incident.id} />
                     <PostmortemSection incidentId={incident.id} timeline={incident.updates} />
                   </CardContent>
                 </Card>
-              )}
+              ) : null}
             </div>
             <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} />
           </div>
