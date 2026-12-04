@@ -216,6 +216,20 @@ describe("sticky incident dashboard", () => {
     expect(hasActions).toBe(false);
   });
 
+  it("shows affected components on the card only when some are set, and refreshes when they change (#281)", async () => {
+    const base: DashboardState = { incidentId: "INC-1", name: "T", status: "investigating", severity: "sev2", routingPath: "internal", holders: {} };
+    const fieldsOf = (st: DashboardState) => ((dashboardBlocks(st) as any[]).find((b) => b.type === "section" && b.fields).fields as any[]).map((f) => f.text);
+    expect(fieldsOf(base).join("|")).not.toContain("Affected components");
+    expect(fieldsOf({ ...base, components: ["Ordering", "Loyalty"] }).join("|")).toContain("*Affected components*\nOrdering, Loyalty");
+
+    const { incidentId } = await declareIncident(env as any, "Comp card");
+    fake.updated.length = 0;
+    const { setIncidentComponents } = await import("../src/incidentComponents");
+    await setIncidentComponents(env as any, incidentId, ["cmp_ordering"]);
+    const edit = fake.updated.at(-1);
+    expect(JSON.stringify(edit?.blocks)).toContain("Affected components");
+  });
+
   it("dashboardBlocks renders roles + control buttons for an active incident", () => {
     const state: DashboardState = {
       incidentId: "INC-1",
