@@ -36,3 +36,8 @@ export function fmtSeconds(seconds: number | null): string {
   const d = Math.floor(h / 24);
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 }
+
+/** Overdue = open with a due date in the past; same rule as the API's `overdue` (due dates are stored at noon UTC). */
+export function isOverdue(item: { done: boolean; due_at?: string | null }, now = Date.now()): boolean {
+  return !item.done && !!item.due_at && Date.parse(item.due_at) < now;
+}

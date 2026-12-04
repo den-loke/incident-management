@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Textarea } from "@/components/ui/form";
 import { Separator } from "@/components/ui/separator";
 import * as api from "@/lib/api";
+import { ActionItemMeta } from "@/components/ActionItemMeta";
 import type { Postmortem } from "@/lib/api";
 import type { IncidentUpdate } from "@/types";
 import { fmt } from "@/components/incidentUi";
@@ -143,7 +144,7 @@ export function PostmortemSection({
         ) : (
           <ul className="space-y-1">
             {pm.action_items.map((a) => (
-              <li key={a.id} className="flex items-center gap-2 text-sm">
+              <li key={a.id} className="flex items-start gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={a.done}
@@ -155,14 +156,20 @@ export function PostmortemSection({
                     })
                   }
                 />
-                <span className={a.done ? "line-through text-muted-foreground" : ""}>
-                  {a.description}
-                </span>
-                {a.jira_key && (
-                  <span className="rounded border px-1.5 py-0.5 text-[10px] leading-5 font-medium text-muted-foreground">
-                    {a.jira_key}
+                <div className="min-w-0">
+                  <span className={a.done ? "line-through text-muted-foreground" : ""}>
+                    {a.description}
                   </span>
-                )}
+                  {a.jira_key && (
+                    <span className="ml-2 rounded border px-1.5 py-0.5 text-[10px] leading-5 font-medium text-muted-foreground">
+                      {a.jira_key}
+                    </span>
+                  )}
+                  <ActionItemMeta
+                    item={a}
+                    onSaved={() => run(async () => setPm(await api.getPostmortem(incidentId)))}
+                  />
+                </div>
               </li>
             ))}
           </ul>

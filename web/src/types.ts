@@ -194,6 +194,9 @@ export interface FollowUp {
   id: string;
   description: string;
   owner: string | null;
+  owner_slack_id: string | null;
+  due_at: string | null;
+  overdue: boolean;
   done: boolean;
   jira_key: string | null;
   incident_id: string;
