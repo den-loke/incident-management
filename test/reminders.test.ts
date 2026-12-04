@@ -90,11 +90,12 @@ describe("stakeholder-waiting reminders", () => {
 
     expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold - 1))).reminded).toBe(0);
     expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold))).reminded).toBe(1);
-    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 2 * threshold - 1))).reminded).toBe(0);
-    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 2 * threshold))).reminded).toBe(1);
+    // Second nudge backs off to 2x threshold after the first (#267).
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 3 * threshold - 1))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 3 * threshold))).reminded).toBe(1);
     const row = await env.DB.prepare("SELECT last_reminded_at FROM incidents WHERE id = 'INC-SCALE'")
       .first<{ last_reminded_at: string }>();
-    expect(row?.last_reminded_at).toBe(new Date(startMs + 2 * threshold).toISOString());
+    expect(row?.last_reminded_at).toBe(new Date(startMs + 3 * threshold).toISOString());
   });
 
   it("nudges a SEV1 quiet for >15 min, tagging the Customer Support Lead", async () => {
@@ -128,6 +129,31 @@ describe("stakeholder-waiting reminders", () => {
     // SEV1 (15m): quiet 40m, last reminded 20m ago → window elapsed → nudge again.
     await seed({ id: "INC-5", severity: "sev1", lastUpdatedMinsAgo: 40, lastRemindedMinsAgo: 20, csl: "U_CSL" });
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
+  });
+
+  it("backs off, stops after MAX_REMINDERS, and re-arms on an update (#267)", async () => {
+    const T = 15 * 60_000;
+    await seed({ id: "INC-BO", severity: "sev1", lastUpdatedMinsAgo: 0, csl: "U_CSL" });
+    const t0 = Date.now();
+    await env.DB.prepare("UPDATE incidents SET created_at = ?, last_updated_at = ? WHERE id = 'INC-BO'")
+      .bind(new Date(t0).toISOString(), new Date(t0).toISOString()).run();
+    // Nudges land at 1x, then +1x, +2x, +4x, +8x threshold gaps.
+    let at = T;
+    for (let n = 0; n < 5; n++) {
+      expect((await sweepStakeholderReminders(env as any, new Date(t0 + at - 1))).reminded).toBe(0);
+      expect((await sweepStakeholderReminders(env as any, new Date(t0 + at))).reminded).toBe(1);
+      at += T * 2 ** (n + 1);
+    }
+    expect(fake.posted).toHaveLength(5);
+    expect(fake.posted[0].text).not.toContain("reminder ");
+    expect(fake.posted[4].text).toContain("reminder 5 of 5");
+    // Capped: nothing more however long it stays quiet.
+    expect((await sweepStakeholderReminders(env as any, new Date(t0 + 1000 * T))).reminded).toBe(0);
+    // An update after the last nudge re-arms the count.
+    const upd = new Date(t0 + 1000 * T + 1).toISOString();
+    await env.DB.prepare("UPDATE incidents SET last_updated_at = ? WHERE id = 'INC-BO'").bind(upd).run();
+    expect((await sweepStakeholderReminders(env as any, new Date(t0 + 1001 * T + 1))).reminded).toBe(1);
+    expect(fake.posted[5].text).not.toContain("reminder ");
   });
 
   it("falls back to the Engineering Lead, then @channel, when no CSL", async () => {
