@@ -293,6 +293,34 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === channelId)).toBe(false);
   });
 
+  it("@bot question naming ANOTHER incident inside an incident channel is answered from that incident (#207)", async () => {
+    const a = await declareInChannel("CV gift card timeouts");
+    const b = await declareInChannel("CV pickup orders stuck");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> what is the latest on ${b.incidentId}?`, "U_SUP"), env as any);
+    expect(res).toMatchObject({ action: "answered", incidentId: b.incidentId, intent: "other-incident" });
+    const reply = slack.posted.find((p) => p.channel === a.channelId);
+    expect(reply?.text).toContain("<@U_SUP>");
+    expect(reply?.text).toContain(b.incidentId);
+    expect(reply?.text).toContain(`<#${b.channelId}>`);
+    expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("a command naming ANOTHER incident inside an incident channel acts only on this one (#207, #201)", async () => {
+    const a = await declareInChannel("CV own incident");
+    const b = await declareInChannel("CV other incident");
+    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> this is sev1 like ${b.incidentId}`), env as any);
+    expect(res.incidentId).toBe(a.incidentId);
+    const other = await new D1Db(env.DB).get<{ severity: string | null }>("SELECT severity FROM incidents WHERE id = ?", [b.incidentId]);
+    expect(other?.severity).not.toBe("sev1");
+  });
+
+  it("a question naming its OWN incident in its channel is answered as usual (#207)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV own id question");
+    const res = await routeSlackEvent(mention(channelId, `<@U_BOT> what is the latest on ${incidentId}?`), env as any);
+    expect(res).toMatchObject({ action: "answered", incidentId, intent: "answer" });
+  });
+
   it("@bot naming an unknown incident from an UNMAPPED channel says so (#148)", async () => {
     slack.posted.length = 0;
     await routeSlackEvent(mention("C_DECLARE", "<@U_BOT> what's the status of INC-999999?"), env as any);

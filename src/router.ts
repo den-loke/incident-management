@@ -245,6 +245,13 @@ export async function routeSlackEvent(
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "invalid-severity" };
     }
+    // A question naming a DIFFERENT, known incident ("what's the latest on
+    // INC-97?" asked in INC-96's channel) is answered from that incident's
+    // record, with a pointer to its channel, as off-channel questions are
+    // (#207). Only questions: commands still act on this channel's own
+    // incident and nothing else (#201).
+    const otherAnswer = await answerAboutOtherIncident(env, db, event, row.incident_id);
+    if (otherAnswer) return otherAnswer;
     const intent = await buildIntentClassifier(env).classify(event.text ?? "");
     // A question labelled `summarize` ("what's the status and who's leading?")
     // is still a question: answer the asker rather than post an unaddressed
@@ -370,6 +377,34 @@ export async function openIncidentsAnswer(env: Env, db: D1Db): Promise<string> {
   if (open.length > SHOWN) lines.push(`…and ${open.length - SHOWN} more.`);
   const n = open.length === 1 ? "1 incident is" : `${open.length} incidents are`;
   return `${n} open right now:\n${lines.join("\n")}\nAsk about one by its id, for example "what's the status of ${open[0].id}?".${all}`;
+}
+
+/**
+ * Answer a question asked in one incident's channel that names another known
+ * incident (#207). Returns undefined (the caller carries on as usual) when the
+ * text is not a question, names no incident, names this channel's own
+ * incident, or names one with no channel. Never mutates anything.
+ */
+async function answerAboutOtherIncident(
+  env: Env,
+  db: D1Db,
+  event: SlackEvent,
+  ownIncidentId: string,
+): Promise<RouteResult | undefined> {
+  const text = event.text ?? "";
+  const otherId = mentionedIncidentId(text);
+  if (!otherId || otherId === ownIncidentId || !isQuestion(text)) return undefined;
+  const target = await db.get<{ channel: string }>(
+    "SELECT channel FROM incident_channels WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1",
+    [otherId],
+  );
+  if (!target) return undefined;
+  const { stripMention } = await import("./incidents/intent");
+  const answer = await answerMention(env, otherId, stripMention(text) || "what's the status?");
+  await buildRouterSlack(env)
+    .postMessage(event.channel as string, `<@${event.user ?? "there"}> ${answer}\n_For commands on ${otherId}, use <#${target.channel}>._`)
+    .catch(() => {});
+  return { action: "answered", incidentId: otherId, channelId: event.channel, intent: "other-incident" };
 }
 
 /**
