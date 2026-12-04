@@ -119,6 +119,53 @@ export function DeclareIncidentButton({ onDone }: { onDone: () => void }) {
   );
 }
 
+/**
+ * A pending two-person resolve, as a banner at the very top of the incident
+ * page (#211): the person who has to act sees it first, however long the
+ * timeline below is.
+ */
+export function PendingResolveBanner({
+  incidentId,
+  pending,
+  onDone,
+  names,
+}: {
+  incidentId: string;
+  pending: { requested_by: string; note: string | null };
+  onDone: () => void;
+  names?: Record<string, string>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function confirm() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.confirmResolve(incidentId);
+      onDone();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div role="status" className="rounded-lg border bg-muted/60 p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong>Resolve requested</strong> by {uname(pending.requested_by.replace(/^web:/, ""), names)}. A different
+          person confirms.
+          {pending.note ? <span className="text-muted-foreground"> “{pending.note}”</span> : null}
+        </span>
+        <Button size="sm" onClick={confirm} disabled={busy}>
+          {busy ? "Confirming…" : "Confirm resolve"}
+        </Button>
+      </div>
+      {err && <p className="mt-2 text-muted-foreground">Error: {err}</p>}
+    </div>
+  );
+}
+
 export function IncidentActions({
   incidentId,
   severity,
@@ -126,13 +173,18 @@ export function IncidentActions({
   pending,
   onDone,
   names,
+  pinOnPhone = false,
 }: {
   incidentId: string;
   severity: string;
   routingPath?: string;
+  /** Set when the banner is not shown elsewhere (cards in lists): render it here. */
+  names?: Record<string, string>;
+  /** Pin the buttons to the bottom of the screen below sm. Detail page only. */
+  pinOnPhone?: boolean;
+  /** A pending resolve hides "Request resolve"; the banner owns Confirm. */
   pending: { requested_by: string; note: string | null } | null;
   onDone: () => void;
-  names?: Record<string, string>;
 }) {
   const [mode, setMode] = useState<null | "update" | "resolve">(null);
   const [body, setBody] = useState("");
@@ -188,21 +240,13 @@ export function IncidentActions({
     }
   }
 
-  async function confirm() {
-    setBusy(true);
-    setErr(null);
-    try {
-      await api.confirmResolve(incidentId);
-      onDone();
-    } catch (e) {
-      setErr(String((e as Error).message));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <>
+      {names !== undefined && pending ? (
+        <div className="mb-3">
+          <PendingResolveBanner incidentId={incidentId} pending={pending} onDone={onDone} names={names} />
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Select
           className="h-8 w-auto"
@@ -227,23 +271,24 @@ export function IncidentActions({
             <option value="external">External (partner)</option>
           </Select>
         ) : null}
-        <Button variant="outline" size="sm" onClick={() => setMode("update")}>
-          Post update
-        </Button>
-        {pending ? (
-          <>
-            <span className="text-xs text-muted-foreground">
-              Resolve requested by {uname(pending.requested_by.replace(/^web:/, ""), names)} — a different person confirms.
-            </span>
-            <Button size="sm" onClick={confirm} disabled={busy}>
-              {busy ? "Confirming…" : "Confirm resolve"}
-            </Button>
-          </>
-        ) : (
-          <Button variant="outline" size="sm" onClick={() => setMode("resolve")}>
-            Request resolve
+        {/* Pinned to the bottom of the screen below sm (#211); inline from sm up. */}
+        <div
+          data-testid="incident-action-buttons"
+          className={
+            pinOnPhone
+              ? "flex items-center gap-2 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-20 max-sm:border-t max-sm:bg-background max-sm:p-3"
+              : "flex items-center gap-2"
+          }
+        >
+          <Button variant="outline" size="sm" className={pinOnPhone ? "max-sm:flex-1" : undefined} onClick={() => setMode("update")}>
+            Post update
           </Button>
-        )}
+          {pending ? null : (
+            <Button variant="outline" size="sm" className={pinOnPhone ? "max-sm:flex-1" : undefined} onClick={() => setMode("resolve")}>
+              Request resolve
+            </Button>
+          )}
+        </div>
       </div>
       {err && <p className="mt-2 text-sm text-muted-foreground">Error: {err}</p>}
 
