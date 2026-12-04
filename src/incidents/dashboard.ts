@@ -13,6 +13,7 @@
 // one card, replacing the two separate panels that used to be re-posted.
 
 import { readRegions, regionsLabel, type RegionId } from "../regions";
+import { readComponentIds } from "../incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
@@ -77,6 +78,8 @@ export interface DashboardState {
   appBaseUrl?: string;
   /** Affected regions; [] or omitted = all regions. */
   regions?: RegionId[];
+  /** Names of affected status-page components; [] or omitted = none marked. */
+  components?: string[];
   /** The latest human-written update (#224): text, author mrkdwn, ISO time. */
   latestUpdate?: { text: string; by?: string; at?: string };
   /** The latest auto-generated summary of the channel: text, ISO time. */
@@ -146,6 +149,9 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
         { type: "mrkdwn", text: `*Regions*\n${regionsLabel(s.regions ?? [])}` },
         { type: "mrkdwn", text: `*Route*\n${ROUTING_PATH_LABEL[s.routingPath]}` },
+        ...(s.components?.length
+          ? [{ type: "mrkdwn", text: `*Affected components*\n${escapeMrkdwn(s.components.join(", "))}` }]
+          : []),
       ],
     },
     ...latestUpdateBlocks(s.latestUpdate),
@@ -218,13 +224,14 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     severity: IncidentSeverity;
     routing_path: RoutingPath;
     regions: string | null;
+    components: string | null;
     latest_update: string | null;
     latest_update_by: string | null;
     latest_update_at: string | null;
     current_summary: string | null;
     current_summary_at: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, components, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -233,6 +240,10 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
   const holders: Partial<Record<IncidentRole, string>> = {};
   for (const r of rows) holders[r.role] = r.slack_user_id;
 
+  const compIds = readComponentIds(inc.components);
+  const compNames = compIds.length
+    ? await db.all<{ id: string; name: string }>("SELECT id, name FROM components")
+    : [];
   return {
     incidentId,
     name: inc.name,
@@ -242,6 +253,7 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     holders,
     appBaseUrl: env.APP_BASE_URL,
     regions: readRegions(inc.regions),
+    components: compIds.map((id) => compNames.find((c) => c.id === id)?.name ?? id),
     latestUpdate: inc.latest_update
       ? { text: inc.latest_update, by: inc.latest_update_by ?? undefined, at: inc.latest_update_at ?? undefined }
       : undefined,

@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import { isRegionId, parseRegions, setIncidentRegions } from "./regions";
-import { parseComponentIds, setIncidentComponents } from "./incidentComponents";
+import { parseComponentIds, refreshCardQuietly, setIncidentComponents } from "./incidentComponents";
 import type { Env } from "./env";
 import { verifySlackRequest } from "./slack/verify";
 import { routeSlackEvent } from "./router";
@@ -677,6 +677,7 @@ export default {
       }
       if (components.length > 0) {
         await env.DB.prepare("UPDATE incidents SET components = ? WHERE id = ?").bind(JSON.stringify(components), result.incidentId).run();
+        await refreshCardQuietly(env, result.incidentId);
       }
       await recordAudit(env, {
         actor: `web:${session.user_id}`,

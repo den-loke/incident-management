@@ -67,6 +67,7 @@ export async function setIncidentComponents(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
     [`iu_${crypto.randomUUID()}`, incidentId, `Affected components set to ${label}.`, inc.status, new Date().toISOString()],
   );
+  await refreshCardQuietly(env, incidentId);
   return "ok";
 }
 
@@ -96,4 +97,14 @@ export async function overlayIncidents(env: Env, components: Component[]): Promi
     const inc = byComponent.get(c.id);
     return inc ? { ...c, status: "degraded_performance" as const, incident: inc } : c;
   });
+}
+
+/** Keep the pinned Slack card in step with the components; never fails the caller. */
+export async function refreshCardQuietly(env: Env, incidentId: string): Promise<void> {
+  try {
+    const { refreshDashboard } = await import("./incidents/dashboard");
+    await refreshDashboard(env, incidentId);
+  } catch {
+    /* cosmetic */
+  }
 }
