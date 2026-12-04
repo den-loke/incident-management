@@ -26,6 +26,8 @@ import {
   ROUTING_PATH_LABEL,
   rolesForPath,
   type Incident,
+  type IncidentMessage,
+  type IncidentUpdate,
   type StatusResponse,
 } from "@/types";
 
@@ -110,43 +112,6 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
       ) : null}
       {err ? <p className="text-xs text-muted-foreground">Error: {err}</p> : null}
     </div>
-  );
-}
-
-function ConversationBlock({
-  incident,
-  names,
-}: {
-  incident: Incident;
-  names?: Record<string, string>;
-}) {
-  const messages = incident.messages ?? [];
-  if (messages.length === 0) return null;
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">Conversation ({messages.length})</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ol className="space-y-2">
-          {messages.map((m) => (
-            <li key={m.id} className="text-sm">
-              <span className="text-xs text-muted-foreground">{fmt(m.ts)}</span>{" "}
-              {m.kind === "bot" ? (
-                <span className="text-xs font-medium text-muted-foreground">bot</span>
-              ) : (
-                <span className="text-xs font-medium">
-                  {m.slack_user_id ? uname(m.slack_user_id, names).replace(/^@/, "") : "someone"}
-                </span>
-              )}
-              <div className={m.kind === "bot" ? "text-muted-foreground" : ""}>
-                <SlackText text={m.text} names={names} />
-              </div>
-            </li>
-          ))}
-        </ol>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -295,43 +260,114 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
   );
 }
 
-function ActivityTimeline({
-  incident,
-  names,
-}: {
-  incident: Incident;
-  names?: Record<string, string>;
-}) {
-  // Newest-first, as the API returns them.
+const TIMELINE_VIEW_KEY = "incident-timeline-view";
+type TimelineView = "updates" | "everything";
+
+function readView(): TimelineView {
+  try {
+    return localStorage.getItem(TIMELINE_VIEW_KEY) === "everything" ? "everything" : "updates";
+  } catch {
+    return "updates";
+  }
+}
+
+/**
+ * True when a channel message just repeats an update that is already in the
+ * timeline (the bot echoes every update into the channel, and `update:` commands
+ * arrive as a message too), so "Everything" never shows the same text twice.
+ */
+function isUpdateEcho(m: IncidentMessage, updates: IncidentUpdate[]): boolean {
+  const text = m.text;
+  const t = text.trim();
+  return updates.some((u) => {
+    const body = u.body.trim();
+    if (!body) return false;
+    // The bot wraps updates in its own words ("Status set to X: <body>"), so a bot
+    // post containing even a short body is an echo; a person must match more closely.
+    const minLen = m.kind === "bot" ? 4 : 12;
+    return body.length >= minLen ? t.includes(body) : t === body || t.replace(/^update:\s*/i, "") === body;
+  });
+}
+
+type TimelineItem =
+  | { kind: "update"; at: string; update: IncidentUpdate }
+  | { kind: "message"; at: string; message: IncidentMessage };
+
+/** One timeline, newest first: updates by default, plus the channel conversation on request (#220). */
+function IncidentTimeline({ incident, names }: { incident: Incident; names?: Record<string, string> }) {
+  const [view, setView] = useState<TimelineView>(readView);
+  const choose = (v: TimelineView) => {
+    setView(v);
+    try {
+      localStorage.setItem(TIMELINE_VIEW_KEY, v);
+    } catch {
+      /* remembering the choice is a convenience only */
+    }
+  };
   const updates = incident.updates;
+  const items: TimelineItem[] = updates.map((u) => ({ kind: "update", at: u.created_at, update: u }));
+  let chatCount = 0;
+  for (const m of incident.messages ?? []) {
+    if (isUpdateEcho(m, updates)) continue;
+    chatCount++;
+    if (view === "everything") items.push({ kind: "message", at: m.created_at, message: m });
+  }
+  items.sort((a, b) => b.at.localeCompare(a.at));
+
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">Activity</CardTitle>
+      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 pb-2">
+        <CardTitle className="text-sm">Timeline</CardTitle>
+        {chatCount > 0 ? (
+          <div className="flex rounded-md bg-muted p-0.5" role="group" aria-label="Timeline view">
+            {(["updates", "everything"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => choose(v)}
+                aria-pressed={view === v}
+                className={`rounded px-2.5 py-1 text-xs font-medium ${
+                  view === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {v === "updates" ? "Updates" : `Everything (${updates.length + chatCount})`}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </CardHeader>
       <CardContent>
-        {updates.length === 0 ? (
+        {items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No updates yet.</p>
         ) : (
           <ol className="space-y-4">
-            {updates.map((u, i) => {
-              // updates[i-1] is NEWER (list is newest-first); a large gap between
-              // this update and the newer one gets a "N later…" marker above the
-              // newer one — so render the marker before the newer sibling.
-              const newer = updates[i - 1];
-              const gap = newer ? gapLabel(newer.created_at, u.created_at) : null;
+            {items.map((item, i) => {
+              if (item.kind === "message") {
+                const m = item.message;
+                return (
+                  <li key={`m-${m.id}`} className="space-y-0.5 text-sm">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">
+                        {m.kind === "bot" ? "bot" : m.slack_user_id ? uname(m.slack_user_id, names).replace(/^@/, "") : "someone"}
+                      </span>
+                      <time>{fmt(m.created_at)}</time>
+                    </div>
+                    <div className={m.kind === "bot" ? "text-muted-foreground" : ""}>
+                      <SlackText text={m.text} names={names} />
+                    </div>
+                  </li>
+                );
+              }
+              const u = item.update;
+              // A long silence before the next-newer update gets a marker (Updates view only).
+              const newer = view === "updates" ? items[i - 1] : undefined;
+              const gap = newer && newer.kind === "update" ? gapLabel(newer.at, u.created_at) : null;
               return (
-                <li key={u.id} className="space-y-1">
-                  {gap ? (
-                    <p className="pb-1 text-xs italic text-muted-foreground">
-                      ⏱ {gap}
-                    </p>
-                  ) : null}
+                <li key={`u-${u.id}`} className="space-y-1">
+                  {gap ? <p className="pb-1 text-xs italic text-muted-foreground">⏱ {gap}</p> : null}
                   <div className="flex items-center gap-2">
                     <IncidentBadge status={u.status} />
-                    <time className="text-xs text-muted-foreground">
-                      {fmt(u.created_at)}
-                    </time>
+                    <time className="text-xs text-muted-foreground">{fmt(u.created_at)}</time>
                   </div>
                   <p className="text-sm"><SlackText text={u.body} names={names} /></p>
                 </li>
@@ -400,8 +436,7 @@ export function IncidentDetailPage({
           {/* Two-column: timeline (main) + properties rail (side). */}
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-4">
-              <ActivityTimeline incident={incident} names={data.user_names} />
-              <ConversationBlock incident={incident} names={data.user_names} />
+              <IncidentTimeline incident={incident} names={data.user_names} />
               {incident.status === "resolved" ? (
                 <Card>
                   <CardContent className="pt-6">
