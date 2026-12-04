@@ -13,6 +13,7 @@ import {
   explicitUpdateBody,
   isEmptyUpdateInstruction,
   isQuestion,
+  isOtherIncidentsQuestion,
   invalidSeverityLevel,
   invalidSeverityReply,
 } from "./incidents/intent";
@@ -295,6 +296,16 @@ export async function routeSlackEvent(
     // incident and nothing else (#201).
     const otherAnswer = await answerAboutOtherIncident(env, db, event, row.incident_id);
     if (otherAnswer) return otherAnswer;
+    // "What other incidents are open?" has no answer in this incident's own
+    // record, so it gets the list of the other open incidents, in the thread
+    // like any answer (#299). Answer only: nothing is changed from here.
+    if (isOtherIncidentsQuestion(event.text ?? "")) {
+      const list = await openIncidentsAnswer(env, db, { otherThan: row.incident_id });
+      await buildRouterSlack(env)
+        .postMessage(event.channel, `<@${event.user ?? "there"}> ${list}`, answerThreadTs(event))
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-open-incidents" };
+    }
     if (isEmptyUpdateInstruction(event.text ?? "")) {
       await buildRouterSlack(env)
         .postMessage(
@@ -418,22 +429,44 @@ export function mentionedIncidentId(text: string): string | undefined {
 /**
  * The open incidents, for a question asked outside any incident channel (#188).
  * Drills are left out, as on the web Status page.
+ *
+ * With `otherThan` set, the question was asked inside that incident's channel
+ * ("what other incidents are open?", #299): that incident is left out and the
+ * wording says "other". Asked from a drill's channel, other open drills are
+ * listed too, marked as drills, so a drill can exercise this.
  */
-export async function openIncidentsAnswer(env: Env, db: D1Db): Promise<string> {
-  const rows = await db.all<{ id: string; name: string; severity: string | null; status: string; channel: string | null }>(
-    `SELECT i.id AS id, i.name AS name, i.severity AS severity, i.status AS status, c.channel AS channel
+export async function openIncidentsAnswer(env: Env, db: D1Db, opts: { otherThan?: string } = {}): Promise<string> {
+  const own = opts.otherThan;
+  const ownIsDrill = own
+    ? Boolean((await db.get<{ is_drill: number | null }>("SELECT is_drill FROM incidents WHERE id = ?", [own]))?.is_drill)
+    : false;
+  const rows = await db.all<{
+    id: string;
+    name: string;
+    severity: string | null;
+    status: string;
+    channel: string | null;
+    is_drill: number | null;
+  }>(
+    `SELECT i.id AS id, i.name AS name, i.severity AS severity, i.status AS status, c.channel AS channel,
+            COALESCE(i.is_drill, 0) AS is_drill
        FROM incidents i
        LEFT JOIN incident_channels c ON c.incident_id = i.id
-      WHERE i.status != 'resolved' AND COALESCE(i.is_drill, 0) = 0
+      WHERE i.status != 'resolved'
       ORDER BY i.created_at DESC`,
     [],
   );
   // One line per incident even if it somehow has two channel rows.
   const seen = new Set<string>();
-  const open = rows.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
+  const open = rows.filter((r) => {
+    if (r.id === own || (r.is_drill && !ownIsDrill) || seen.has(r.id)) return false;
+    seen.add(r.id);
+    return true;
+  });
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const all = base ? ` All incidents: <${base}/incidents|Incidents>.` : "";
   if (open.length === 0) {
+    if (own) return `No other incidents are open right now; ${own} is the only one.${all}`;
     return `No incidents are open right now. To start one, run \`/incident declare <what's wrong>\` or mention me with \`declare <what's wrong>\`.${all}`;
   }
   const SHOWN = 10;
@@ -442,10 +475,12 @@ export async function openIncidentsAnswer(env: Env, db: D1Db): Promise<string> {
     const where = r.channel ? ` in <#${r.channel}>` : "";
     const name = escapeMrkdwn(r.name);
     const label = base ? `<${base}/incidents/${r.id}|${r.id}>` : r.id;
-    return `• ${label} ${sev}*${name}* (${r.status})${where}`;
+    const drill = r.is_drill ? " _(drill)_" : "";
+    return `• ${label} ${sev}*${name}* (${r.status})${drill}${where}`;
   });
   if (open.length > SHOWN) lines.push(`…and ${open.length - SHOWN} more.`);
-  const n = open.length === 1 ? "1 incident is" : `${open.length} incidents are`;
+  const other = own ? "other " : "";
+  const n = open.length === 1 ? `1 ${other}incident is` : `${open.length} ${other}incidents are`;
   return `${n} open right now:\n${lines.join("\n")}\nAsk about one by its id, for example "what's the status of ${open[0].id}?".${all}`;
 }
 
