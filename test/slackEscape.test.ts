@@ -21,6 +21,14 @@ describe("escape helpers", () => {
     expect(out).toContain("<#C456>");
   });
 
+  it("neutralizeBroadcasts defuses user-group mentions", () => {
+    const out = neutralizeBroadcasts("<!subteam^S123|@eng> and <!subteam^S456> look, <@U123> too");
+    expect(out).not.toContain("<!subteam");
+    expect(out).toContain("@\u200beng");
+    expect(out).toContain("@\u200bteam");
+    expect(out).toContain("<@U123>");
+  });
+
   it("dashboard fallback text escapes the incident name", () => {
     const text = dashboardText({
       incidentId: "INC-1", name: "<!channel> DB down", status: "investigating", severity: "sev3",
