@@ -114,7 +114,7 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
                   <ListRow
                     to={`/incidents/${inc.id}`}
                     title={inc.name}
-                    meta={<>{regionsLabel(inc.regions)} · opened {fmt(inc.created_at)}</>}
+                    meta={<>{regionsLabel(inc.regions)} · open {fmtDuration(inc.created_at, new Date().toISOString())}</>}
                     aside={<><SeverityBadge severity={inc.severity} /><IncidentBadge status={inc.status} /></>}
                   />
                 </div>

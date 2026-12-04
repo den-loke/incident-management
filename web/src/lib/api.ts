@@ -365,6 +365,8 @@ export interface AuditEntry {
   target_id: string | null;
   detail: Record<string, unknown> | null;
   source: string;
+  /** Title of the target (request, maintenance window, token…) when it still exists. */
+  target_label?: string | null;
 }
 export function fetchAudit(limit = 100): Promise<AuditEntry[]> {
   return getList(`/api/audit?limit=${limit}`, "entries");

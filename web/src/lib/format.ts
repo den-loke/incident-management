@@ -1,0 +1,38 @@
+// The one place dates are formatted, so every page reads the same (#217):
+// "1 Dec, 2:10 pm", with the year only when it is not the current year.
+// Built from fixed names, not Intl, because locales disagree ("June", "Sept").
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function datePart(d: Date): string {
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+}
+
+/** "1 Dec, 2:10 pm" / "1 Dec 2025, 2:10 pm"; `weekday` adds "Tue " in front. Unparseable input is returned as-is. */
+export function fmt(iso: string, opts: { weekday?: boolean } = {}): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const h = d.getHours();
+  const time = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+  return `${opts.weekday ? `${DAYS[d.getDay()]} ` : ""}${datePart(d)}, ${time}`;
+}
+
+/** "1 Dec" / "1 Dec 2025" for date-only places. */
+export function fmtDate(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : datePart(d);
+}
+
+/** Seconds as "45s", "12m", "1h 33m", "2d 3h": the one duration style on the Insights page. */
+export function fmtSeconds(seconds: number | null): string {
+  if (seconds == null) return "—";
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
+}

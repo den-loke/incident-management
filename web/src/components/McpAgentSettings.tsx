@@ -1,3 +1,4 @@
+import { fmt } from "@/lib/format";
 import { EmptyState, Hint } from "@/components/ui/page";
 import { Link } from "@/lib/router";
 import { useEffect, useState } from "react";
@@ -90,7 +91,7 @@ export function McpAgentSettings() {
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{agent.agent_name}</p>
-                    <p className="text-xs text-muted-foreground">Created by {who(agent.created_by)} · {new Date(agent.created_at).toLocaleString()}</p>
+                    <p className="text-xs text-muted-foreground">Created by {who(agent.created_by)} · {fmt(agent.created_at)}</p>
                   </div>
                   {data.can_manage && <Button variant="ghost" size="sm" onClick={() => void revoke(agent)}>Revoke</Button>}
                 </div>

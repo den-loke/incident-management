@@ -1,4 +1,5 @@
 import { EmptyState } from "@/components/ui/page";
+import { fmt } from "@/lib/format";
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -9,12 +10,6 @@ import * as api from "@/lib/api";
 import type { FollowUp, HistoryIncident } from "@/types";
 import { ListRow } from "@/components/ui/list-row";
 import { ROUTING_PATH_LABEL, INCIDENT_LABEL } from "@/types";
-
-function fmt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
 
 function FollowUps() {
   const [items, setItems] = useState<FollowUp[]>([]);

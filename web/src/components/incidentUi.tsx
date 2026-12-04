@@ -6,6 +6,7 @@ import { IncidentActions } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import type { Component, Incident } from "@/types";
+import { fmt } from "@/lib/format";
 import {
   ROLE_LABEL,
   SEVERITY_LABEL,
@@ -17,11 +18,7 @@ import {
 import { uname } from "@/lib/utils";
 import { SlackText } from "@/components/SlackText";
 
-export function fmt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
+export { fmt };
 
 /** Human duration between two ISO instants, e.g. "1h 45m", "3d 2h", "45s". */
 export function fmtDuration(fromIso: string, toIso: string): string {

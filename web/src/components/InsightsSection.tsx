@@ -1,18 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Select } from "@/components/ui/form";
 import * as api from "@/lib/api";
 import type { Insights, InsightsBucket } from "@/types";
 import { SEVERITY_LABEL, ROUTING_PATH_LABEL, type IncidentSeverity, type RoutingPath } from "@/types";
-
-function fmtDuration(seconds: number | null): string {
-  if (seconds == null) return "—";
-  const m = Math.round(seconds / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  const rem = m % 60;
-  return rem ? `${h}h ${rem}m` : `${h}h`;
-}
 
 function labelFor(kind: "severity" | "path", key: string): string {
   if (kind === "severity") return SEVERITY_LABEL[key as IncidentSeverity] ?? key;
@@ -46,8 +36,7 @@ function BucketChart({ title, kind, buckets }: { title: string; kind: "severity"
   );
 }
 
-export function InsightsSection() {
-  const [period, setPeriod] = useState("90d");
+export function InsightsSection({ period }: { period: string }) {
   const [data, setData] = useState<Insights | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -79,20 +68,7 @@ export function InsightsSection() {
           <h2 className="text-base font-semibold tracking-tight">Trends</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">How incidents break down by severity and audience, and how fast we resolve them.</p>
         </div>
-        <Select className="h-8 w-auto" value={period} onChange={(e) => setPeriod(e.target.value)}>
-          <option value="30d">Last 30 days</option>
-          <option value="90d">Last 90 days</option>
-          <option value="all">All time</option>
-        </Select>
       </div>
-
-      <Card className="mb-3">
-        <CardContent className="flex flex-wrap gap-x-8 gap-y-1 py-4 text-sm">
-          <span>Opened: <span className="font-medium">{data.total_opened}</span></span>
-          <span className="text-muted-foreground">Overall MTTR: {fmtDuration(data.overall_mttr_seconds)}</span>
-          <span className="text-muted-foreground">Open action items: {data.open_action_items}</span>
-        </CardContent>
-      </Card>
 
       <Card className="mb-3">
         <CardContent className="grid gap-6 py-4 sm:grid-cols-2">
@@ -103,7 +79,13 @@ export function InsightsSection() {
 
       <Card>
         <CardContent className="py-4">
-          <h3 className="mb-2 text-sm font-semibold">Monthly trend (opened ▚ resolved)</h3>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Monthly trend</h3>
+            <span className="flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-foreground" />Opened</span>
+              <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-muted-foreground" />Resolved</span>
+            </span>
+          </div>
           {data.by_month.length === 0 ? (
             <p className="text-sm text-muted-foreground">No incidents in this window.</p>
           ) : (
