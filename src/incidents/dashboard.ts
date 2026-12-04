@@ -35,6 +35,7 @@ import {
   type RoutingPath,
 } from "../status/types";
 import { escapeMrkdwn } from "../slack/escape";
+import { loadIncidentMaintenance, type IncidentMaintenance } from "../maintenance/overlap";
 import {
   CONTROL_UPDATE_ACTION,
   CONTROL_STATUS_ACTION,
@@ -84,6 +85,34 @@ export interface DashboardState {
   latestUpdate?: { text: string; by?: string; at?: string };
   /** The latest auto-generated summary of the channel: text, ISO time. */
   currentSummary?: { text: string; at?: string };
+  /** Planned maintenance overlapping this incident, or just before it (#286). */
+  maintenance?: Pick<IncidentMaintenance, "title" | "starts_at" | "ends_at" | "in_progress">[];
+}
+
+/** How many maintenance lines the card shows before "and n more". */
+const MAINTENANCE_LINES_MAX = 3;
+
+/**
+ * One line per planned maintenance window that overlaps the incident (#286),
+ * so "was this the maintenance?" is answered on the card. Linked to the web
+ * maintenance page when the app URL is known.
+ */
+export function maintenanceLines(
+  windows: DashboardState["maintenance"],
+  appBaseUrl?: string,
+): string[] {
+  if (!windows?.length) return [];
+  const url = appBaseUrl ? `${appBaseUrl.replace(/\/$/, "")}/maintenance` : undefined;
+  const lines = windows.slice(0, MAINTENANCE_LINES_MAX).map((w) => {
+    const title = escapeMrkdwn(w.title).slice(0, 200);
+    const name = url ? `<${url}|${title.replace(/\|/g, "/")}>` : title;
+    return w.in_progress
+      ? `:construction: *Maintenance in progress:* ${name} (started ${slackDate(w.starts_at)})`
+      : `:construction: *Recent maintenance:* ${name} (ended ${slackDate(w.ends_at)})`;
+  });
+  const more = windows.length - MAINTENANCE_LINES_MAX;
+  if (more > 0) lines.push(`and ${more} more maintenance window${more === 1 ? "" : "s"}`);
+  return lines;
 }
 
 /** Card text limit for the latest update (a section allows 3000 chars). */
@@ -154,6 +183,9 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
           : []),
       ],
     },
+    ...(s.maintenance?.length
+      ? [{ type: "context", elements: [{ type: "mrkdwn", text: maintenanceLines(s.maintenance, s.appBaseUrl).join("\n") }] }]
+      : []),
     ...latestUpdateBlocks(s.latestUpdate),
     ...(s.currentSummary?.text ? [currentSummaryBlock(s.currentSummary.text, s.currentSummary.at)] : []),
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
@@ -225,13 +257,15 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     routing_path: RoutingPath;
     regions: string | null;
     components: string | null;
+    created_at: string;
+    resolved_at: string | null;
     latest_update: string | null;
     latest_update_by: string | null;
     latest_update_at: string | null;
     current_summary: string | null;
     current_summary_at: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions, components, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -260,6 +294,7 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     currentSummary: inc.current_summary
       ? { text: inc.current_summary, at: inc.current_summary_at ?? undefined }
       : undefined,
+    maintenance: await loadIncidentMaintenance(env, inc),
   };
 }
 

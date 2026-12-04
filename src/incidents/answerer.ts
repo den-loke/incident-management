@@ -21,6 +21,8 @@ import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL } from "../status/types";
 import { deriveDurationsSeconds } from "./durations";
+import { loadIncidentMaintenance } from "../maintenance/overlap";
+import { regionsLabel, type RegionId } from "../regions";
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 
@@ -41,6 +43,19 @@ export interface IncidentContext {
     time_to_resolve_seconds: number | null;
   };
   timeline: { at: string; status: string; body: string }[];
+  /**
+   * Planned maintenance windows that overlap this incident or ended in the hour
+   * before it was declared (#286). All of them, not narrowed by region or
+   * component, so "is any maintenance open right now?" has a factual answer.
+   */
+  maintenance?: {
+    title: string;
+    startsAt: string;
+    endsAt: string;
+    inProgress: boolean;
+    regions: string;
+    components: string;
+  }[];
 }
 
 function fmtDuration(seconds: number | null): string {
@@ -79,6 +94,18 @@ export async function buildIncidentContext(
     /* no rotation configured — leave null */
   }
 
+  // Planned maintenance is best-effort context too.
+  const windows = await loadIncidentMaintenance(env, detail, { narrow: false });
+  let componentNames = new Map<string, string>();
+  if (windows.some((w) => w.components.length)) {
+    try {
+      const rows = await db.all<{ id: string; name: string }>("SELECT id, name FROM components");
+      componentNames = new Map(rows.map((c) => [c.id, c.name]));
+    } catch {
+      /* fall back to ids */
+    }
+  }
+
   return {
     incidentId: detail.id,
     name: detail.name,
@@ -95,6 +122,16 @@ export async function buildIncidentContext(
       status: u.status,
       body: u.body,
     })),
+    maintenance: windows.map((w) => ({
+      title: w.title,
+      startsAt: w.starts_at,
+      endsAt: w.ends_at,
+      inProgress: w.in_progress,
+      regions: regionsLabel(w.regions as RegionId[]),
+      components: w.components.length
+        ? w.components.map((id) => componentNames.get(id) ?? id).join(", ")
+        : "none named",
+    })),
   };
 }
 
@@ -106,6 +143,15 @@ export function renderContext(ctx: IncidentContext): string {
   const timeline = ctx.timeline.length
     ? ctx.timeline.map((t) => `  [${t.at}] (${t.status}) ${t.body}`).join("\n")
     : "  (no updates yet)";
+  const maintenance = ctx.maintenance?.length
+    ? ctx.maintenance
+        .map(
+          (m) =>
+            `  "${m.title}": ${m.inProgress ? "IN PROGRESS now" : "finished"}, ` +
+            `${m.startsAt} to ${m.endsAt}; regions: ${m.regions}; components: ${m.components}`,
+        )
+        .join("\n")
+    : "  (none during this incident or in the hour before it was declared)";
   return [
     `Incident ${ctx.incidentId}: ${ctx.name}`,
     `Status: ${ctx.status}`,
@@ -118,6 +164,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Time to resolve: ${fmtDuration(ctx.durations.time_to_resolve_seconds)}`,
     `Total duration: ${fmtDuration(ctx.durations.total_seconds)}`,
     `Roles:\n${roleLines}`,
+    `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline:\n${timeline}`,
   ].join("\n");
 }

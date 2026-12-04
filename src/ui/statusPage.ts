@@ -13,6 +13,7 @@ import type { RoleAssignment } from "../roles/types";
 import type { ExternalLink } from "../incidents/externalLinks";
 import type { IncidentMessage } from "../incidents/messages";
 import { listMaintenance, type MaintenanceWindow } from "../maintenance/service";
+import { loadMaintenanceRows, maintenanceForIncident, type IncidentMaintenance, type MaintenanceWindowRow } from "../maintenance/overlap";
 
 export interface PendingResolution {
   requested_by: string;
@@ -38,6 +39,8 @@ export interface IncidentView extends Omit<Incident, "regions"> {
   external_links: ExternalLink[];
   /** Full channel conversation transcript (human + bot), chronological. */
   messages: IncidentMessage[];
+  /** Planned maintenance overlapping this incident, or ended in the hour before it (#286). */
+  maintenance: IncidentMaintenance[];
 }
 
 export interface StatusPayload {
@@ -109,7 +112,9 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
   if (incs.length === 0) return [];
   const ids = incs.map((i) => i.id);
   const ph = ids.map(() => "?").join(",");
-  const [updates, roles, pending, chans, links, messages, declares] = await Promise.all([
+  const earliest = incs.reduce((min, i) => (i.created_at < min ? i.created_at : min), incs[0].created_at);
+  const now = new Date();
+  const [updates, roles, pending, chans, links, messages, declares, windows] = await Promise.all([
     db.all<IncidentUpdate & { incident_id: string }>(`SELECT * FROM incident_updates WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
     db.all<RoleAssignment & { incident_id: string }>(`SELECT * FROM incident_roles WHERE incident_id IN (${ph}) ORDER BY role`, ids),
     db.all<PendingResolution & { incident_id: string }>(
@@ -123,6 +128,8 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       `SELECT target_id, actor FROM audit_log WHERE action = 'incident.declare' AND target_type = 'incident' AND target_id IN (${ph}) ORDER BY at DESC`,
       ids,
     ),
+    // A hint, never a gate: a failed read shows no maintenance line.
+    loadMaintenanceRows(env, earliest).catch((): MaintenanceWindowRow[] => []),
   ]);
   const byDeclarer = new Map<string, string>();
   for (const d of declares) byDeclarer.set(d.target_id, d.actor); // oldest wins (rows are newest-first)
@@ -147,6 +154,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       channel_url: channel ? slackChannelUrl(env, channel) : null,
       external_links: byLinks.get(inc.id) ?? [],
       messages: byMessages.get(inc.id) ?? [],
+      maintenance: maintenanceForIncident(windows, inc as Incident & { regions?: string; components?: string }, now),
     } as IncidentView;
   });
 }

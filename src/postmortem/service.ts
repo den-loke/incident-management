@@ -13,6 +13,7 @@ import { OpenAiSummarizer } from "../clients/openai";
 import { smartModel } from "../ai/models";
 import { FakeSummarizer } from "../clients/fakeOpenai";
 import { listIncidentMessages } from "../incidents/messages";
+import { loadIncidentMaintenance } from "../maintenance/overlap";
 
 // Test seam mirroring the DO's: tests register a fake summarizer here so the
 // service never calls OpenAI. Bypass mode also uses a fake.
@@ -51,7 +52,21 @@ export async function generatePostmortemDraft(
   // it into the draft input gives the summarizer the WHOLE conversation, not just
   // the structured status updates (report fidelity — pain point #2).
   const messages = await listIncidentMessages(db, incidentId);
+  // Planned maintenance that overlapped the incident (#286), so the draft can
+  // say whether this started during planned work without relying on chat.
+  const windows = await loadIncidentMaintenance(env, incident as Incident & { regions?: string; components?: string });
+  const maintenance: TimelineEntry[] = windows.flatMap((w) => [
+    {
+      body: `Planned maintenance window "${w.title}" started (scheduled to end ${w.ends_at}).`,
+      status: "maintenance",
+      created_at: w.starts_at,
+    },
+    ...(w.in_progress
+      ? []
+      : [{ body: `Planned maintenance window "${w.title}" ended.`, status: "maintenance", created_at: w.ends_at }]),
+  ]);
   const timeline: TimelineEntry[] = [
+    ...maintenance,
     ...updates.map((u) => ({ body: u.body, status: u.status, created_at: u.created_at })),
     ...messages.map((m) => ({
       body: m.kind === "human" ? `${m.slack_user_id ?? "someone"}: ${m.text}` : m.text,

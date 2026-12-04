@@ -13,7 +13,7 @@ import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
 import { ComponentPicker, componentsLabel, type PickableComponent } from "@/components/ComponentPicker";
-import type { RegionId } from "@/types";
+import type { IncidentMaintenance, RegionId } from "@/types";
 import { uname } from "@/lib/utils";
 import { actorLabel } from "@/components/AuditSection";
 import { SlackText } from "@/components/SlackText";
@@ -398,6 +398,26 @@ function isUpdateEcho(m: IncidentMessage, updates: IncidentUpdate[]): boolean {
   });
 }
 
+/** One line per planned maintenance window that overlaps the incident, linking to the maintenance page. */
+function MaintenanceHint({ windows }: { windows?: IncidentMaintenance[] }) {
+  if (!windows?.length) return null;
+  return (
+    <ul className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm" aria-label="Planned maintenance">
+      {windows.map((w) => (
+        <li key={w.id}>
+          <span className="font-medium">{w.in_progress ? "Maintenance in progress:" : "Recent maintenance:"}</span>{" "}
+          <Link to="/maintenance" className="underline underline-offset-2">
+            {w.title}
+          </Link>{" "}
+          <span className="text-muted-foreground">
+            ({w.in_progress ? `started ${fmt(w.starts_at)}` : `ended ${fmt(w.ends_at)}`})
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 type TimelineItem =
   | { kind: "update"; at: string; update: IncidentUpdate }
   | { kind: "message"; at: string; message: IncidentMessage };
@@ -537,6 +557,8 @@ export function IncidentDetailPage({
               <IncidentBadge status={incident.status} />
             </div>
           </div>
+
+          <MaintenanceHint windows={incident.maintenance} />
 
           {open ? (
             <IncidentActions

@@ -94,6 +94,10 @@ shape". Rough value order:
 - **Scheduled maintenance** — **✅ DONE** (`maintenance_windows`, migration 0013;
   cron reconcile flips components to `under_maintenance` for the window then restores;
   web "Scheduled maintenance" section + `POST /api/maintenance`; no post-mortem).
+  An incident that overlaps a window (or starts within an hour of one ending) shows
+  "Maintenance in progress / Recent maintenance" on the pinned card and web page, and
+  the answerer and post-mortem draft get the window as context (#286,
+  `src/maintenance/overlap.ts`; read-only over the same table).
 - **Insights dashboards** — **✅ DONE** (`GET /api/insights` + `InsightsSection`:
   volume by severity/path, monthly opened/resolved trend, MTTR per bucket + overall,
   action-item backlog; monochrome bar charts, period selector).
