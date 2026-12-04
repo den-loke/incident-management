@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { fmt } from "@/lib/format";
 import { EmptyState, Field } from "@/components/ui/page";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -11,17 +12,8 @@ import type { Component, MaintenanceWindow, RegionId } from "@/types";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
 import { MAINTENANCE_LABEL } from "@/types";
 
-function fmt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+/** Schedules read better with the weekday. */
+const fmtW = (iso: string) => fmt(iso, { weekday: true });
 
 function ScheduleDialog({ onDone, components: all }: { onDone: () => void; components: Component[] }) {
   const [open, setOpen] = useState(false);
@@ -178,7 +170,7 @@ export function MaintenanceSection({
                       <span className="truncate text-sm font-medium">{w.title}</span>
                       <Badge variant={w.status === "active" ? "default" : "outline"}>{MAINTENANCE_LABEL[w.status]}</Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground">{fmt(w.starts_at)} → {fmt(w.ends_at)} · {regionsLabel(w.regions)}</p>
+                    <p className="text-xs text-muted-foreground">{fmtW(w.starts_at)} → {fmtW(w.ends_at)} · {regionsLabel(w.regions)}</p>
                     {w.body ? <p className="mt-1 text-sm">{w.body}</p> : null}
                   </div>
                   <Button variant="ghost" size="sm" disabled={busyId === w.id} onClick={() => cancel(w.id)}>

@@ -1,3 +1,4 @@
+import { fmtDate } from "@/lib/format";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -314,7 +315,7 @@ export function FeatureRequestsSection() {
                             )}
                             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                               <span>
-                                Asked by {who(r.created_by)} · {new Date(r.created_at).toLocaleDateString()}
+                                Asked by {who(r.created_by)} · {fmtDate(r.created_at)}
                               </span>
                               {data.can_triage && (
                                 <Select

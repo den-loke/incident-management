@@ -1,26 +1,15 @@
 import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Select } from "@/components/ui/form";
-import { buttonVariants } from "@/components/ui/button";
+import { fmtSeconds } from "@/lib/format";
 import * as api from "@/lib/api";
 import type { Report } from "@/lib/api";
 
-const PERIODS: { value: string; label: string }[] = [
+export const PERIODS: { value: string; label: string }[] = [
   { value: "7d", label: "Last 7 days" },
   { value: "30d", label: "Last 30 days" },
   { value: "90d", label: "Last 90 days" },
   { value: "all", label: "All time" },
 ];
-
-function humanizeSeconds(s: number | null): string {
-  if (s === null) return "—";
-  if (s < 90) return `${Math.round(s)}s`;
-  const m = s / 60;
-  if (m < 90) return `${Math.round(m)}m`;
-  const h = m / 60;
-  if (h < 48) return `${h.toFixed(1)}h`;
-  return `${(h / 24).toFixed(1)}d`;
-}
 
 function Metric({ label, value }: { label: string; value: string | number }) {
   return (
@@ -33,8 +22,7 @@ function Metric({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-export function ReportPanel() {
-  const [period, setPeriod] = useState("30d");
+export function ReportPanel({ period }: { period: string }) {
   const [report, setReport] = useState<Report | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -59,25 +47,6 @@ export function ReportPanel() {
             MTTR is time from declared to resolved. MTTA is time to the first update, a stand-in for time to acknowledge.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Select
-            className="h-8 w-auto"
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
-          >
-            {PERIODS.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </Select>
-          <a
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-            href={api.reportCsvUrl(period)}
-          >
-            Export CSV
-          </a>
-        </div>
       </div>
 
       {err && <p className="text-sm text-muted-foreground">Error: {err}</p>}
@@ -88,8 +57,8 @@ export function ReportPanel() {
           <Metric label="Opened" value={report.opened} />
           <Metric label="Resolved" value={report.resolved} />
           <Metric label="Open now" value={report.open_now} />
-          <Metric label="MTTR" value={humanizeSeconds(report.mttr_seconds)} />
-          <Metric label="MTTA (proxy)" value={humanizeSeconds(report.mtta_seconds)} />
+          <Metric label="MTTR" value={fmtSeconds(report.mttr_seconds)} />
+          <Metric label="MTTA (proxy)" value={fmtSeconds(report.mtta_seconds)} />
           <Metric label="Action-item backlog" value={report.open_action_items} />
         </div>
       ) : null}

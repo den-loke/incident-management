@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { fmt } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -14,17 +15,8 @@ import { fmtDuration } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { uname } from "@/lib/utils";
 
-function fmt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+/** Schedules read better with the weekday. */
+const fmtW = (iso: string) => fmt(iso, { weekday: true });
 
 function AlertStatusBadge({ status }: { status: OncallOpenAlert["status"] }) {
   const label = status === "firing" ? "Firing" : status === "ack" ? "Acked" : "Resolved";
@@ -58,7 +50,7 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
           <AlertStatusBadge status={alert.status} />
         </>
       }
-      meta={<>Received {fmt(alert.received_at)}</>}
+      meta={<>Received {fmtW(alert.received_at)}</>}
       aside={
         <>
           {alert.status === "firing" && (
@@ -80,7 +72,7 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
         <ol className="mt-2 space-y-0.5 pl-1 text-xs text-muted-foreground">
           {alert.trail.map((t, i) => (
             <li key={i}>
-              L{t.level} · {t.channel} · {fmt(t.fired_at)}
+              L{t.level} · {t.channel} · {fmtW(t.fired_at)}
               {t.delivery_status === "failed" ? " · delivery failed" : ""}
               {t.acked_at ? ` · acked by ${t.acked_by ? uname(t.acked_by, names) : "someone"}` : " · unacked"}
             </li>
@@ -272,7 +264,7 @@ function EscalationStep({
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        {fmt(event.fired_at)}
+        {fmtW(event.fired_at)}
         {event.acked_at
           ? ` · acked by ${event.acked_by ? uname(event.acked_by, names) : "someone"} (${fmtDuration(event.fired_at, event.acked_at)} to ack)`
           : " · awaiting ack"}
@@ -409,7 +401,7 @@ export function OnCallSection() {
                   <p className="mt-1 text-lg font-semibold">{nameOf(section.now)}</p>
                   {current ? (
                     <p className="text-sm text-muted-foreground">
-                      until {fmt(current.ends_at)}
+                      until {fmtW(current.ends_at)}
                       {current.is_override ? " (override)" : ""}
                     </p>
                   ) : null}
@@ -425,7 +417,7 @@ export function OnCallSection() {
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Next</p>
               <p className="mt-1 text-lg font-semibold">{section.next ? nameOf(section.next) : "—"}</p>
               {section.next && current ? (
-                <p className="text-sm text-muted-foreground">from {fmt(current.ends_at)}</p>
+                <p className="text-sm text-muted-foreground">from {fmtW(current.ends_at)}</p>
               ) : !section.next && section.now ? (
                 <p className="text-sm text-muted-foreground">Only one person is on the rotation.</p>
               ) : null}
@@ -455,7 +447,7 @@ export function OnCallSection() {
                     titleExtra={s.is_override ? <Badge variant="secondary">Override</Badge> : null}
                     aside={
                       <span className="text-xs tabular-nums text-muted-foreground">
-                        {fmt(s.starts_at)} → {fmt(s.ends_at)}
+                        {fmtW(s.starts_at)} → {fmtW(s.ends_at)}
                       </span>
                     }
                   />

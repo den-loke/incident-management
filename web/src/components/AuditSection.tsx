@@ -5,7 +5,9 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import * as api from "@/lib/api";
 import type { AuditEntry } from "@/lib/api";
-import { fmt } from "@/components/incidentUi";
+import { fmt } from "@/lib/format";
+import { Link } from "@/lib/router";
+import { Select } from "@/components/ui/form";
 import { uname } from "@/lib/utils";
 
 // Human labels for the audit action verbs (hard-coded — the action set is fixed).
@@ -38,7 +40,54 @@ const ACTION_LABEL: Record<string, string> = {
   "maintenance.activate": "Maintenance started",
   "maintenance.complete": "Maintenance finished",
   "oncall.shifts.generate": "Generated on-call shifts",
+  "alert.refire_linked": "Alert fired again",
+  "drills.keep": "Kept practice incidents",
+  "drills.purge": "Cleared practice incidents",
+  "feature_request.create": "Added a feature request",
+  "feature_request.delete": "Deleted a feature request",
+  "feature_request.edit": "Edited a feature request",
+  "feature_request.status": "Changed a feature request’s status",
+  "incident.message.post": "Posted a message",
+  "incident.regions.set": "Changed affected regions",
+  "incident.route.set": "Changed route",
+  "maintenance.schedule": "Scheduled maintenance",
+  "mcp_agent_token.create": "Created an MCP agent token",
+  "mcp_agent_token.revoke": "Revoked an MCP agent token",
+  "partner.status": "Partner status changed",
+  "postmortem.publish": "Published the post-mortem",
+  "team.member_add": "Added a team member",
+  "team.member_remove": "Removed a team member",
 };
+
+/** Never show a raw key: unknown actions become plain words ("foo.bar_baz" → "Foo bar baz"). */
+function actionLabel(action: string): string {
+  if (ACTION_LABEL[action]) return ACTION_LABEL[action];
+  const words = action.replace(/[._]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** What the entry was about, in words: an incident links to its page; other items show their title. */
+function Target({ e, names }: { e: AuditEntry; names?: Record<string, string> }) {
+  if (!e.target_id) return null;
+  if (e.target_type === "incident") {
+    return (
+      <>
+        {" · "}
+        <Link to={`/incidents/${e.target_id}`} className="underline underline-offset-2 hover:no-underline">
+          {e.target_id}
+        </Link>
+        {e.target_label ? ` ${e.target_label}` : ""}
+      </>
+    );
+  }
+  let label = e.target_label;
+  if (!label && e.target_type === "team") label = e.target_id.charAt(0).toUpperCase() + e.target_id.slice(1);
+  if (!label && e.target_type === "user") label = uname(e.target_id, names).replace(/^@/, "");
+  if (!label && typeof e.detail?.agent_name === "string") label = e.detail.agent_name;
+  if (!label && typeof e.detail?.title === "string") label = e.detail.title;
+  // Removed items have no title left; say so instead of showing an id.
+  return <span className="text-muted-foreground"> · {label ?? "(removed)"}</span>;
+}
 
 /**
  * Render the actor: "web:U123" / "slack:U123" → the person's name;
@@ -56,6 +105,7 @@ function actorLabel(actor: string, names?: Record<string, string>): string {
 export function AuditSection({ names }: { names?: Record<string, string> }) {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [incident, setIncident] = useState("");
 
   useEffect(() => {
     api
@@ -75,21 +125,34 @@ export function AuditSection({ names }: { names?: Record<string, string> }) {
   }
   if (!entries) return <p className="text-sm text-muted-foreground">Loading audit log…</p>;
 
+  const incidentIds = [...new Set(entries.filter((e) => e.target_type === "incident" && e.target_id).map((e) => e.target_id as string))];
+  const shown = incident ? entries.filter((e) => e.target_id === incident) : entries;
+
   return (
+    <div className="space-y-3">
+      {incidentIds.length > 0 ? (
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">Show</span>
+          <Select className="w-auto" value={incident} onChange={(e) => setIncident(e.target.value)} aria-label="Filter by incident">
+            <option value="">All activity</option>
+            {incidentIds.map((id) => (
+              <option key={id} value={id}>{id}</option>
+            ))}
+          </Select>
+        </label>
+      ) : null}
     <Card>
       <CardContent className="p-0">
-        {entries.length === 0 ? (
+        {shown.length === 0 ? (
           <EmptyState title="Nothing recorded yet">Changes made in Slack or on this site show up here as they happen.</EmptyState>
         ) : (
-          entries.map((e, i) => (
+          shown.map((e, i) => (
             <div key={e.id}>
               {i > 0 && <Separator />}
               <div className="flex items-start justify-between gap-3 px-4 py-2.5 text-sm">
                 <div className="min-w-0">
-                  <span className="font-medium">{ACTION_LABEL[e.action] ?? e.action}</span>
-                  {e.target_id ? (
-                    <span className="text-muted-foreground"> · {e.target_id}</span>
-                  ) : null}
+                  <span className="font-medium">{actionLabel(e.action)}</span>
+                  <Target e={e} names={names} />
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {actorLabel(e.actor, names)} · {fmt(e.at)}
                     <Badge variant="outline" className="ml-2">{e.source}</Badge>
@@ -101,5 +164,6 @@ export function AuditSection({ names }: { names?: Record<string, string> }) {
         )}
       </CardContent>
     </Card>
+    </div>
   );
 }

@@ -2,7 +2,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
-import { fmt, sortBySeverity } from "@/components/incidentUi";
+import { fmt, fmtDuration, sortBySeverity } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
@@ -16,8 +16,10 @@ function Row({ inc }: { inc: Incident }) {
       title={inc.name}
       meta={
         <>
-          {regionsLabel(inc.regions)} · Opened {fmt(inc.created_at)}
-          {inc.resolved_at ? ` · Resolved ${fmt(inc.resolved_at)}` : ""}
+          {regionsLabel(inc.regions)} ·{" "}
+          {inc.resolved_at
+            ? `Opened ${fmt(inc.created_at)} · Resolved ${fmt(inc.resolved_at)}`
+            : `open ${fmtDuration(inc.created_at, new Date().toISOString())}`}
         </>
       }
       aside={

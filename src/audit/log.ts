@@ -68,6 +68,40 @@ export interface AuditView {
   target_id: string | null;
   detail: Record<string, unknown> | null;
   source: string;
+  /** Human title of the target (feature request title, maintenance title, token name…), when it still exists. */
+  target_label: string | null;
+}
+
+// Which table holds the human title for each kind of audit target (#217).
+const LABEL_SOURCES: Record<string, { table: string; column: string }> = {
+  incident: { table: "incidents", column: "name" },
+  feature_request: { table: "feature_requests", column: "title" },
+  maintenance: { table: "maintenance_windows", column: "title" },
+  mcp_agent: { table: "mcp_agent_tokens", column: "agent_name" },
+  alert: { table: "oncall_alerts", column: "title" },
+};
+
+async function resolveLabels(db: D1Db, rows: AuditRow[]): Promise<Map<string, string>> {
+  const byType = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!r.target_type || !r.target_id || !LABEL_SOURCES[r.target_type]) continue;
+    (byType.get(r.target_type) ?? byType.set(r.target_type, new Set()).get(r.target_type)!).add(r.target_id);
+  }
+  const out = new Map<string, string>();
+  for (const [type, idSet] of byType) {
+    const { table, column } = LABEL_SOURCES[type];
+    const ids = [...idSet];
+    // D1 caps bound parameters per statement, so look titles up in chunks.
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const found = await db.all<{ id: string; label: string }>(
+        `SELECT id, ${column} AS label FROM ${table} WHERE id IN (${chunk.map(() => "?").join(",")})`,
+        chunk,
+      );
+      for (const f of found) out.set(`${type}:${f.id}`, f.label);
+    }
+  }
+  return out;
 }
 
 /** Newest-first audit entries, optionally scoped to one target. */
@@ -83,9 +117,11 @@ export async function listAudit(
         [opts.targetId, limit],
       )
     : await db.all<AuditRow>("SELECT * FROM audit_log ORDER BY at DESC, rowid DESC LIMIT ?", [limit]);
+  const labels = await resolveLabels(db, rows);
   return rows.map((r) => ({
     ...r,
     detail: r.detail ? (JSON.parse(r.detail) as Record<string, unknown>) : null,
+    target_label: r.target_type && r.target_id ? (labels.get(`${r.target_type}:${r.target_id}`) ?? null) : null,
   }));
 }
 

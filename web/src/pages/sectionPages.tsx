@@ -1,7 +1,11 @@
 import { OnCallSection } from "@/components/OnCallSection";
 import { FollowUpsSection } from "@/components/FollowUpsSection";
 import { InsightsSection } from "@/components/InsightsSection";
-import { ReportPanel } from "@/components/ReportPanel";
+import { useState } from "react";
+import { ReportPanel, PERIODS } from "@/components/ReportPanel";
+import { Select } from "@/components/ui/form";
+import { buttonVariants } from "@/components/ui/button";
+import { reportCsvUrl } from "@/lib/api";
 import { TeamsSection } from "@/components/TeamsSection";
 import { MaintenanceSection } from "@/components/MaintenanceSection";
 import { AuditSection } from "@/components/AuditSection";
@@ -40,14 +44,30 @@ export function FollowUpsPage() {
 }
 
 export function InsightsPage() {
+  // One period for the whole page: the headline numbers and the trends read the same window.
+  const [period, setPeriod] = useState("30d");
   return (
     <div>
       <PageHeader
         title="Insights"
         description="How many incidents we’ve had and how quickly we handled them."
+        actions={
+          <>
+            <Select className="h-8 w-auto" value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Period">
+              {PERIODS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </Select>
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={reportCsvUrl(period)}>
+              Export CSV
+            </a>
+          </>
+        }
       />
-      <ReportPanel />
-      <InsightsSection />
+      <ReportPanel period={period} />
+      <InsightsSection period={period} />
     </div>
   );
 }

@@ -85,4 +85,17 @@ describe("audit log", () => {
     expect(Array.isArray(body.entries)).toBe(true);
     expect(body.entries.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("listAudit resolves a human title for targets that still exist, null otherwise", async () => {
+    await env.DB.prepare("INSERT INTO feature_requests (id, title, created_by) VALUES ('fr_t1', 'Dark mode', 'U1')").run();
+    await recordAudit(env as any, { actor: "web:U1", action: "feature_request.create", target_type: "feature_request", target_id: "fr_t1" });
+    await recordAudit(env as any, { actor: "web:U1", action: "feature_request.delete", target_type: "feature_request", target_id: "fr_gone" });
+    try {
+      const rows = await listAudit(env as any);
+      expect(rows.find((r) => r.target_id === "fr_t1")?.target_label).toBe("Dark mode");
+      expect(rows.find((r) => r.target_id === "fr_gone")?.target_label).toBeNull();
+    } finally {
+      await env.DB.prepare("DELETE FROM feature_requests WHERE id = 'fr_t1'").run();
+    }
+  });
 });
