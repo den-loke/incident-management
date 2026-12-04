@@ -31,6 +31,9 @@ function buildSlack(env: Env): SlackClient {
   return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
 }
 
+/** Nudges per quiet spell before we stop; each gap doubles (1x, 2x, 4x, 8x threshold). #267 */
+export const MAX_REMINDERS = 5;
+
 /** Per-severity staleness threshold in minutes. Hard-coded (Den, 2026-09-08). */
 export const REMINDER_THRESHOLD_MIN: Record<IncidentSeverity, number> = {
   sev1: 15,
@@ -63,6 +66,7 @@ interface OpenIncidentRow {
   last_updated_at: string | null;
   created_at: string;
   last_reminded_at: string | null;
+  reminder_count: number;
   channel: string | null;
   lead: string | null; // Customer Support Lead if assigned, else Engineering Lead
   csl: string | null;
@@ -121,7 +125,7 @@ export async function sweepStakeholderReminders(
   // Prefer the Customer Support Lead (owns comms); fall back to Engineering Lead.
   const rows = await db.all<OpenIncidentRow>(
     `SELECT i.id, i.severity, i.status,
-            i.last_updated_at, i.created_at, i.last_reminded_at,
+            i.last_updated_at, i.created_at, i.last_reminded_at, i.reminder_count,
             ic.channel AS channel,
             COALESCE(csl.slack_user_id, el.slack_user_id) AS lead,
             csl.slack_user_id AS csl, el.slack_user_id AS el,
@@ -143,10 +147,23 @@ export async function sweepStakeholderReminders(
   for (const inc of rows) {
     if (!inc.channel) continue; // nowhere to post (web-declared, no Slack channel)
     const threshold = thresholdMs(env, inc.severity);
-    // Don't re-nudge within a threshold window of the previous reminder.
-    if (inc.last_reminded_at && nowMs - new Date(inc.last_reminded_at).getTime() < threshold) {
+    // An update (or other activity) since the last nudge starts a fresh spell.
+    let count = inc.reminder_count ?? 0;
+    if (
+      count > 0 &&
+      inc.last_reminded_at &&
+      inc.last_updated_at &&
+      new Date(inc.last_updated_at).getTime() > new Date(inc.last_reminded_at).getTime()
+    ) {
+      count = 0;
+      await db.run("UPDATE incidents SET reminder_count = 0 WHERE id = ?", [inc.id]);
+    }
+    if (count >= MAX_REMINDERS) continue; // gone quiet on purpose; an update re-arms it
+    // Back off: wait threshold * 2^count since the previous reminder.
+    if (inc.last_reminded_at && nowMs - new Date(inc.last_reminded_at).getTime() < threshold * 2 ** count) {
       continue;
     }
+    const tail = count === 0 ? "" : ` (reminder ${count + 1} of ${MAX_REMINDERS}${count + 1 === MAX_REMINDERS ? ", the last one until someone posts an update" : ""})`;
 
     let text: string;
     let action: string;
@@ -161,7 +178,7 @@ export async function sweepStakeholderReminders(
         `:hourglass_flowing_sand: ${who} — resolve requested by ${mentionOf(inc.resolve_requested_by)} ` +
         `${elapsedLabel(env, sinceRequest)} ago and still waiting for a second person ` +
         `(${thresholdLabel(inc.severity, threshold)}). ` +
-        `Click Confirm resolve or Cancel on the request so the incident doesn't stay open.`;
+        `Click Confirm resolve or Cancel on the request so the incident doesn't stay open.${tail}`;
       action = "incident.resolve_pending_reminder";
     } else {
       // Clock since last activity: last update, else creation.
@@ -171,13 +188,13 @@ export async function sweepStakeholderReminders(
       text =
         `:hourglass_flowing_sand: ${who} — no update on this incident for ${elapsedLabel(env, sinceUpdate)} ` +
         `(${thresholdLabel(inc.severity, threshold)}). ` +
-        `Post an update for stakeholders — even "no change, still investigating" resets the clock.`;
+        `Post an update for stakeholders — even "no change, still investigating" resets the clock.${tail}`;
       action = "incident.stakeholder_reminder";
     }
 
     try {
       await buildSlack(env).postMessage(inc.channel, text);
-      await db.run("UPDATE incidents SET last_reminded_at = ? WHERE id = ?", [nowIso, inc.id]);
+      await db.run("UPDATE incidents SET last_reminded_at = ?, reminder_count = ? WHERE id = ?", [nowIso, count + 1, inc.id]);
       await auditSystem(env, "reminders", action, { type: "incident", id: inc.id });
       reminded++;
     } catch {
