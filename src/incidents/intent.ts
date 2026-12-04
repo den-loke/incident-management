@@ -173,6 +173,14 @@ export function explicitUpdateBody(raw: string): string | undefined {
   return m ? m[1] : undefined;
 }
 
+/**
+ * An "update:" instruction with nothing after the colon ("@bot update:"). It is
+ * not a request to post anything, and must not become a content-free update (#237).
+ */
+export function isEmptyUpdateInstruction(raw: string): boolean {
+  return /^(?:please\s+)?(?:post\s+)?(?:an?\s+)?(?:incident\s+)?update\s*:\s*$/i.test(stripMention(raw));
+}
+
 /** Real OpenAI-backed classifier (JSON mode). Falls back to rules on any error. */
 export class OpenAiIntentClassifier implements IntentClassifier {
   constructor(
