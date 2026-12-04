@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { IncidentBadge } from "@/components/StatusBadge";
-import { IncidentActions } from "@/components/IncidentActions";
+import { IncidentActions, PendingResolveBanner } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
@@ -353,8 +353,16 @@ export function IncidentDetailPage({
   onChange: () => void;
 }) {
   const incident = data.incidents.find((i) => i.id === id);
+  const open = incident ? incident.status !== "resolved" : false;
+  const pending = incident?.pending_resolution
+    ? { requested_by: incident.pending_resolution.requested_by, note: incident.pending_resolution.note }
+    : null;
   return (
-    <div className="space-y-4">
+    // Extra bottom padding on phones so the pinned action bar never covers content (#211).
+    <div className={`space-y-4 ${open ? "max-sm:pb-20" : ""}`}>
+      {incident && open && pending ? (
+        <PendingResolveBanner incidentId={incident.id} pending={pending} onDone={onChange} names={data.user_names} />
+      ) : null}
       <Link to="/incidents" className="text-sm text-muted-foreground hover:text-foreground">
         ← All incidents
       </Link>
@@ -374,39 +382,30 @@ export function IncidentDetailPage({
             </div>
           </div>
 
+          {open ? (
+            <IncidentActions
+              incidentId={incident.id}
+              severity={incident.severity}
+              routingPath={incident.routing_path}
+              pending={pending}
+              onDone={onChange}
+              pinOnPhone
+            />
+          ) : null}
+
           {/* Two-column: timeline (main) + properties rail (side). */}
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-4">
               <ActivityTimeline incident={incident} names={data.user_names} />
               <ConversationBlock incident={incident} names={data.user_names} />
-              {incident.status !== "resolved" ? (
-                <Card>
-                  <CardContent className="pt-6">
-                    <IncidentActions
-                      incidentId={incident.id}
-                      severity={incident.severity}
-                      routingPath={incident.routing_path}
-                      pending={
-                        incident.pending_resolution
-                          ? {
-                              requested_by: incident.pending_resolution.requested_by,
-                              note: incident.pending_resolution.note,
-                            }
-                          : null
-                      }
-                      onDone={onChange}
-                      names={data.user_names}
-                    />
-                  </CardContent>
-                </Card>
-              ) : (
+              {incident.status === "resolved" ? (
                 <Card>
                   <CardContent className="pt-6">
                     <PostIncidentFlowSection incidentId={incident.id} />
                     <PostmortemSection incidentId={incident.id} timeline={incident.updates} />
                   </CardContent>
                 </Card>
-              )}
+              ) : null}
             </div>
             <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} />
           </div>

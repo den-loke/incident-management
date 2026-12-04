@@ -185,7 +185,7 @@ export function IncidentCard({
                     : null
                 }
                 onDone={onChange}
-                names={names}
+                names={names ?? {}}
               />
             </div>
           )}
