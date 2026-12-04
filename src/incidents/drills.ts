@@ -103,7 +103,7 @@ export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string
       env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id),
       // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
       // row and history; only the link to the drill goes, or the FK blocks the delete.
-      env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL WHERE incident_id = ?").bind(id),
+      env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL, attached_by = NULL WHERE incident_id = ?").bind(id),
       ...CHILD_TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE incident_id = ?`).bind(id)),
       env.DB.prepare("DELETE FROM incidents WHERE id = ? AND is_drill = 1").bind(id),
     ];

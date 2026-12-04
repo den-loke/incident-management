@@ -222,6 +222,8 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   - **Notifiers** — Slack always on; **Twilio SMS/voice** optional behind a `Notifier`
     abstraction (config-gated), with SMS `Y`/voice press-1 phone ack.
   - **Alert → incident bridge** — Create-incident button (Slack + web) + `/incident escalate`.
+  - **Attach an alert to an open incident** (#227) — "Add to open incident" on the alert
+    page; the alert stops paging and its re-fires and recovery are noted in that incident.
   - **Web On-call section** — who's on now/next, rotation, open alerts with escalation
     trail, and Ack / Create-incident / Override buttons.
 

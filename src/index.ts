@@ -509,6 +509,34 @@ export default {
       return known ? json({ error: "promotion_in_progress" }, 409) : json({ error: "not_found" }, 404);
     }
 
+    // Attach an open alert to an incident that is already open (#227).
+    const attachMatch = url.pathname.match(/^\/api\/oncall\/alerts\/([^/]+)\/attach$/);
+    if (request.method === "POST" && attachMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const alertId = decodeURIComponent(attachMatch[1]);
+      const body = (await request.json().catch(() => null)) as { incident_id?: unknown } | null;
+      const incidentId = typeof body?.incident_id === "string" ? body.incident_id.trim() : "";
+      if (!incidentId || incidentId.length > 64) return json({ error: "incident_id_required" }, 400);
+      const { attachAlertToIncident, attachRefusalText } = await import("./oncall/attach");
+      const out = await attachAlertToIncident(env, alertId, incidentId, `web:${session.user_id}`);
+      if (out.result === "attached") {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "alert.attach",
+          target_type: "alert",
+          target_id: alertId,
+          detail: { incident_id: incidentId },
+        });
+        return json({ incidentId: out.incidentId });
+      }
+      const notFound = out.reason === "alert_not_found" || out.reason === "incident_not_found";
+      return json(
+        { error: out.reason, message: attachRefusalText(out.reason, out.incidentId), incident_id: out.incidentId ?? null },
+        notFound ? 404 : 409,
+      );
+    }
+
     // --- On-call roster (engineering) management, session-gated. Rotation order
     // = responders' sort_order; changes regenerate future base shifts. ---
     if (request.method === "POST" && url.pathname === "/api/oncall/responders/sync") {
