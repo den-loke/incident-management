@@ -12,7 +12,7 @@ import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
-import { CONFIRM_RESOLVE_ACTION, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
+import { CANCEL_RESOLVE_ACTION, CONFIRM_RESOLVE_ACTION, cancelResolveRequest, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
 import { buildDeclareSlack } from "../incidents/commands";
 import {
   CONFIRM_RESOLVE_REQUEST_ACTION,
@@ -35,7 +35,8 @@ import {
   submitControlModal,
 } from "../incidents/controls";
 import { PM_KEEP_DRAFT_ACTION, PM_PUBLISH_ACTION } from "../postmortem/suggest";
-import { applyPublishButton } from "../incidents/suggestions";
+import { applySuggestionButton } from "../incidents/suggestions";
+import { SP_PUBLISH_ACTION, SP_SKIP_ACTION } from "../status/statuspageGate";
 
 interface BlockActionsPayload {
   type?: string;
@@ -233,7 +234,26 @@ async function applyBlockActions(
   if (action.action_id === PM_PUBLISH_ACTION || action.action_id === PM_KEEP_DRAFT_ACTION) {
     const ts = payload.container?.message_ts ?? payload.message?.ts;
     if (!ts) return;
-    await applyPublishButton(env, channelId, ts, action.action_id === PM_PUBLISH_ACTION, userId);
+    await applySuggestionButton(env, channelId, ts, "publish_postmortem", action.action_id === PM_PUBLISH_ACTION, userId);
+    return;
+  }
+
+  // Statuspage proposal: Publish to Statuspage / Skip (the customer-facing gate).
+  if (action.action_id === SP_PUBLISH_ACTION || action.action_id === SP_SKIP_ACTION) {
+    const ts = payload.container?.message_ts ?? payload.message?.ts;
+    if (!ts) return;
+    await applySuggestionButton(env, channelId, ts, "statuspage_update", action.action_id === SP_PUBLISH_ACTION, userId);
+    return;
+  }
+
+  // Joint sign-off: cancel the pending resolve request (anyone, as ❌ was).
+  if (action.action_id === CANCEL_RESOLVE_ACTION) {
+    const cancelled = await cancelResolveRequest(env, row.incident_id, { by: userId });
+    await auditSlack(env, userId, "incident.resolve.cancel", { type: "incident", id: row.incident_id }, {
+      ok: cancelled,
+      via: "button",
+    });
+    if (!cancelled) await explainConfirmRefusal(env, channelId, userId, { ok: false, reason: "no_request" });
     return;
   }
 

@@ -9,9 +9,12 @@
 //      severity is at or above STATUSPAGE_MIN_SEVERITY, the bot posts the
 //      proposed customer update, mentions the Customer Support Lead if claimed,
 //      and tracks it as an `statuspage_update` suggestion.
-//   3. 👍/✅ on that message (dispatchAccept in incidents/suggestions.ts) calls
-//      publishStatuspageUpdate, which creates or updates the Statuspage incident.
-//      ❌ skips it. A newer proposal supersedes an older pending one.
+//   3. The Publish button on that message (dispatchAccept in
+//      incidents/suggestions.ts) calls publishStatuspageUpdate, which creates or
+//      updates the Statuspage incident. Skip leaves customers untouched. A newer
+//      proposal supersedes an older pending one. Once decided (or superseded)
+//      the prompt is rewritten without its buttons. Proposals posted before the
+//      buttons existed still take 👍/❌ reactions.
 //
 // Anyone may approve: invariant 5 says never hard-require an unclaimed role, so
 // the Support Lead is prompted but isn't the only possible approver.
@@ -29,6 +32,10 @@ import {
 } from "./types";
 
 export const DEFAULT_MIN_SEVERITY: IncidentSeverity = "sev2";
+
+/** Button action_ids on the proposal (handled in slack/interactivity.ts). */
+export const SP_PUBLISH_ACTION = "sp_publish";
+export const SP_SKIP_ACTION = "sp_skip";
 
 let optsOverride: StatuspageOptions | undefined;
 /** Test hook: route the sink's HTTP calls to a fake Statuspage. */
@@ -89,27 +96,97 @@ export async function proposeStatuspageUpdate(
     "SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'customer_support_lead'",
     [incidentId],
   );
-  const who = csl ? `<@${csl.slack_user_id}>, approve` : "Approve";
+  const who = csl ? `<@${csl.slack_user_id}>, publish` : "Publish";
 
-  // Only the newest proposal is live: an older pending one is superseded.
+  // Only the newest proposal is live: an older pending one is superseded, and
+  // its prompt loses its buttons so nobody approves stale text.
+  const older = await db.all<{ channel: string; ts: string; payload: string | null }>(
+    "SELECT channel, ts, payload FROM incident_suggestions WHERE incident_id = ? AND kind = 'statuspage_update' AND status = 'pending'",
+    [incidentId],
+  );
   await db.run(
     "UPDATE incident_suggestions SET status = 'rejected', decided_by = 'system:superseded', decided_at = ? WHERE incident_id = ? AND kind = 'statuspage_update' AND status = 'pending'",
     [new Date().toISOString(), incidentId],
   );
-
-  const ts = await slack.postMessage(
-    ch.channel,
-    `:loudspeaker: *Customer update for Statuspage* (${SEVERITY_LABEL[sev]}, status *${payload.status}*):\n${quote(payload.body)}\n${who} with :+1: to publish it to customers, or :x: to skip.`,
-  );
-  const { recordSuggestion } = await import("../incidents/suggestions");
-  await recordSuggestion(env, { incidentId, channel: ch.channel, ts, kind: "statuspage_update", payload });
-  try {
-    await slack.addReaction(ch.channel, ts, "+1");
-    await slack.addReaction(ch.channel, ts, "x");
-  } catch {
-    /* non-fatal: reacting by hand still works */
+  for (const o of older) {
+    await settleStatuspagePrompt(slack, { channel: o.channel, ts: o.ts }, parseProposal(o.payload), "superseded");
   }
+
+  const text = `${proposalText(sev, payload)}\n${who} this to customers, or skip it?`;
+  const ts = await slack.postBlocks(ch.channel, text, [
+    { type: "section", text: { type: "mrkdwn", text } },
+    {
+      type: "actions",
+      block_id: "sp_publish_prompt",
+      elements: [
+        {
+          type: "button",
+          action_id: SP_PUBLISH_ACTION,
+          style: "primary",
+          text: { type: "plain_text", text: "Publish to Statuspage" },
+          value: incidentId,
+        },
+        {
+          type: "button",
+          action_id: SP_SKIP_ACTION,
+          text: { type: "plain_text", text: "Skip" },
+          value: incidentId,
+        },
+      ],
+    },
+  ]);
+  const { recordSuggestion } = await import("../incidents/suggestions");
+  await recordSuggestion(env, { incidentId, channel: ch.channel, ts, kind: "statuspage_update", payload: { ...payload, ui: "buttons" } });
   return { posted: true, ts };
+}
+
+function proposalText(sev: IncidentSeverity | null, payload: Partial<StatuspagePayload>): string {
+  const label = sev ? `${SEVERITY_LABEL[sev]}, ` : "";
+  return `:loudspeaker: *Customer update for Statuspage* (${label}status *${payload.status ?? "?"}*):\n${quote(payload.body ?? "")}`;
+}
+
+function parseProposal(raw: string | null): Partial<StatuspagePayload> {
+  try {
+    return raw ? (JSON.parse(raw) as Partial<StatuspagePayload>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Rewrite a proposal once it is decided or superseded: the text stays for the
+ * record, the buttons go. Best-effort: the decision stands if Slack can't be edited.
+ */
+export async function settleStatuspagePrompt(
+  slack: SlackClient,
+  where: { channel: string; ts: string },
+  payload: Partial<StatuspagePayload>,
+  outcome: "approved" | "skipped" | "superseded",
+  userId?: string,
+  opts: { clearSeededReactions?: boolean } = {},
+): Promise<void> {
+  const who = userId ? `<@${userId.replace(/^web:/, "")}>` : "someone";
+  const tail =
+    outcome === "approved"
+      ? `:white_check_mark: Approved for customers by ${who}.`
+      : outcome === "skipped"
+        ? `:no_entry_sign: Skipped by ${who}. Not sent to customers.`
+        : "_Superseded by a newer update. Not sent to customers._";
+  const text = `${proposalText(null, payload)}\n${tail}`;
+  try {
+    await slack.updateMessage(where.channel, where.ts, text, [{ type: "section", text: { type: "mrkdwn", text } }]);
+  } catch {
+    /* non-fatal */
+  }
+  if (opts.clearSeededReactions && slack.removeReaction) {
+    for (const emoji of ["+1", "x"]) {
+      try {
+        await slack.removeReaction(where.channel, where.ts, emoji);
+      } catch {
+        /* non-fatal */
+      }
+    }
+  }
 }
 
 /** Publish an approved update to Statuspage, then say so in the channel. */

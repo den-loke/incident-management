@@ -1,4 +1,5 @@
-import { env } from "cloudflare:test";
+import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   __setIncidentClientOverrides,
@@ -24,6 +25,34 @@ async function channelOf(incidentId: string): Promise<string> {
     [incidentId],
   );
   return row?.channel ?? "";
+}
+
+/** A signed block_actions click through the real interactivity endpoint. */
+async function click(user: string, channel: string, messageTs: string, action_id: string) {
+  const payload = {
+    type: "block_actions",
+    user: { id: user },
+    channel: { id: channel },
+    container: { type: "message", message_ts: messageTs, channel_id: channel },
+    actions: [{ action_id, value: "x" }],
+  };
+  const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+  const t = String(Math.floor(Date.now() / 1000));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.SLACK_SIGNING_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`v0:${t}:${raw}`));
+  const sig = `v0=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  const ctx = createExecutionContext();
+  const res = await handleSlackInteractivity(
+    new Request("https://example.com/slack/interactivity", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": t, "X-Slack-Signature": sig },
+      body: raw,
+    }),
+    env as any,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
 }
 
 describe("joint sign-off resolve", () => {
@@ -136,7 +165,20 @@ describe("joint sign-off resolve", () => {
     return row?.status;
   }
 
-  it("a ❌ on the request cancels it, and its Confirm button can no longer resolve", async () => {
+  it("the request card has Confirm and Cancel buttons and no seeded reactions", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Buttons only card");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0MANAGER");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    const actions = (reqMsg.blocks as any[]).find((b) => b.type === "actions");
+    expect(actions.elements.map((e: any) => e.action_id)).toEqual(["confirm_resolve", "cancel_resolve"]);
+    expect(slack.reactions.filter((r) => r.ts === reqMsg.ts)).toHaveLength(0);
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("Cancel on the request cancels it, and its Confirm button can no longer resolve", async () => {
     const slack = new FakeSlackClient(false);
     __setJointResolveSlackClient(() => slack);
     const id = await declare("Rejected resolve request");
@@ -144,8 +186,8 @@ describe("joint sign-off resolve", () => {
     await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
     const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
 
-    const out = await applyReaction(env as any, ch, reqMsg.ts, "x", "U0SUPPORT");
-    expect(out).toEqual({ result: "rejected", kind: "confirm_resolve" });
+    const res = await click("U0SUPPORT", ch, reqMsg.ts, "cancel_resolve");
+    expect(res.status).toBe(200);
     expect(await getResolutionRequest(env as any, id)).toBeNull();
 
     // The card loses its button and says who rejected it.
@@ -153,7 +195,8 @@ describe("joint sign-off resolve", () => {
     const blocks = JSON.stringify(upd?.blocks);
     expect(blocks).not.toContain("confirm_resolve");
     expect(blocks).toContain("cancelled");
-    expect(blocks).toContain("rejected by <@U0SUPPORT>");
+    expect(blocks).toContain("by <@U0SUPPORT>");
+    expect(blocks).not.toContain("cancel_resolve");
 
     // A later click on the stale Confirm button does nothing.
     expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: false, reason: "no_request" });
@@ -177,7 +220,7 @@ describe("joint sign-off resolve", () => {
     // Neither the button nor a late ✅ on the old card resolves it.
     expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: false, reason: "no_request" });
     const late = await applyReaction(env as any, ch, reqMsg.ts, "white_check_mark", "U0SUPPORT");
-    expect(late).toEqual({ result: "ignored", reason: "not_a_suggestion" });
+    expect(late.result).toBe("ignored");
     expect(await statusOf(id)).toBe("investigating");
 
     // A fresh request after that works normally.

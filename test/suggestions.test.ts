@@ -44,6 +44,13 @@ async function clean() {
   created.length = 0;
 }
 
+/** Make the confirm-resolve card look like one from before the buttons (reactions work). */
+async function legacy(incidentId: string) {
+  await env.DB.prepare(
+    "UPDATE incident_suggestions SET payload = '{\"requestedBy\":\"U_requester\"}' WHERE incident_id = ? AND kind = 'confirm_resolve'",
+  ).bind(incidentId).run();
+}
+
 describe("emoji accept/reject on suggestions", () => {
   beforeEach(async () => {
     __setIncidentClientOverrides({
@@ -96,6 +103,7 @@ describe("emoji accept/reject on suggestions", () => {
     const channel = await channelOf(incidentId);
 
     await requestResolve(env as any, incidentId, channel, "U_requester", "wrapping up");
+    await legacy(incidentId);
     const sug = await env.DB.prepare(
       "SELECT ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'",
     ).bind(incidentId).first<{ ts: string }>();
@@ -118,6 +126,7 @@ describe("emoji accept/reject on suggestions", () => {
     const channel = await channelOf(incidentId);
 
     await requestResolve(env as any, incidentId, channel, "U_requester", "done");
+    await legacy(incidentId);
     const sug = await env.DB.prepare(
       "SELECT ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'",
     ).bind(incidentId).first<{ ts: string }>();
@@ -138,6 +147,7 @@ describe("emoji accept/reject on suggestions", () => {
     const channel = await channelOf(incidentId);
 
     await requestResolve(env as any, incidentId, channel, "U_requester");
+    await legacy(incidentId);
     const sug = await env.DB.prepare(
       "SELECT ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'",
     ).bind(incidentId).first<{ ts: string }>();
@@ -151,5 +161,19 @@ describe("emoji accept/reject on suggestions", () => {
       "SELECT status FROM incident_suggestions WHERE incident_id = ?",
     ).bind(incidentId).first<{ status: string }>();
     expect(row?.status).toBe("rejected");
+  });
+
+  it("reactions on a button-era confirm-resolve card are ignored", async () => {
+    const { incidentId } = await declareIncident(env as any, "Stray reactions on resolve card");
+    created.push(incidentId);
+    const channel = await channelOf(incidentId);
+    await requestResolve(env as any, incidentId, channel, "U_requester");
+    const sug = await env.DB.prepare(
+      "SELECT ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'",
+    ).bind(incidentId).first<{ ts: string }>();
+    for (const emoji of ["white_check_mark", "x"]) {
+      expect(await applyReaction(env as any, channel, sug!.ts, emoji, "U_other")).toEqual({ result: "ignored", reason: "buttons_only" });
+    }
+    expect(await getResolutionRequest(env as any, incidentId)).not.toBeNull();
   });
 });

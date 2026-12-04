@@ -15,6 +15,7 @@ const ACTION_LABEL: Record<string, string> = {
   "incident.severity.set": "Changed severity",
   "incident.resolve.request": "Requested resolve",
   "incident.resolve.confirm": "Confirmed resolve",
+  "incident.resolve.cancel": "Cancelled resolve request",
   "incident.role.claim": "Claimed a role",
   "incident.escalate": "Escalated to someone",
   "incident.summarize": "Asked for a summary",

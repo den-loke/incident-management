@@ -92,7 +92,7 @@ function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] 
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Escalation level ${level}. React ✅ or click Ack to acknowledge._`,
+        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Escalation level ${level}. Click Ack to acknowledge._`,
       },
     },
     {
@@ -145,12 +145,6 @@ export async function pageViaSlack(
     // advance and the timeline should show the miss. Slack is our always-on
     // channel, so a failure here is exactly what delivery status exists to surface.
     return { channel: "slack", ok: false };
-  }
-  // Seed a ✅ affordance so an emoji ack works alongside the button.
-  try {
-    await slack.addReaction(channel, ts, "white_check_mark");
-  } catch {
-    /* non-fatal */
   }
   return { channel: "slack", ok: true, provider_sid: ts };
 }
