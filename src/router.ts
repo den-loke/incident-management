@@ -67,6 +67,8 @@ interface SlackEvent {
   user?: string;
   text?: string;
   ts?: string;
+  /** Set when the message was posted inside a thread: the thread's parent ts. */
+  thread_ts?: string;
   bot_id?: string;
   app_id?: string;
   bot_profile?: { app_id?: string; user_id?: string };
@@ -271,8 +273,10 @@ export async function routeSlackEvent(
       const { stripMention } = await import("./incidents/intent");
       const question = stripMention(event.text ?? "") || "what's the status?";
       const reply = await answerMention(env, row.incident_id, question);
+      // Answers go in a thread under the question, so Q&A doesn't clutter the
+      // incident's channel timeline. Commands stay channel-visible.
       await buildRouterSlack(env)
-        .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`)
+        .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event))
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "answer" };
     }
@@ -339,6 +343,15 @@ export async function routeSlackEvent(
   };
 }
 
+/**
+ * Where a reply to a question goes: the thread the question was asked in, or a
+ * new thread under the question itself. Undefined (top-level) only when the
+ * event carries no ts, which real Slack events always do.
+ */
+export function answerThreadTs(event: Pick<SlackEvent, "ts" | "thread_ts">): string | undefined {
+  return event.thread_ts ?? event.ts;
+}
+
 /** The first incident id named in the text ("INC-43", "inc 43", "#inc-43"), normalised. */
 export function mentionedIncidentId(text: string): string | undefined {
   const m = text.match(/\binc[\s_-]?(\d+)\b/i);
@@ -402,7 +415,11 @@ async function answerAboutOtherIncident(
   const { stripMention } = await import("./incidents/intent");
   const answer = await answerMention(env, otherId, stripMention(text) || "what's the status?");
   await buildRouterSlack(env)
-    .postMessage(event.channel as string, `<@${event.user ?? "there"}> ${answer}\n_For commands on ${otherId}, use <#${target.channel}>._`)
+    .postMessage(
+      event.channel as string,
+      `<@${event.user ?? "there"}> ${answer}\n_For commands on ${otherId}, use <#${target.channel}>._`,
+      answerThreadTs(event),
+    )
     .catch(() => {});
   return { action: "answered", incidentId: otherId, channelId: event.channel, intent: "other-incident" };
 }
@@ -440,6 +457,6 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
   } else {
     reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands in the incident's own channel, or start a new one with \`/incident declare <what's wrong>\`.`;
   }
-  await buildRouterSlack(env).postMessage(channel, reply).catch(() => {});
+  await buildRouterSlack(env).postMessage(channel, reply, answerThreadTs(event)).catch(() => {});
   return { action: "answered", incidentId: target ? incidentId : undefined, channelId: channel, intent: "outside-incident" };
 }

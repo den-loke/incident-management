@@ -275,6 +275,19 @@ describe("pinned card latest update (#224)", () => {
     expect(json).toContain("…");
     expect(json).not.toContain("x".repeat(1600));
   });
+  it("shows the current summary as a small labelled note under the latest update", () => {
+    const blocks = dashboardBlocks({
+      ...base,
+      latestUpdate: { text: "4.17 is live" },
+      currentSummary: { text: "Members on app orders missed points.", at: "2026-12-04T06:20:00.000Z" },
+    }) as { type: string; elements?: { text: string }[]; text?: { text: string } }[];
+    const latest = blocks.findIndex((b) => b.text?.text?.includes("Latest update"));
+    const summary = blocks.findIndex((b) => b.type === "context" && b.elements?.[0].text.includes("*Current summary*"));
+    expect(summary).toBeGreaterThan(latest);
+    expect(blocks[summary].elements![0].text).toContain("Members on app orders missed points.");
+    expect(blocks[summary].elements![0].text).toContain("<!date^1796365200^");
+    expect(JSON.stringify(dashboardBlocks(base))).not.toContain("Current summary");
+  });
 });
 
 describe("latestUpdateParts / statusChangeNotice (#224)", () => {

@@ -230,6 +230,41 @@ describe("conversational control — router dispatch", () => {
     expect(reply!.text).toContain(incidentId);
   });
 
+  it("an answer goes in a thread under the question; a command stays top-level", async () => {
+    const { channelId } = await declareInChannel("CV threaded answer");
+    slack.posted.length = 0;
+    const q = mention(channelId, "<@U_BOT> what's going on here and how many customers are affected?", "U_MGR");
+    (q.event as { ts?: string }).ts = "1796365121.906709";
+    expect((await routeSlackEvent(q, env as any)).action).toBe("answered");
+    const answers = slack.posted.filter((p) => p.channel === channelId && p.text.startsWith("<@U_MGR>"));
+    expect(answers).toHaveLength(1);
+    expect(answers[0].threadTs).toBe("1796365121.906709");
+
+    // Asked inside an existing thread: the reply joins that thread.
+    slack.posted.length = 0;
+    const inThread = mention(channelId, "<@U_BOT> who is leading?", "U_MGR");
+    Object.assign(inThread.event as object, { ts: "1796365200.000100", thread_ts: "1796365121.906709" });
+    await routeSlackEvent(inThread, env as any);
+    expect(slack.posted.find((p) => p.channel === channelId)?.threadTs).toBe("1796365121.906709");
+
+    // A state-changing command keeps its channel-visible posts.
+    slack.posted.length = 0;
+    const cmd = mention(channelId, "<@U_BOT> set status to identified");
+    (cmd.event as { ts?: string }).ts = "1796365300.000100";
+    await routeSlackEvent(cmd, env as any);
+    const cmdPosts = slack.posted.filter((p) => p.channel === channelId);
+    expect(cmdPosts.length).toBeGreaterThan(0);
+    expect(cmdPosts.every((p) => !p.threadTs)).toBe(true);
+  });
+
+  it("answers outside an incident channel are threaded too", async () => {
+    slack.posted.length = 0;
+    const q = mention("C_RANDOM", "<@U_BOT> what incidents are open right now?", "U_SUP");
+    (q.event as { ts?: string }).ts = "1796365400.000100";
+    await routeSlackEvent(q, env as any);
+    expect(slack.posted.find((p) => p.channel === "C_RANDOM")?.threadTs).toBe("1796365400.000100");
+  });
+
   async function declareResolved(name: string) {
     const { incidentId, channelId } = await declareInChannel(name);
     await requestResolve(env as any, incidentId, channelId, "U_ENG");
