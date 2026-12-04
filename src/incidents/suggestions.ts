@@ -246,7 +246,7 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
     case "confirm_resolve": {
       // Reactor confirms the joint sign-off. confirmResolve enforces
       // confirmer != requester itself, so a self-confirm is rejected there.
-      await confirmResolve(env, sug.incident_id, userId);
+      await confirmResolve(env, sug.incident_id, userId, { cardTs: sug.ts });
       break;
     }
     case "publish_postmortem": {
@@ -310,7 +310,7 @@ async function dispatchReject(env: Env, sug: Suggestion, userId: string): Promis
   // confirm) can't resolve the incident later. Other producers keep their
   // default state (draft stays a draft, Statuspage text stays unpublished).
   if (sug.kind === "confirm_resolve") {
-    await cancelResolveRequest(env, sug.incident_id, { by: userId });
+    await cancelResolveRequest(env, sug.incident_id, { by: userId }, { cardTs: sug.ts });
   }
   if (sug.kind === "publish_postmortem") {
     await settlePublishPrompt(env, sug, "kept_draft", userId);

@@ -248,7 +248,7 @@ async function applyBlockActions(
 
   // Joint sign-off: cancel the pending resolve request (anyone, as ❌ was).
   if (action.action_id === CANCEL_RESOLVE_ACTION) {
-    const cancelled = await cancelResolveRequest(env, row.incident_id, { by: userId });
+    const cancelled = await cancelResolveRequest(env, row.incident_id, { by: userId }, { cardTs: payload.container?.message_ts ?? payload.message?.ts });
     await auditSlack(env, userId, "incident.resolve.cancel", { type: "incident", id: row.incident_id }, {
       ok: cancelled,
       via: "button",
@@ -270,7 +270,7 @@ async function applyBlockActions(
 
   // Joint sign-off: confirm resolve.
   if (action.action_id === CONFIRM_RESOLVE_ACTION) {
-    const outcome = await confirmResolve(env, row.incident_id, userId);
+    const outcome = await confirmResolve(env, row.incident_id, userId, { cardTs: payload.container?.message_ts ?? payload.message?.ts });
     await auditSlack(env, userId, "incident.resolve.confirm", { type: "incident", id: row.incident_id }, {
       ok: outcome.ok,
       reason: outcome.ok ? null : outcome.reason,

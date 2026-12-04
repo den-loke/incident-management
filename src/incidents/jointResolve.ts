@@ -93,17 +93,38 @@ export async function requestResolve(
   note?: string,
 ): Promise<ResolutionRequest | null> {
   if (await isIncidentResolved(env, incidentId)) return null;
-  const db = new D1Db(env.DB);
-  await db.run(
+  // Atomic: only a missing or already-confirmed row is (re)written. If a
+  // pending request is there, nothing changes and we know a request is open, so
+  // a double click cannot post a second card (#233).
+  const inserted = await env.DB.prepare(
     `INSERT INTO incident_resolution_requests (incident_id, requested_by, note)
        VALUES (?, ?, ?)
      ON CONFLICT(incident_id) DO UPDATE SET
        requested_by = excluded.requested_by,
        requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
        note = excluded.note,
-       confirmed_by = NULL, confirmed_at = NULL`,
-    [incidentId, requestedBy, note ?? null],
-  );
+       confirmed_by = NULL, confirmed_at = NULL
+     WHERE incident_resolution_requests.confirmed_at IS NOT NULL`,
+  )
+    .bind(incidentId, requestedBy, note ?? null)
+    .run();
+  if (!inserted.meta?.changes) {
+    const open = await getResolutionRequest(env, incidentId);
+    // The same person repeating the same request (double click, retry): one card.
+    if (open && open.requested_by === requestedBy && (open.note ?? null) === (note ?? null)) return open;
+    // A different request replaces the open one. Close the old card so only one
+    // live card is left, and it is the current request's.
+    const replaced = await env.DB.prepare(
+      `UPDATE incident_resolution_requests SET requested_by = ?, note = ?,
+         requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), confirmed_by = NULL, confirmed_at = NULL
+       WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?`,
+    )
+      .bind(requestedBy, note ?? null, incidentId, open?.requested_at ?? "")
+      .run();
+    if (!replaced.meta?.changes) return getResolutionRequest(env, incidentId);
+    if (open) await closeSupersededCard(env, incidentId, open);
+  }
+  const current = await getResolutionRequest(env, incidentId);
   try {
     const slack = buildSlack(env);
     const ts = await slack.postBlocks(
@@ -118,7 +139,7 @@ export async function requestResolve(
       channel: channelId,
       ts,
       kind: "confirm_resolve",
-      payload: { requestedBy, ui: "buttons" },
+      payload: { requestedBy, ui: "buttons", requestedAt: current?.requested_at },
     });
   } catch {
     /* non-fatal */
@@ -128,7 +149,50 @@ export async function requestResolve(
 
 export type ConfirmOutcome =
   | { ok: true }
-  | { ok: false; reason: "no_request" | "same_person" };
+  | { ok: false; reason: "no_request" | "same_person" | "stale_card" };
+
+/**
+ * True when the card with this ts belongs to a DIFFERENT request than the one
+ * now open (an older card that was left behind). Cards from before requests
+ * were stamped (no requestedAt) are treated as current.
+ */
+async function isStaleCard(env: Env, incidentId: string, cardTs: string | undefined, req: ResolutionRequest): Promise<boolean> {
+  if (!cardTs) return false;
+  const row = await new D1Db(env.DB).get<{ payload: string | null }>(
+    "SELECT payload FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve' AND ts = ?",
+    [incidentId, cardTs],
+  );
+  if (!row?.payload) return false;
+  try {
+    const at = (JSON.parse(row.payload) as { requestedAt?: string }).requestedAt;
+    return !!at && at !== req.requested_at;
+  } catch {
+    return false;
+  }
+}
+
+/** Rewrite the card of a request that a newer request replaced, so it has no live buttons. */
+async function closeSupersededCard(env: Env, incidentId: string, old: ResolutionRequest): Promise<void> {
+  try {
+    const db = new D1Db(env.DB);
+    const cards = await db.all<{ channel: string; ts: string }>(
+      "SELECT channel, ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve' AND status = 'pending'",
+      [incidentId],
+    );
+    for (const c of cards) {
+      await db.run("UPDATE incident_suggestions SET status = 'rejected', decided_by = 'system', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel = ? AND ts = ?", [c.channel, c.ts]);
+      const why = "replaced by a newer request";
+      await buildSlack(env).updateMessage(
+        c.channel,
+        c.ts,
+        `Resolve request replaced. Requested by ${mentionOf(old.requested_by)}.`,
+        cancelledResolveBlocks(old, why),
+      );
+    }
+  } catch {
+    /* non-fatal */
+  }
+}
 
 /**
  * Confirm resolution. Must be a DIFFERENT person than the requester (two-person
@@ -138,9 +202,13 @@ export async function confirmResolve(
   env: Env,
   incidentId: string,
   confirmedBy: string,
+  opts: { cardTs?: string } = {},
 ): Promise<ConfirmOutcome> {
   const req = await getResolutionRequest(env, incidentId);
   if (!req) return { ok: false, reason: "no_request" };
+  // Confirming from a card that is not the current request's would sign off
+  // something the confirmer never saw (#233).
+  if (await isStaleCard(env, incidentId, opts.cardTs, req)) return { ok: false, reason: "stale_card" };
   // Same person across surfaces too: a Slack request (U123) confirmed from the
   // web (web:U123) is still one person.
   if (personOf(req.requested_by) === personOf(confirmedBy)) {
@@ -257,9 +325,11 @@ export async function cancelResolveRequest(
   env: Env,
   incidentId: string,
   reason: { by: string } | { status: string },
+  opts: { cardTs?: string } = {},
 ): Promise<boolean> {
   const req = await getResolutionRequest(env, incidentId);
   if (!req) return false;
+  if (await isStaleCard(env, incidentId, opts.cardTs, req)) return false;
   // Only the pending request we read is removed; a confirm that won the race
   // (confirmed_at set) or a newer request (different requested_at) stays.
   const removed = await env.DB.prepare(
@@ -326,7 +396,9 @@ export async function explainConfirmRefusal(
   const text =
     outcome.reason === "same_person"
       ? "You requested this resolve, so someone else needs to confirm it (two-person sign-off)."
-      : "There's no open resolve request for this incident (it may have been cancelled). Request a new resolve if it's fixed.";
+      : outcome.reason === "stale_card"
+        ? "That request is no longer open. Use the latest resolve request, or request a new one."
+        : "There's no open resolve request for this incident (it may have been cancelled). Request a new resolve if it's fixed.";
   try {
     await buildSlack(env).postEphemeral(channelId, userId, text);
   } catch {
