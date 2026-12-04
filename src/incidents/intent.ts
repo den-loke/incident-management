@@ -279,7 +279,7 @@ export async function applyIntent(
     case "status": {
       if (!intent.status) return { applied: "unknown" };
       const note = intent.text?.trim() || `Status set to *${intent.status}* by <@${userId}>.`;
-      if (!(await postIncidentUpdate(env, incidentId, note, intent.status))) return refuse();
+      if (!(await postIncidentUpdate(env, incidentId, note, intent.status, { by: `<@${userId}>` }))) return refuse();
       return { applied: "status" };
     }
     case "severity": {

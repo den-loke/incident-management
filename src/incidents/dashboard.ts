@@ -74,6 +74,27 @@ export interface DashboardState {
   appBaseUrl?: string;
   /** Affected regions; [] or omitted = all regions. */
   regions?: RegionId[];
+  /** The latest human-written update (#224): text, author mrkdwn, ISO time. */
+  latestUpdate?: { text: string; by?: string; at?: string };
+}
+
+/** Card text limit for the latest update (a section allows 3000 chars). */
+const LATEST_UPDATE_MAX = 1500;
+
+/** "<!date^…>" so each reader sees the time in their own time zone. */
+function slackDate(iso: string): string {
+  const secs = Math.floor(Date.parse(iso) / 1000);
+  if (!Number.isFinite(secs)) return iso;
+  return `<!date^${secs}^{date_short_pretty} at {time}|${iso}>`;
+}
+
+function latestUpdateBlocks(u: DashboardState["latestUpdate"]): unknown[] {
+  if (!u?.text) return [];
+  const text = u.text.length > LATEST_UPDATE_MAX ? `${u.text.slice(0, LATEST_UPDATE_MAX - 1)}…` : u.text;
+  const meta = [u.by, u.at ? slackDate(u.at) : undefined].filter(Boolean).join(" · ");
+  const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: `*Latest update*\n${text}` } }];
+  if (meta) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: meta }] });
+  return blocks;
 }
 
 /** Plain-text fallback (notifications, no-blocks clients). */
@@ -108,6 +129,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
         { type: "mrkdwn", text: `*Route*\n${ROUTING_PATH_LABEL[s.routingPath]}` },
       ],
     },
+    ...latestUpdateBlocks(s.latestUpdate),
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
   ];
 
@@ -166,8 +188,11 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     severity: IncidentSeverity;
     routing_path: RoutingPath;
     regions: string | null;
+    latest_update: string | null;
+    latest_update_by: string | null;
+    latest_update_at: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, latest_update, latest_update_by, latest_update_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -185,6 +210,9 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     holders,
     appBaseUrl: env.APP_BASE_URL,
     regions: readRegions(inc.regions),
+    latestUpdate: inc.latest_update
+      ? { text: inc.latest_update, by: inc.latest_update_by ?? undefined, at: inc.latest_update_at ?? undefined }
+      : undefined,
   };
 }
 

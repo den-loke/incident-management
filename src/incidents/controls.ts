@@ -305,7 +305,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const note = val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value?.trim();
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
         const body = note || `Status set to *${status}* by <@${userId}>.`;
-        if (!(await postIncidentUpdate(env, incidentId, body, status))) {
+        if (!(await postIncidentUpdate(env, incidentId, body, status, { by: `<@${userId}>` }))) {
           await tellResolved(env, incidentId, userId);
           return true;
         }

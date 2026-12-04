@@ -10,7 +10,7 @@ import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../co
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { escapeMrkdwn } from "../slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { isDrillName, markDrill } from "./drills";
 
 /** Build an internal command request for a DO stub. */
@@ -270,11 +270,35 @@ export async function postIncidentUpdate(
   incidentId: string,
   body: string,
   status?: IncidentStatus,
+  opts: { by?: string } = {},
 ): Promise<boolean> {
+  const latest = latestUpdateParts(body, opts.by);
+  // A status change is announced as one (#224): "Status changed from
+  // Identified to Monitoring by @x: note", not the bare note, which read as
+  // the bot parroting the text back with no sign the status had changed.
+  let announce: string | undefined;
+  if (status) {
+    const prev = await new D1Db(env.DB)
+      .get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [incidentId])
+      .catch(() => undefined);
+    announce = statusChangeNotice(prev?.status, status, latest.by, latest.text);
+  }
   const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, requireOpen: true }));
+  const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, announce, requireOpen: true }));
   const out = (await res.json()) as { ok: boolean };
   if (!out.ok) return false;
+  if (latest.text) {
+    // The pinned card shows the latest human update, who wrote it and when (#224).
+    try {
+      await new D1Db(env.DB).run(
+        "UPDATE incidents SET latest_update = ?, latest_update_by = ?, latest_update_at = ? WHERE id = ?",
+        // Defused like the channel post: the card is user text too.
+        [neutralizeBroadcasts(latest.text), latest.by ?? null, new Date().toISOString(), incidentId],
+      );
+    } catch {
+      /* non-fatal: the update itself is recorded */
+    }
+  }
   if (status && status !== "resolved") {
     // A pending resolve request was made against the incident as it was then;
     // a status change since (e.g. back to Investigating) makes it stale, so it
@@ -286,15 +310,50 @@ export async function postIncidentUpdate(
       /* non-fatal */
     }
   }
-  if (status) {
-    try {
-      const { refreshDashboard } = await import("./dashboard");
-      await refreshDashboard(env, incidentId);
-    } catch {
-      /* non-fatal */
-    }
+  try {
+    const { refreshDashboard } = await import("./dashboard");
+    await refreshDashboard(env, incidentId);
+  } catch {
+    /* non-fatal */
   }
   return true;
+}
+
+/**
+ * Split an update body into the text shown on the pinned card and its author.
+ * "<@U1>: rolling back" → by <@U1>, text "rolling back". A status change with
+ * no note (the default body) has no text of its own.
+ */
+export function latestUpdateParts(body: string, by?: string): { text?: string; by?: string } {
+  const trimmed = body.trim();
+  const dflt = trimmed.match(/^Status set to \*\w+\* by (.+)\.$/i);
+  if (dflt) return { by: by ?? dflt[1] };
+  const m = trimmed.match(/^<@([A-Z0-9_]+)>:\s*([\s\S]*)$/i);
+  if (m) return { text: m[2].trim() || undefined, by: `<@${m[1]}>` };
+  return { text: trimmed || undefined, by };
+}
+
+const STATUS_NOTICE_EMOJI: Record<IncidentStatus, string> = {
+  investigating: ":mag:",
+  identified: ":wrench:",
+  monitoring: ":eyes:",
+  resolved: ":white_check_mark:",
+};
+
+/** The channel notice for a status change (#224). */
+export function statusChangeNotice(
+  prev: IncidentStatus | undefined,
+  next: IncidentStatus,
+  by: string | undefined,
+  note: string | undefined,
+): string {
+  const change =
+    prev && prev !== next
+      ? `Status changed from ${statusLabel(prev)} to *${statusLabel(next)}*`
+      : `Status set to *${statusLabel(next)}*`;
+  const who = by ? ` by ${by}` : "";
+  const text = note ? `: ${note}` : ".";
+  return `${STATUS_NOTICE_EMOJI[next]} ${change}${who}${text}\n_:pushpin: Pinned incident summary updated._`;
 }
 
 function statusLabel(status: IncidentStatus): string {

@@ -255,7 +255,7 @@ async function handleStatus(
   const body = note || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
     (async () => {
-      await postIncidentUpdate(env, incidentId, body, status as IncidentStatus);
+      await postIncidentUpdate(env, incidentId, body, status as IncidentStatus, { by: `<@${payload.user_id}>` });
       await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash" });
     })(),
   );

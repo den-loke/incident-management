@@ -129,7 +129,8 @@ describe("MCP live-response tools", () => {
     expect(row!.body).toContain(`${AGENT} (agent)`);
     expect(row!.body).not.toContain("<!channel>");
     expect(row!.status).toBe(status);
-    expect(slack.posted.some((m) => m.text === row!.body)).toBe(true);
+    // Posted as a status-change notice that carries the body (#224).
+    expect(slack.posted.some((m) => m.text.includes(row!.body) && m.text.includes("Status "))).toBe(true);
     const a = await audit(id, "incident.update.post");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
     expect(JSON.parse(a!.detail)).toEqual({ status });
@@ -154,7 +155,7 @@ describe("MCP live-response tools", () => {
   it("set_status supplies an attributed note when no note is provided", async () => {
     const id = await raise();
     expect((await call("set_status", { incident_id: id, status: "monitoring" })).isError).toBe(false);
-    expect(slack.posted.some((m) => m.text.includes("Status set to *monitoring*") && m.text.includes(`${AGENT} (agent)`))).toBe(true);
+    expect(slack.posted.some((m) => m.text.includes("*Monitoring*") && m.text.includes(`${AGENT} (agent)`))).toBe(true);
   });
 
   it.each(["sev1", "sev2", "sev3"])("set_severity accepts %s and audits the token identity", async (severity) => {
