@@ -10,7 +10,7 @@ import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../co
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { escapeMrkdwn } from "../slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { isDrillName, markDrill } from "./drills";
 
 /** Build an internal command request for a DO stub. */
@@ -292,7 +292,8 @@ export async function postIncidentUpdate(
     try {
       await new D1Db(env.DB).run(
         "UPDATE incidents SET latest_update = ?, latest_update_by = ?, latest_update_at = ? WHERE id = ?",
-        [latest.text, latest.by ?? null, new Date().toISOString(), incidentId],
+        // Defused like the channel post: the card is user text too.
+        [neutralizeBroadcasts(latest.text), latest.by ?? null, new Date().toISOString(), incidentId],
       );
     } catch {
       /* non-fatal: the update itself is recorded */

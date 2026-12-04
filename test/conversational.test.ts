@@ -157,6 +157,8 @@ describe("conversational control — router dispatch", () => {
       await routeSlackEvent(mention(channelId, "<@U_BOT> post an update: rolling back to 4.17", "U_EDDIE"), env as any);
       const card = JSON.stringify(slack.updated.at(-1)?.blocks ?? []);
       expect(card).toContain("*Latest update*");
+      await routeSlackEvent(mention(channelId, "<@U_BOT> post an update: heads up <!channel>", "U_EDDIE"), env as any);
+      expect(JSON.stringify(slack.updated.at(-1)?.blocks ?? [])).not.toContain("<!channel>");
       expect(card).toContain("<@U_EDDIE>");
     } finally {
       __setDashboardSlackClient(undefined);
