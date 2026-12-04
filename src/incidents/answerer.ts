@@ -72,7 +72,9 @@ export async function buildIncidentContext(
   try {
     const { whoIsOnCall } = await import("../oncall/rotation");
     const r = await whoIsOnCall(env);
-    onCall = r?.name ?? null;
+    // A real Slack user id becomes a working mention; a bare name stays plain
+    // text and is flagged so the model does not wrap it as <@name> (#236).
+    if (r) onCall = /^[UW][A-Z0-9]{6,}$/.test(r.id) ? `<@${r.id}>` : `${r.name} (name only, not a Slack mention: write it as plain text)`;
   } catch {
     /* no rotation configured — leave null */
   }
@@ -111,7 +113,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Routing: ${ctx.routingPath}`,
     `Declared: ${ctx.createdAt}`,
     `Resolved: ${ctx.resolvedAt ?? "not resolved"}`,
-    `On-call: ${ctx.onCall ?? "no rotation configured"}`,
+    `On-call right now (from the on-call rotation; not the same as the incident roles below): ${ctx.onCall ?? "no rotation configured"}`,
     `Time to identify: ${fmtDuration(ctx.durations.time_to_identify_seconds)}`,
     `Time to resolve: ${fmtDuration(ctx.durations.time_to_resolve_seconds)}`,
     `Total duration: ${fmtDuration(ctx.durations.total_seconds)}`,

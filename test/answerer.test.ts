@@ -51,6 +51,33 @@ describe("incident answerer", () => {
     return r;
   }
 
+  it("names the on-call as a working mention, or as flagged plain text (#236)", async () => {
+    const { incidentId } = await declare("On-call mention");
+    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const seed = async (rid: string, name: string) => {
+      await env.DB.prepare("INSERT INTO oncall_responders (id, name, phone, active, sort_order) VALUES (?, ?, NULL, 1, 0)").bind(rid, name).run();
+      await env.DB.prepare("INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES ('shift_236', ?, ?, ?, 1)")
+        .bind(rid, iso(-3600_000), iso(3600_000)).run();
+    };
+    const clean = async () => {
+      await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_236'").run();
+      await env.DB.prepare("DELETE FROM oncall_responders WHERE id IN ('U0ONCALL01', 'den')").run();
+    };
+    try {
+      await seed("U0ONCALL01", "Priya");
+      let ctx = await buildIncidentContext(env as any, incidentId);
+      expect(ctx!.onCall).toBe("<@U0ONCALL01>");
+      expect(renderContext(ctx!)).toContain("not the same as the incident roles");
+      await clean();
+      await seed("den", "den");
+      ctx = await buildIncidentContext(env as any, incidentId);
+      expect(ctx!.onCall).toContain("den (name only");
+      expect(ctx!.onCall).not.toContain("<@");
+    } finally {
+      await clean();
+    }
+  });
+
   it("buildIncidentContext reflects real incident state", async () => {
     const { incidentId, channelId } = await declare("Checkout down");
     await setSeverity(env as any, incidentId, "sev1");
