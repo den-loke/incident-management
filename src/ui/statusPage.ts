@@ -8,11 +8,10 @@ import { InternalStatusSink } from "../status/internalSink";
 import type { Component, Incident, IncidentUpdate } from "../status/types";
 import type { Env } from "../env";
 import type { Session } from "../auth/session";
-import { RoleStore } from "../roles/store";
 import type { RoleAssignment } from "../roles/types";
+import type { ExternalLink } from "../incidents/externalLinks";
+import type { IncidentMessage } from "../incidents/messages";
 import { listMaintenance, type MaintenanceWindow } from "../maintenance/service";
-import { listIncidentLinks, type ExternalLink } from "../incidents/externalLinks";
-import { listIncidentMessages, type IncidentMessage } from "../incidents/messages";
 
 export interface PendingResolution {
   requested_by: string;
@@ -141,30 +140,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
 
 /** One incident's full view (timeline, roles, channel, links, messages). */
 async function toIncidentView(env: Env, db: D1Db, inc: Incident): Promise<IncidentView> {
-  const updates = await db.all<IncidentUpdate>(
-    "SELECT * FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC",
-    [inc.id],
-  );
-  const roles = await new RoleStore(db).list(inc.id);
-  const pending = await db.get<PendingResolution>(
-    "SELECT requested_by, requested_at, note FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NULL",
-    [inc.id],
-  );
-  const chan = await db.get<{ channel: string }>(
-    "SELECT channel FROM incident_channels WHERE incident_id = ?",
-    [inc.id],
-  );
-  return {
-    ...inc,
-    regions: readRegions((inc as { regions?: string }).regions),
-    updates,
-    roles,
-    pending_resolution: pending ?? null,
-    channel: chan?.channel ?? null,
-    channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
-    external_links: await listIncidentLinks(env, inc.id),
-    messages: await listIncidentMessages(db, inc.id),
-  };
+  return (await toIncidentViews(env, db, [inc]))[0];
 }
 
 /**

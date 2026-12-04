@@ -73,28 +73,41 @@ async function listUpcomingShifts(env: Env, limit = 8): Promise<RotationShiftVie
   );
 }
 
-async function trailFor(db: D1Db, alertId: string): Promise<EscalationTrailRow[]> {
-  return db.all<EscalationTrailRow>(
-    `SELECT level, target, channel, delivery_status, fired_at, acked_at, acked_by
-       FROM oncall_escalations WHERE alert_id = ? ORDER BY fired_at, level`,
-    [alertId],
+/** Escalation trails for several alerts in one query (one round trip per alert was slow, #258). */
+async function trailsFor(db: D1Db, alertIds: string[]): Promise<Map<string, EscalationTrailRow[]>> {
+  const out = new Map<string, EscalationTrailRow[]>();
+  if (alertIds.length === 0) return out;
+  const rows = await db.all<EscalationTrailRow & { alert_id: string }>(
+    `SELECT alert_id, level, target, channel, delivery_status, fired_at, acked_at, acked_by
+       FROM oncall_escalations WHERE alert_id IN (${alertIds.map(() => "?").join(",")}) ORDER BY fired_at, level`,
+    alertIds,
   );
+  for (const r of rows) {
+    const { alert_id, ...row } = r;
+    const list = out.get(alert_id);
+    if (list) list.push(row as EscalationTrailRow);
+    else out.set(alert_id, [row as EscalationTrailRow]);
+  }
+  return out;
 }
 
 /** Assemble the full on-call section payload for GET /api/oncall. */
 export async function buildOncallSection(env: Env): Promise<OncallSection> {
   const db = new D1Db(env.DB);
-  const now = await whoIsOnCall(env);
-  const next = now ? await nextResponder(env, now.id) : null;
-  const responders = await listResponders(env);
-  const upcoming = await listUpcomingShifts(env);
-  const alerts = await listOpenAlerts(env);
-  const open_alerts: OpenAlertView[] = [];
-  for (const a of alerts) {
-    open_alerts.push({ ...a, trail: await trailFor(db, a.id) });
-  }
+  // Independent reads run together: each D1 round trip costs ~100 ms from the Worker.
+  const [now, responders, upcoming, alerts, escalation_events] = await Promise.all([
+    whoIsOnCall(env),
+    listResponders(env),
+    listUpcomingShifts(env),
+    listOpenAlerts(env),
+    listEscalationEvents(env),
+  ]);
+  const [next, trails] = await Promise.all([
+    now ? nextResponder(env, now.id) : Promise.resolve(null),
+    trailsFor(db, alerts.map((a) => a.id)),
+  ]);
+  const open_alerts: OpenAlertView[] = alerts.map((a) => ({ ...a, trail: trails.get(a.id) ?? [] }));
   const path = buildEscalationPath(env);
-  const escalation_events = await listEscalationEvents(env);
   return { now, next, responders, upcoming, open_alerts, path, escalation_events, rotation: rotationInfo(env) };
 }
 
