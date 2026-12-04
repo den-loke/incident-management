@@ -2,7 +2,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { ComponentBadge, IncidentBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
-import { overallLine, fmt } from "@/components/incidentUi";
+import { overallLine, fmt, fmtDuration, worstIncident } from "@/components/incidentUi";
 import { Link } from "@/lib/router";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
@@ -11,9 +11,21 @@ import { cn } from "@/lib/utils";
 import type { StatusResponse } from "@/types";
 import { SEVERITY_LABEL } from "@/types";
 
+function Dot({ healthy, active }: { healthy: boolean; active: boolean }) {
+  return (
+    <span className="relative flex h-3 w-3 shrink-0">
+      {!healthy && (
+        <span className={cn("absolute inline-flex h-full w-full animate-ping rounded-full opacity-60", active ? "bg-bad" : "bg-warn")} />
+      )}
+      <span className={cn("relative inline-flex h-3 w-3 rounded-full", healthy ? "bg-ok" : active ? "bg-bad" : "bg-warn")} />
+    </span>
+  );
+}
+
 export function StatusPageView({ data }: { data: StatusResponse }) {
   const active = data.incidents.filter((i) => i.status !== "resolved" && !i.is_drill);
   const line = overallLine(data.components, active.length > 0);
+  const worst = worstIncident(active);
   const healthy = active.length === 0 && data.components.every((c) => c.status === "operational");
 
   return (
@@ -25,15 +37,30 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
       />
 
       <Card>
-        <CardContent className="flex items-center gap-3 p-6">
-          <span className="relative flex h-3 w-3">
-            {!healthy && (
-              <span className={cn("absolute inline-flex h-full w-full animate-ping rounded-full opacity-60", active.length ? "bg-bad" : "bg-warn")} />
-            )}
-            <span className={cn("relative inline-flex h-3 w-3 rounded-full", healthy ? "bg-ok" : active.length ? "bg-bad" : "bg-warn")} />
-          </span>
-          <span className="text-lg font-semibold tracking-tight">{line}</span>
-        </CardContent>
+        {worst ? (
+          <Link
+            to={`/incidents/${worst.id}`}
+            className="flex items-center gap-3 p-6 transition-colors hover:bg-accent/40"
+          >
+            <Dot healthy={false} active />
+            <span className="min-w-0">
+              <span className="block text-lg font-semibold tracking-tight">
+                {active.length === 1
+                  ? worst.name
+                  : `${active.length} active incidents, worst is ${SEVERITY_LABEL[worst.severity]}: ${worst.name}`}
+              </span>
+              <span className="mt-0.5 block text-sm text-muted-foreground">
+                {SEVERITY_LABEL[worst.severity]} · open for {fmtDuration(worst.created_at, new Date().toISOString())}
+                {active.length > 1 ? " · see all below" : ""}
+              </span>
+            </span>
+          </Link>
+        ) : (
+          <CardContent className="flex items-center gap-3 p-6">
+            <Dot healthy={healthy} active={false} />
+            <span className="text-lg font-semibold tracking-tight">{line}</span>
+          </CardContent>
+        )}
       </Card>
 
       <section>
