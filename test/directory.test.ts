@@ -36,6 +36,30 @@ describe("slack user directory (pull-through cache)", () => {
     expect(calls).toBe(0); // fresh cache hit → no Slack call
   });
 
+  it("an id Slack doesn't know does not refetch the directory on every request (#252)", async () => {
+    let calls = 0;
+    __setDirectoryFetch(async () => {
+      calls++;
+      return { UDIR1: "Alice" };
+    });
+    const first = await resolveNames(env as unknown as Env, ["UDIR1", "web:UDIRX"]);
+    expect(first).toEqual({ UDIR1: "Alice", "web:UDIRX": "web:UDIRX" });
+    await resolveNames(env as unknown as Env, ["UDIR1", "web:UDIRX"]);
+    await resolveNames(env as unknown as Env, ["UDIR1", "web:UDIRX"]);
+    expect(calls).toBe(1);
+  });
+
+  it("writes a large directory in batches", async () => {
+    const big: Record<string, string> = {};
+    for (let i = 0; i < 120; i++) big[`UDIRB${i}`] = `Person ${i}`;
+    __setDirectoryFetch(async () => big);
+    const names = await resolveNames(env as unknown as Env, ["UDIRB0", "UDIRB119"]);
+    expect(names).toEqual({ UDIRB0: "Person 0", UDIRB119: "Person 119" });
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM slack_users WHERE slack_user_id LIKE 'UDIRB%'").first<{ n: number }>();
+    expect(n!.n).toBe(120);
+    await env.DB.prepare("DELETE FROM slack_users WHERE slack_user_id LIKE 'UDIRB%'").run();
+  });
+
   it("keeps a departed user's cached name (Slack no longer returns them)", async () => {
     // Cached earlier…
     await env.DB.prepare("INSERT INTO slack_users (slack_user_id, display_name, updated_at) VALUES (?, ?, ?)")
