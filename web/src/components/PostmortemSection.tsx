@@ -48,7 +48,7 @@ export function PostmortemSection({
       impact: from.impact,
       root_cause: from.root_cause,
       contributing_factors: from.contributing_factors,
-      action_items: from.action_items.map((a) => a.description),
+      action_items: from.action_items.map((a) => ({ id: a.id, description: a.description })),
     });
   }
 
@@ -236,18 +236,18 @@ function ActionItemEditor({
   items,
   onChange,
 }: {
-  items: string[];
-  onChange: (items: string[]) => void;
+  items: api.PostmortemEdit["action_items"];
+  onChange: (items: api.PostmortemEdit["action_items"]) => void;
 }) {
   return (
     <div className="space-y-2">
       {items.map((it, i) => (
         <div key={i} className="flex gap-2">
           <Input
-            value={it}
+            value={it.description}
             onChange={(e) => {
               const next = [...items];
-              next[i] = e.target.value;
+              next[i] = { ...it, description: e.target.value };
               onChange(next);
             }}
           />
@@ -260,7 +260,7 @@ function ActionItemEditor({
           </Button>
         </div>
       ))}
-      <Button variant="outline" size="sm" onClick={() => onChange([...items, ""])}>
+      <Button variant="outline" size="sm" onClick={() => onChange([...items, { description: "" }])}>
         Add action item
       </Button>
     </div>

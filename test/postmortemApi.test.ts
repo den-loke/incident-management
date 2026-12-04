@@ -112,6 +112,28 @@ describe("post-mortem API", () => {
     expect(pm.action_items).toHaveLength(1);
   });
 
+  it("PUT with {id, description} rewords an item without losing its progress (#291)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    const pm = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    const item = pm.action_items[0];
+    await req("POST", `/api/postmortem-action-items/${item.id}`, c, { done: true });
+
+    const res = await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: pm.summary,
+      action_items: [{ id: item.id, description: "Reworded follow-up" }, "A plain string still works", { nope: 1 }],
+    });
+    expect(res.status).toBe(200);
+    const after = (await res.json()) as PostmortemWithItems;
+    expect(after.action_items).toHaveLength(2);
+    expect(after.action_items.find((a) => a.id === item.id)).toMatchObject({ description: "Reworded follow-up", done: true });
+
+    const long = await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      action_items: [{ id: item.id, description: "x".repeat(2_001) }],
+    });
+    expect(long.status).toBe(400);
+  });
+
   it("toggles an action item and publishes", async () => {
     const c = await cookie();
     const id = await declareAndResolve(c);

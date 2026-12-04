@@ -65,6 +65,72 @@ describe("PostmortemStore", () => {
     expect(pm.action_items).toHaveLength(1);
   });
 
+  it("keeps owner, due date, done state and id when an item is reworded by id (#291)", async () => {
+    const first = await store.saveDraft("inc_pm", draft());
+    const [a, b] = first.action_items;
+    await store.setActionItemOwnerDue(a.id, { owner: "Eddie", owner_slack_id: "U1", due_at: "2026-12-20" });
+    await store.setActionItemDone(a.id, true);
+    await store.setActionItemJiraKey(a.id, "OPS-1");
+
+    const pm = await store.saveDraft(
+      "inc_pm",
+      draft({
+        action_items: [
+          { id: a.id, description: "Add canary deploys to the checkout service" },
+          { id: b.id, description: b.description },
+          { description: "Brand new item" },
+        ],
+      }),
+    );
+    expect(pm.action_items).toHaveLength(3);
+    const reworded = pm.action_items.find((x) => x.id === a.id)!;
+    expect(reworded).toMatchObject({
+      description: "Add canary deploys to the checkout service",
+      owner: "Eddie",
+      owner_slack_id: "U1",
+      due_at: "2026-12-20",
+      done: true,
+      jira_key: "OPS-1",
+    });
+    const fresh = pm.action_items.find((x) => x.description === "Brand new item")!;
+    expect(fresh).toMatchObject({ owner: null, due_at: null, done: false });
+    expect([a.id, b.id]).not.toContain(fresh.id);
+  });
+
+  it("an id wins over a text match, and an unknown id is treated as a new item", async () => {
+    const first = await store.saveDraft("inc_pm", draft());
+    const [a, b] = first.action_items;
+    await store.setActionItemOwnerDue(a.id, { owner: "Eddie" });
+    await store.setActionItemOwnerDue(b.id, { owner: "Sammy" });
+
+    // Swap the two texts: each id keeps its own owner. A foreign id gets no state.
+    const pm = await store.saveDraft(
+      "inc_pm",
+      draft({
+        action_items: [
+          { id: "ai_from_elsewhere", description: "Unrelated" },
+          { id: b.id, description: a.description },
+          { id: a.id, description: b.description },
+        ],
+      }),
+    );
+    expect(pm.action_items.find((x) => x.id === a.id)).toMatchObject({ description: b.description, owner: "Eddie" });
+    expect(pm.action_items.find((x) => x.id === b.id)).toMatchObject({ description: a.description, owner: "Sammy" });
+    const other = pm.action_items.find((x) => x.description === "Unrelated")!;
+    expect(other.owner).toBeNull();
+    expect(other.id).not.toBe("ai_from_elsewhere");
+  });
+
+  it("plain strings still keep state when the text is unchanged", async () => {
+    const first = await store.saveDraft("inc_pm", draft());
+    await store.setActionItemOwnerDue(first.action_items[1].id, { owner: "Mandy" });
+    const pm = await store.saveDraft("inc_pm", draft({ action_items: ["Tighten checkout alarm", "Something else"] }));
+    expect(pm.action_items.find((x) => x.description === "Tighten checkout alarm")).toMatchObject({
+      id: first.action_items[1].id,
+      owner: "Mandy",
+    });
+  });
+
   it("toggles an action item done", async () => {
     const pm = await store.saveDraft("inc_pm", draft());
     await store.setActionItemDone(pm.action_items[0].id, true);
