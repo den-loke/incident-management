@@ -74,6 +74,11 @@ shape". Rough value order:
   intent classifier + `applyIntent`; `@bot update please`/`set status …`/`this is sev1`/
   `escalate to @x`/`summary?`/`resolve` dispatched through the shared command functions;
   new on-demand DO `summarize` command; unknown → help reply).
+- **Escalating to a person is tracked** (#279) — **✅ DONE** (`src/incidents/escalate.ts`):
+  the channel only says "escalated" when the DM landed; the target joining, posting or
+  claiming a role is shown as an acknowledgement; if nobody answers within the severity's
+  window (SEV1 5 min, SEV2 10, SEV3 15) the 1-minute sweep posts one note naming who is on
+  call next. Tracked through audit entries, no schema.
 - **Routing paths: internal vs external incidents** — **✅ DONE** (`routing_path` on
   incidents, migration 0011; external = Support-Lead-only roles). **On-call is now
   gated by route too** — see alert routing.

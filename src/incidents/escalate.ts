@@ -2,13 +2,18 @@
 // points (@bot, /incident escalate, the control modal) so that:
 //   1. "escalated" is only announced when the DM was actually delivered;
 //      otherwise the channel says it failed and to try someone else;
-//   2. the target joining the channel (or posting in it) is recorded as an
-//      acknowledgement, and the channel sees "X acknowledged".
+//   2. the target joining the channel, posting in it or claiming a role is
+//      recorded as an acknowledgement, and the channel sees "X acknowledged";
+//   3. if nobody acknowledges within a short window (by severity), the channel
+//      gets one note naming who is on call next (sweepEscalationNudges).
 
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
 import { D1Db } from "../status/d1";
-import { auditSlack } from "../audit/log";
+import { auditSlack, auditSystem } from "../audit/log";
+import { scaledDurationMs } from "../timeScale";
+import { elapsedLabel } from "./reminders";
+import { whoIsOnCall, nextResponder } from "../oncall/rotation";
 
 /** An escalation is only acknowledged by a join/post within this long. */
 export const ESCALATE_ACK_WINDOW_MS = 60 * 60_000;
@@ -70,11 +75,113 @@ export async function acknowledgeEscalation(
     } catch {
       /* ignore malformed detail */
     }
-    if (r.action === "incident.escalate" && d.target === userId) pending = true;
+    // A failed DM was reported as failed; arriving later is not an acknowledgement.
+    if (r.action === "incident.escalate" && d.target === userId) pending = d.delivered !== false;
     if (r.action === "incident.escalate.ack" && r.actor === `slack:${userId}`) pending = false;
   }
   if (!pending) return false;
   await auditSlack(env, userId, "incident.escalate.ack", { type: "incident", id: incidentId });
   await slack.postMessage(channelId, `:white_check_mark: <@${userId}> acknowledged the escalation and is here.`).catch(() => {});
   return true;
+}
+
+/** How long an escalation may sit unanswered before the channel is told (minutes). */
+export const ESCALATE_NUDGE_MIN: Record<string, number> = { sev1: 5, sev2: 10, sev3: 15 };
+
+interface SweepRow {
+  at: string;
+  actor: string;
+  action: string;
+  detail: string | null;
+  incident_id: string;
+  severity: string;
+  channel: string;
+}
+
+interface Pending {
+  incidentId: string;
+  channel: string;
+  severity: string;
+  target: string;
+  from: string;
+  at: number;
+}
+
+/**
+ * Cron sweep (1-minute tick): an escalation whose DM landed but whose target has
+ * not joined or spoken within the severity's window gets ONE visible note in
+ * the incident channel naming who is on call, so the sender doesn't have to ask
+ * "is anyone coming?". Tracked through audit entries, no schema change.
+ */
+export async function sweepEscalationNudges(
+  env: Env,
+  slack: SlackClient,
+  now: Date = new Date(),
+): Promise<{ nudged: number }> {
+  const db = new D1Db(env.DB);
+  const nowMs = now.getTime();
+  const rows = await db.all<SweepRow>(
+    `SELECT a.at, a.actor, a.action, a.detail, a.target_id AS incident_id, i.severity, ic.channel
+       FROM audit_log a
+       JOIN incidents i ON i.id = a.target_id
+       JOIN incident_channels ic ON ic.incident_id = i.id
+      WHERE a.target_type = 'incident' AND a.at >= ?
+        AND a.action IN ('incident.escalate', 'incident.escalate.ack', 'incident.escalate.nudge')
+        AND i.status != 'resolved'
+      ORDER BY a.at ASC`,
+    [new Date(nowMs - ESCALATE_ACK_WINDOW_MS).toISOString()],
+  );
+  // Latest open escalation per incident + target; an ack or a nudge closes it.
+  const open = new Map<string, Pending>();
+  for (const r of rows) {
+    let d: { target?: string; delivered?: boolean } = {};
+    try {
+      d = r.detail ? JSON.parse(r.detail) : {};
+    } catch {
+      /* ignore malformed detail */
+    }
+    if (r.action === "incident.escalate") {
+      if (!d.target) continue;
+      const key = `${r.incident_id}|${d.target}`;
+      // A failed DM was already reported to the channel at the time.
+      if (d.delivered === false) open.delete(key);
+      else
+        open.set(key, {
+          incidentId: r.incident_id,
+          channel: r.channel,
+          severity: r.severity,
+          target: d.target,
+          from: r.actor.replace(/^slack:/, ""),
+          at: Date.parse(r.at),
+        });
+    } else if (r.action === "incident.escalate.ack") {
+      open.delete(`${r.incident_id}|${r.actor.replace(/^slack:/, "")}`);
+    } else if (d.target) {
+      open.delete(`${r.incident_id}|${d.target}`);
+    }
+  }
+  let nudged = 0;
+  for (const p of open.values()) {
+    const windowMs = scaledDurationMs(env, (ESCALATE_NUDGE_MIN[p.severity] ?? 15) * 60_000);
+    const waited = nowMs - p.at;
+    if (waited < windowMs) continue;
+    // Who to try next: whoever is on call, or the one after them if that is
+    // the person who is not answering.
+    let next = await whoIsOnCall(env, now).catch(() => null);
+    if (next && next.id === p.target) next = await nextResponder(env, next.id).catch(() => null);
+    const who = next && next.id !== p.target && next.id !== p.from ? `<@${next.id}>` : null;
+    const text =
+      `:hourglass_flowing_sand: No sign of <@${p.target}> yet, ${elapsedLabel(env, waited)} after <@${p.from}> escalated to them. ` +
+      (who
+        ? `Next on call is ${who}: escalate to them with \`/incident escalate\` if you still need hands.`
+        : `Try someone else with \`/incident escalate\` if you still need hands.`);
+    // Record first so a failed post cannot make the sweep repeat every minute.
+    await auditSystem(env, "cron", "incident.escalate.nudge", { type: "incident", id: p.incidentId }, {
+      target: p.target,
+      next: next?.id ?? null,
+    });
+    await slack.postMessage(p.channel, text).catch(() => {});
+    nudged++;
+  }
+  return { nudged };
 }

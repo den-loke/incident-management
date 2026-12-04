@@ -190,13 +190,18 @@ export async function routeSlackEvent(
       [event.channel],
     );
     if (!joined) return { action: "ignored" };
+    // An escalated person arriving is acknowledged in the channel AND still gets
+    // the private catch-up: they need it most.
     const { acknowledgeEscalation } = await import("./incidents/escalate");
-    if (await acknowledgeEscalation(env, buildRouterSlack(env), joined.incident_id, event.channel, event.user).catch(() => false)) {
-      return { action: "answered", incidentId: joined.incident_id, channelId: event.channel, intent: "escalation-ack" };
-    }
+    const acked = await acknowledgeEscalation(env, buildRouterSlack(env), joined.incident_id, event.channel, event.user).catch(() => false);
     const { sendCatchUp } = await import("./incidents/catchUp");
     const sent = await sendCatchUp(env, joined.incident_id, event.channel, event.user);
-    return { action: sent ? "answered" : "ignored", incidentId: joined.incident_id, channelId: event.channel, intent: "catch-up" };
+    return {
+      action: acked || sent ? "answered" : "ignored",
+      incidentId: joined.incident_id,
+      channelId: event.channel,
+      intent: acked ? "escalation-ack" : "catch-up",
+    };
   }
   if (event.type !== "message" && event.type !== "app_mention") {
     return { action: "ignored" };

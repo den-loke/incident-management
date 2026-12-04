@@ -228,6 +228,10 @@ async function applyBlockActions(
       outcome: outcome.kind,
       previous: outcome.kind === "takeover" ? outcome.previous : null,
     });
+    // Claiming a role answers an escalation too (#279).
+    const { acknowledgeEscalation } = await import("../incidents/escalate");
+    const { buildRouterSlack } = await import("../router");
+    await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, channelId, userId).catch(() => false);
     return;
   }
 
