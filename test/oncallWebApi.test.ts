@@ -153,6 +153,36 @@ describe("on-call web section (slice 6)", () => {
     expect(await err({ components: Array.from({ length: 21 }, (_, i) => `c${i}`) })).toEqual([400, "too_many_components"]);
   });
 
+  it("stores maintenance and override times in UTC whatever form was sent (#297)", async () => {
+    const c = await cookie();
+    // The same instants written with an offset and as a loose date string.
+    const m = await post("/api/maintenance", c, {
+      title: "Offset window",
+      starts_at: "2031-01-02T11:00:00+11:00",
+      ends_at: "Jan 2, 2031 03:30 UTC",
+    });
+    expect(m.status).toBe(201);
+    const w = (await m.json()) as { id: string; starts_at: string; ends_at: string };
+    expect(w.starts_at).toBe("2031-01-02T00:00:00.000Z");
+    expect(w.ends_at).toBe("2031-01-02T03:30:00.000Z");
+    const mRow = await env.DB.prepare("SELECT starts_at, ends_at FROM maintenance_windows WHERE id = ?")
+      .bind(w.id).first<{ starts_at: string; ends_at: string }>();
+    expect(mRow).toEqual({ starts_at: "2031-01-02T00:00:00.000Z", ends_at: "2031-01-02T03:30:00.000Z" });
+    await env.DB.prepare("DELETE FROM maintenance_windows WHERE id = ?").bind(w.id).run();
+
+    const o = await post("/api/oncall/overrides", c, {
+      responder: RESP[1],
+      starts_at: "2031-01-02T11:00:00+11:00",
+      ends_at: "2031-01-02T13:00:00+11:00",
+    });
+    expect(o.status).toBe(201);
+    const id = ((await o.json()) as { id: string }).id;
+    const oRow = await env.DB.prepare("SELECT starts_at, ends_at FROM oncall_shifts WHERE id = ?")
+      .bind(id).first<{ starts_at: string; ends_at: string }>();
+    expect(oRow).toEqual({ starts_at: "2031-01-02T00:00:00.000Z", ends_at: "2031-01-02T02:00:00.000Z" });
+    await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = ?").bind(id).run();
+  });
+
   it("POST override validates and inserts an is_override shift", async () => {
     const c = await cookie();
     expect((await post("/api/oncall/overrides", null, {})).status).toBe(401);

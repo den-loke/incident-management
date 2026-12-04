@@ -669,7 +669,7 @@ export default {
         action: "maintenance.schedule",
         target_type: "maintenance",
         target_id: w.id,
-        detail: { title, components: w.components, regions: w.regions, starts_at: startsAt, ends_at: endsAt },
+        detail: { title, components: w.components, regions: w.regions, starts_at: w.starts_at, ends_at: w.ends_at },
       });
       return json(w, 201);
     }
