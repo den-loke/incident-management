@@ -510,7 +510,11 @@ async function answerAboutOtherIncident(
   );
   if (!target) return undefined;
   const { stripMention } = await import("./incidents/intent");
-  const answer = await answerMention(env, otherId, stripMention(text) || "what's the status?");
+  // The model gets both records, each labelled, so a question that compares
+  // the two ("is this related to INC-n? who leads each?") can be answered (#300).
+  const answer = await answerMention(env, otherId, stripMention(text) || "what's the status?", {
+    askedFromIncidentId: ownIncidentId,
+  });
   await buildRouterSlack(env)
     .postMessage(
       event.channel as string,

@@ -56,6 +56,21 @@ export interface IncidentContext {
     regions: string;
     components: string;
   }[];
+  /**
+   * Set when the question was asked in ANOTHER incident's channel and named
+   * this one (#300): a short record of the incident the person is standing in,
+   * so "this", "each" and "which started first" can be answered about both.
+   */
+  askedFrom?: {
+    incidentId: string;
+    name: string;
+    status: string;
+    severity: string;
+    createdAt: string;
+    resolvedAt: string | null;
+    roles: { role: string; holder: string }[];
+    latestUpdate: { at: string; status: string; body: string } | null;
+  };
 }
 
 function fmtDuration(seconds: number | null): string {
@@ -152,7 +167,7 @@ export function renderContext(ctx: IncidentContext): string {
         )
         .join("\n")
     : "  (none during this incident or in the hour before it was declared)";
-  return [
+  const lines = [
     `Incident ${ctx.incidentId}: ${ctx.name}`,
     `Status: ${ctx.status}`,
     `Severity: ${ctx.severity}`,
@@ -166,6 +181,28 @@ export function renderContext(ctx: IncidentContext): string {
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline:\n${timeline}`,
+  ];
+  const home = ctx.askedFrom;
+  if (!home) return lines.join("\n");
+  // Two incidents, each labelled, so "this" means the channel's own one (#300).
+  const homeRoles = home.roles.length
+    ? home.roles.map((r) => `  ${r.role}: <@${r.holder}>`).join("\n")
+    : "  (none claimed)";
+  const latest = home.latestUpdate
+    ? `[${home.latestUpdate.at}] (${home.latestUpdate.status}) ${home.latestUpdate.body}`
+    : "(no updates yet)";
+  return [
+    `THE INCIDENT ASKED ABOUT (named in the question; it is NOT the channel the question was asked in):`,
+    ...lines,
+    ``,
+    `THIS INCIDENT (the channel the question was asked in; "this", "here", "ours" and "we" mean this one):`,
+    `Incident ${home.incidentId}: ${home.name}`,
+    `Status: ${home.status}`,
+    `Severity: ${home.severity}`,
+    `Declared: ${home.createdAt}`,
+    `Resolved: ${home.resolvedAt ?? "not resolved"}`,
+    `Roles:\n${homeRoles}`,
+    `Latest update: ${latest}`,
   ].join("\n");
 }
 
@@ -203,6 +240,11 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
                 "the answer, say so briefly and suggest what you CAN do (post an " +
                 "update, change status/severity, escalate, summarize, or resolve). " +
                 "Refer to people with their Slack mention as given (e.g. <@U123>). " +
+                "When the context holds two incidents, the question was asked in " +
+                "the channel of the one labelled THIS INCIDENT and names the other: " +
+                "answer about both where the question compares or links them, name " +
+                "each by its id, and do not claim they are related unless the " +
+                "context shows it. " +
                 "No preamble, no markdown headings.",
             },
             { role: "user", content: `Context:\n${renderContext(ctx)}\n\nQuestion: ${question}` },
@@ -227,6 +269,18 @@ export function fallbackAnswer(ctx: IncidentContext): string {
   const roles = ctx.roles.length
     ? ctx.roles.map((r) => `${r.role}: <@${r.holder}>`).join(", ")
     : "no roles claimed yet";
+  const home = ctx.askedFrom;
+  if (home) {
+    // Asked from another incident's channel: one line for each, no commands
+    // offered, since nothing can be changed on the named incident from here.
+    const homeRoles = home.roles.length
+      ? home.roles.map((r) => `${r.role}: <@${r.holder}>`).join(", ")
+      : "no roles claimed yet";
+    return (
+      `${ctx.incidentId} (${ctx.name}) is *${ctx.status}* at *${ctx.severity}*. ${roles}. ` +
+      `This incident, ${home.incidentId} (${home.name}), is *${home.status}* at *${home.severity}*. ${homeRoles}.`
+    );
+  }
   return (
     `${ctx.incidentId} (${ctx.name}) is *${ctx.status}* at *${ctx.severity}*. ` +
     `${roles}. ${ctx.timeline.length} update(s) so far. ` +
@@ -263,10 +317,29 @@ export async function answerMention(
   env: Env,
   incidentId: string,
   question: string,
+  opts: { askedFromIncidentId?: string } = {},
 ): Promise<string> {
   const ctx = await buildIncidentContext(env, incidentId);
   if (!ctx) {
     return "I couldn't find this incident's details right now — try again in a moment.";
+  }
+  // Asked in another incident's channel: give the model that incident too, so
+  // a question comparing the two is not answered from one record only (#300).
+  const homeId = opts.askedFromIncidentId;
+  if (homeId && homeId !== incidentId) {
+    const home = await buildIncidentContext(env, homeId);
+    if (home) {
+      ctx.askedFrom = {
+        incidentId: home.incidentId,
+        name: home.name,
+        status: home.status,
+        severity: home.severity,
+        createdAt: home.createdAt,
+        resolvedAt: home.resolvedAt,
+        roles: home.roles,
+        latestUpdate: home.timeline.length ? home.timeline[home.timeline.length - 1] : null,
+      };
+    }
   }
   return buildIncidentAnswerer(env).answer(question, ctx);
 }
