@@ -152,6 +152,21 @@ describe("MCP live-response tools", () => {
     expect((await call("set_regions", { incident_id: id, regions: ["mars"] })).isError).toBe(true);
   });
 
+  it("raise_incident reports the severity and routing path it opened with (#303)", async () => {
+    const d = await call("raise_incident", { name: "mcplive defaults stated" });
+    expect(d.isError).toBe(false);
+    const defaults = JSON.parse(d.content[0].text) as { incident_id: string; severity: string; routing_path: string };
+    raised.push(defaults.incident_id);
+    expect(defaults).toMatchObject({ severity: "sev2", routing_path: "internal" });
+    const e = await call("raise_incident", { name: "mcplive explicit stated", severity: "sev1", routing_path: "external", body: "Partner down" });
+    expect(e.isError).toBe(false);
+    const explicit = JSON.parse(e.content[0].text) as { incident_id: string; severity: string; routing_path: string };
+    raised.push(explicit.incident_id);
+    expect(explicit).toMatchObject({ severity: "sev1", routing_path: "external" });
+    expect(await env.DB.prepare("SELECT severity, routing_path FROM incidents WHERE id = ?").bind(explicit.incident_id).first())
+      .toEqual({ severity: "sev1", routing_path: "external" });
+  });
+
   it("set_status supplies an attributed note when no note is provided", async () => {
     const id = await raise();
     expect((await call("set_status", { incident_id: id, status: "monitoring" })).isError).toBe(false);

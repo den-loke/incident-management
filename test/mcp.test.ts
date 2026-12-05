@@ -100,6 +100,78 @@ describe("MCP connector (/mcp)", () => {
     expect(Array.isArray(parsed.incidents)).toBe(true);
   });
 
+  // #303: an argument the tool cannot use is an error, never silently dropped.
+  async function toolError(name: string, args: Record<string, unknown>) {
+    const res = await rpc({ jsonrpc: "2.0", id: 40, method: "tools/call", params: { name, arguments: args } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { result: { isError: boolean; content: { text: string }[] } };
+    return body.result.isError ? body.result.content[0].text : null;
+  }
+
+  it("raise_incident rejects a severity, routing path or body it cannot use, opening nothing", async () => {
+    const title = "mcp303 never raised";
+    expect(await toolError("raise_incident", { name: title, severity: "critical" })).toBe("error: severity must be one of sev1, sev2, sev3");
+    expect(await toolError("raise_incident", { name: title, severity: 1 })).toMatch(/severity must be one of/);
+    expect(await toolError("raise_incident", { name: title, routing_path: "everyone" })).toBe(
+      "error: routing_path must be one of internal, external, support",
+    );
+    expect(await toolError("raise_incident", { name: title, body: 42 })).toBe("error: body must be a string");
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents WHERE name = ?").bind(title).first()).toEqual({ n: 0 });
+  });
+
+  it("read tools reject bad filters, periods and limits instead of ignoring them", async () => {
+    expect(await toolError("list_incidents", { severity: "critical" })).toMatch(/severity must be one of/);
+    expect(await toolError("list_incidents", { routing_path: "everyone" })).toMatch(/routing_path must be one of/);
+    expect(await toolError("list_incidents", { limit: "2" })).toBe("error: limit must be a whole number");
+    expect(await toolError("list_incidents", { limit: 1.5 })).toBe("error: limit must be a whole number");
+    expect(await toolError("get_report", { period: "1y" })).toBe("error: period must be one of 7d, 30d, 90d, all");
+    expect(await toolError("get_insights", { period: 30 })).toMatch(/period must be one of/);
+    expect(await toolError("list_follow_ups", { open_only: "false" })).toBe("error: open_only must be true or false");
+    // Leaving them out (or null) still means the defaults.
+    expect(await toolError("list_incidents", { severity: null, limit: null })).toBeNull();
+    expect(await toolError("get_report", {})).toBeNull();
+    expect(await toolError("list_follow_ups", { open_only: false })).toBeNull();
+  });
+
+  it("list_incidents clamps limit to 1..500", async () => {
+    const list = async (limit: number) => {
+      const res = await rpc({ jsonrpc: "2.0", id: 41, method: "tools/call", params: { name: "list_incidents", arguments: { limit } } });
+      const body = (await res.json()) as { result: { isError: boolean; content: { text: string }[] } };
+      expect(body.result.isError).toBe(false);
+      return (JSON.parse(body.result.content[0].text) as { incidents: unknown[] }).incidents.length;
+    };
+    expect(await list(-1)).toBeLessThanOrEqual(1);
+    expect(await list(0)).toBeLessThanOrEqual(1);
+    expect(await list(100000)).toBeLessThanOrEqual(500);
+  });
+
+  it("a request that is not an object is an Invalid Request, not a crash", async () => {
+    for (const bad of [null, 7, "ping", {}, { jsonrpc: "2.0", id: 9 }]) {
+      const res = await rpc(bad);
+      expect(res.status).toBeLessThan(500);
+      expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32600);
+    }
+    const noMethod = (await (await rpc({ jsonrpc: "2.0", id: 9 })).json()) as { id: number };
+    expect(noMethod.id).toBe(9);
+    const empty = await rpc([]);
+    expect(empty.status).toBe(400);
+    expect(((await empty.json()) as { error: { code: number } }).error.code).toBe(-32600);
+  });
+
+  it("a batch answers its good items and marks the bad ones Invalid Request", async () => {
+    const res = await rpc([1, null, [], { jsonrpc: "2.0", id: 12, method: "ping" }]);
+    expect(res.status).toBe(200);
+    const arr = (await res.json()) as { id: number | null; error?: { code: number }; result?: unknown }[];
+    expect(arr).toHaveLength(4);
+    expect(arr.filter((r) => r.error?.code === -32600)).toHaveLength(3);
+    expect(arr.find((r) => r.id === 12)?.result).toEqual({});
+  });
+
+  it("tools/call arguments must be an object", async () => {
+    const res = await rpc({ jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "list_incidents", arguments: [1] } });
+    expect(((await res.json()) as { error: { code: number } }).error.code).toBe(-32602);
+  });
+
   it("unknown tool → JSON-RPC error; unknown method → method-not-found", async () => {
     const t = (await (await rpc({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "nope" } })).json()) as {
       error?: { code: number };
