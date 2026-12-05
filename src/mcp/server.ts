@@ -16,7 +16,7 @@ import { buildReport, periodWindow } from "../reporting/service";
 import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
-import { isRoutingPath, type IncidentSeverity } from "../status/types";
+import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
@@ -86,9 +86,46 @@ function agentLabel(agentName: string): string {
   return `:robot_face: _${escapeMrkdwn(agentName)} (agent)_`;
 }
 
+const PERIODS = ["7d", "30d", "90d", "all"];
+const SEVERITIES = ["sev1", "sev2", "sev3"] as const;
+
+// Argument checks (#303). A value an agent sends but we cannot use is an error
+// naming what is allowed, never a silent fall back to the default: an agent
+// that asked for "critical" must not be told its SEV2 incident was raised as
+// asked. Leaving an optional argument out (or null) keeps the default.
+
 function period(args: Record<string, unknown>): string {
-  const p = typeof args.period === "string" ? args.period : "30d";
-  return ["7d", "30d", "90d", "all"].includes(p) ? p : "30d";
+  const p = args.period;
+  if (p === undefined || p === null) return "30d";
+  if (typeof p !== "string" || !PERIODS.includes(p)) throw new Error(`period must be one of ${PERIODS.join(", ")}`);
+  return p;
+}
+
+function severityArg(v: unknown): IncidentSeverity | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (v !== "sev1" && v !== "sev2" && v !== "sev3") throw new Error(`severity must be one of ${SEVERITIES.join(", ")}`);
+  return v;
+}
+
+function routingPathArg(v: unknown): RoutingPath | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!isRoutingPath(v)) throw new Error(`routing_path must be one of ${ROUTING_PATHS.join(", ")}`);
+  return v;
+}
+
+function booleanArg(v: unknown, field: string): boolean | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "boolean") throw new Error(`${field} must be true or false`);
+  return v;
+}
+
+const MAX_LIST_LIMIT = 500;
+
+/** A row limit: a whole number, clamped to 1..500. Omitted → the tool's default. */
+function limitArg(v: unknown): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isInteger(v)) throw new Error("limit must be a whole number");
+  return Math.min(Math.max(v, 1), MAX_LIST_LIMIT);
 }
 
 /** Analytics tools plus narrowly scoped live-response actions (raise, update,
@@ -126,10 +163,11 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, agentName) => {
       const name = typeof args.name === "string" ? args.name.trim() : "";
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
+      if (args.body !== undefined && args.body !== null && typeof args.body !== "string") throw new Error("body must be a string");
       const body = typeof args.body === "string" ? args.body.trim() : undefined;
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");
-      const severity = args.severity === "sev1" || args.severity === "sev2" || args.severity === "sev3" ? args.severity : undefined;
-      const routingPath = isRoutingPath(args.routing_path) ? args.routing_path : undefined;
+      const severity = severityArg(args.severity);
+      const routingPath = routingPathArg(args.routing_path);
       const regions = regionsArg(args.regions);
       const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions, dedupe: true });
       // A retry or a second agent declaring the same title moments later gets
@@ -145,7 +183,17 @@ export const MCP_TOOLS: ToolDef[] = [
         actor: `mcp:${agentName}`, action: "incident.declare", target_type: "incident",
         target_id: result.incidentId, source: "mcp", detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions },
       });
-      return { incident_id: result.incidentId, regions: regionsLabel(regions) };
+      // Say what the incident was actually opened with, so an agent can see
+      // the defaults that applied to anything it left out.
+      const opened = await new D1Db(env.DB).get<{ severity: string | null; routing_path: string | null }>(
+        "SELECT severity, routing_path FROM incidents WHERE id = ?", [result.incidentId],
+      );
+      return {
+        incident_id: result.incidentId,
+        severity: opened?.severity ?? severity ?? "sev2",
+        routing_path: opened?.routing_path ?? routingPath ?? "internal",
+        regions: regionsLabel(regions),
+      };
     },
   },
   {
@@ -308,7 +356,7 @@ export const MCP_TOOLS: ToolDef[] = [
       properties: { open_only: { type: "boolean", description: "Only outstanding items (default true)." } },
     },
     handler: async (env, args) => {
-      const onlyOpen = args.open_only !== false;
+      const onlyOpen = booleanArg(args.open_only, "open_only") ?? true;
       return { follow_ups: await listFollowUps(new D1Db(env.DB), onlyOpen) };
     },
   },
@@ -321,19 +369,14 @@ export const MCP_TOOLS: ToolDef[] = [
       properties: {
         severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
         routing_path: { type: "string", enum: ["internal", "external", "support"] },
-        limit: { type: "number", description: "Max rows (default 100)." },
+        limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: "Max rows (default 100, at most 500)." },
       },
     },
     handler: async (env, args) => {
-      const sev = args.severity;
-      const rp = args.routing_path;
-      return {
-        incidents: await listIncidentHistory(new D1Db(env.DB), {
-          severity: sev === "sev1" || sev === "sev2" || sev === "sev3" ? (sev as IncidentSeverity) : undefined,
-          routing_path: isRoutingPath(rp) ? rp : undefined,
-          limit: typeof args.limit === "number" ? args.limit : undefined,
-        }),
-      };
+      const severity = severityArg(args.severity);
+      const routing_path = routingPathArg(args.routing_path);
+      const limit = limitArg(args.limit);
+      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit }) };
     },
   },
   {
@@ -397,7 +440,15 @@ function rpcError(id: JsonRpcRequest["id"], code: number, message: string) {
 
 /** Dispatch one JSON-RPC request against the MCP surface. Returns the response
  * object, or null for a notification (no id → no reply). */
-export async function dispatchMcp(env: Env, req: JsonRpcRequest, agentName: string): Promise<object | null> {
+export async function dispatchMcp(env: Env, input: unknown, agentName: string): Promise<object | null> {
+  // Anything that is not a request object with a method (null, a number, a
+  // nested array, {}) is an Invalid Request, not a crash (#303).
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return rpcError(null, -32600, "invalid request");
+  const req = input as JsonRpcRequest;
+  if (typeof req.method !== "string") {
+    const id = typeof req.id === "string" || typeof req.id === "number" ? req.id : null;
+    return rpcError(id, -32600, "invalid request: method is required");
+  }
   const isNotification = req.id === undefined || req.id === null;
   switch (req.method) {
     case "initialize":
@@ -418,7 +469,9 @@ export async function dispatchMcp(env: Env, req: JsonRpcRequest, agentName: stri
       const name = typeof req.params?.name === "string" ? req.params.name : "";
       const tool = TOOL_BY_NAME.get(name);
       if (!tool) return rpcError(req.id, -32602, `unknown tool: ${name}`);
-      const args = (req.params?.arguments as Record<string, unknown>) ?? {};
+      const rawArgs = req.params?.arguments ?? {};
+      if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) return rpcError(req.id, -32602, "arguments must be an object");
+      const args = rawArgs as Record<string, unknown>;
       try {
         const data = await tool.handler(env, args, agentName);
         // MCP tool result: content array. We return the JSON as text content.
