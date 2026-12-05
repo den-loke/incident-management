@@ -5,6 +5,7 @@
 // doesn't belong in the sink fan-out. See ROADMAP.md.
 
 import type { Env } from "../env";
+import { agentLabel, agentPlainLabel } from "../slack/escape";
 import { D1Db } from "../status/d1";
 import {
   SEVERITY_LABEL,
@@ -47,6 +48,8 @@ export async function setSeverity(
   severity: IncidentSeverity,
   /** Slack user id (or `web:<id>`) of whoever changed it, named in the channel notice. */
   actor?: string,
+  /** `agent`: name of the MCP agent that changed it, named in the notice and the timeline (#304). */
+  opts: { agent?: string } = {},
 ): Promise<SeverityOutcome> {
   const db = new D1Db(env.DB);
   // Compare-and-swap: the write only lands if severity is still what we read,
@@ -70,7 +73,13 @@ export async function setSeverity(
   // Record the change on the timeline at the incident's current status.
   await db.run(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [uid("iu"), incidentId, `Severity set to ${SEVERITY_LABEL[severity]}.`, inc.status, nowIso()],
+    [
+      uid("iu"),
+      incidentId,
+      `Severity set to ${SEVERITY_LABEL[severity]}${opts.agent ? ` by ${agentPlainLabel(opts.agent)}` : ""}.`,
+      inc.status,
+      nowIso(),
+    ],
   );
 
   // Refresh the pinned dashboard so the card shows the new severity in place,
@@ -80,7 +89,9 @@ export async function setSeverity(
     await refreshDashboard(env, incidentId);
     const from = inc.severity ? ` from ${SEVERITY_LABEL[inc.severity]}` : "";
     const user = actor?.replace(/^web:/, "");
-    const by = user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
+    const by = opts.agent
+      ? ` by ${agentLabel(opts.agent)}`
+      : user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
     await announceInChannel(env, incidentId, `:rotating_light: Severity changed${from} to *${SEVERITY_LABEL[severity]}*${by}.`);
   } catch {
     /* non-fatal */

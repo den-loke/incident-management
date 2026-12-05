@@ -385,9 +385,11 @@ export async function setSeverityIfOpen(
   env: Env,
   incidentId: string,
   severity: IncidentSeverity,
+  /** Name of the agent making the change, named in the channel notice and timeline. */
+  agent?: string,
 ): Promise<"ok" | "resolved" | "not_found"> {
   const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity }));
+  const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity, agent }));
   const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
   return out.ok ? "ok" : (out.reason ?? "not_found");
 }
@@ -397,9 +399,11 @@ export async function setRegionsIfOpen(
   env: Env,
   incidentId: string,
   regions: RegionId[],
+  /** Name of the agent making the change, named in the channel notice and timeline. */
+  agent?: string,
 ): Promise<"ok" | "resolved" | "not_found"> {
   const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "setRegionsIfOpen", regions }));
+  const res = await stub.fetch(commandRequest({ cmd: "setRegionsIfOpen", regions, agent }));
   const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
   return out.ok ? "ok" : (out.reason ?? "not_found");
 }

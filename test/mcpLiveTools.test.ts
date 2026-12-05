@@ -4,6 +4,7 @@ import { D1Db } from "../src/status/d1";
 import { resolveIncident } from "../src/incidents/commands";
 import { createAgentToken, revokeAgentToken } from "../src/mcp/agentTokens";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
+import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { __setUsergroupClient } from "../src/teams/service";
@@ -74,7 +75,10 @@ beforeEach(() => {
   slack = new FakeSlackClient(true);
   __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer(true) });
 });
-afterEach(() => __resetIncidentClientOverrides());
+afterEach(() => {
+  __resetIncidentClientOverrides();
+  __setDashboardSlackClient(undefined);
+});
 afterAll(async () => {
   __setUsergroupClient(null);
   for (const id of raised) {
@@ -171,6 +175,38 @@ describe("MCP live-response tools", () => {
     const id = await raise();
     expect((await call("set_status", { incident_id: id, status: "monitoring" })).isError).toBe(false);
     expect(slack.posted.some((m) => m.text.includes("*Monitoring*") && m.text.includes(`${AGENT} (agent)`))).toBe(true);
+  });
+
+  it("severity, region and component changes by an agent name the agent in the channel and on the timeline (#304)", async () => {
+    // Its own incident: raise() reuses one incident across tests (duplicate-declare guard).
+    const made = await call("raise_incident", { name: "mcplive attribution check", severity: "sev3" });
+    const { incident_id: id } = JSON.parse(made.content[0].text) as { incident_id: string };
+    raised.push(id);
+    const cmp = (await env.DB.prepare("SELECT id, name FROM components ORDER BY name LIMIT 1").first<{ id: string; name: string }>())!;
+    // Change notices go out through the dashboard's Slack client.
+    __setDashboardSlackClient(() => slack);
+    const label = `:robot_face: _${AGENT} (agent)_`;
+    const lastUpdate = async () =>
+      (await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY rowid DESC").bind(id)
+        .first<{ body: string }>())!.body;
+
+    expect((await call("set_severity", { incident_id: id, severity: "sev1" })).isError).toBe(false);
+    expect(slack.posted.some((m) => m.text.includes("Severity changed") && m.text.endsWith(` by ${label}.`))).toBe(true);
+    expect(await lastUpdate()).toBe(`Severity set to SEV1 · Major by ${AGENT} (agent).`);
+
+    expect((await call("set_regions", { incident_id: id, regions: ["au", "sg"] })).isError).toBe(false);
+    expect(slack.posted.some((m) => m.text.includes("Affected regions changed") && m.text.endsWith(` by ${label}.`))).toBe(true);
+    expect(await lastUpdate()).toBe(`Affected regions set to Australia, Singapore by ${AGENT} (agent).`);
+
+    expect((await call("set_components", { incident_id: id, components: [cmp.id] })).isError).toBe(false);
+    expect(slack.posted.some((m) =>
+      m.text === `:jigsaw: Affected components changed from *none* to *${cmp.name}* by ${label}.`)).toBe(true);
+    expect(await lastUpdate()).toBe(`Affected components set to ${cmp.name} by ${AGENT} (agent).`);
+
+    // Setting what is already there announces nothing new.
+    const posted = slack.posted.length;
+    expect((await call("set_components", { incident_id: id, components: [cmp.id] })).isError).toBe(false);
+    expect(slack.posted.length).toBe(posted);
   });
 
   it.each(["sev1", "sev2", "sev3"])("set_severity accepts %s and audits the token identity", async (severity) => {

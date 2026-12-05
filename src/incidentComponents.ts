@@ -7,6 +7,7 @@
 // maintenance while it is open.
 
 import type { Env } from "./env";
+import { agentLabel, agentPlainLabel, escapeMrkdwn } from "./slack/escape";
 import { D1Db } from "./status/d1";
 import type { Component } from "./status/types";
 
@@ -43,6 +44,12 @@ export async function setIncidentComponents(
   env: Env,
   incidentId: string,
   componentIds: string[],
+  /**
+   * Name of the MCP agent making the change (#304). An agent's change is named
+   * on the timeline and announced in the channel, since nobody there asked for
+   * it; a person's change from the web keeps the quiet card refresh.
+   */
+  agent?: string,
 ): Promise<"ok" | "resolved" | "not_found"> {
   const db = new D1Db(env.DB);
   const inc = await db.get<{ status: string; components: string }>(
@@ -60,14 +67,26 @@ export async function setIncidentComponents(
     incidentId,
   ]);
   const names = await db.all<{ id: string; name: string }>("SELECT id, name FROM components ORDER BY name");
-  const label = componentIds.length
-    ? componentIds.map((id) => names.find((n) => n.id === id)?.name ?? id).join(", ")
-    : "none";
+  const labelOf = (ids: string[]) =>
+    ids.length ? ids.map((id) => names.find((n) => n.id === id)?.name ?? id).join(", ") : "none";
+  const label = labelOf(componentIds);
   await db.run(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [`iu_${crypto.randomUUID()}`, incidentId, `Affected components set to ${label}.`, inc.status, new Date().toISOString()],
+    [`iu_${crypto.randomUUID()}`, incidentId, `Affected components set to ${label}${agent ? ` by ${agentPlainLabel(agent)}` : ""}.`, inc.status, new Date().toISOString()],
   );
   await refreshCardQuietly(env, incidentId);
+  if (agent) {
+    try {
+      const { announceInChannel } = await import("./incidents/dashboard");
+      await announceInChannel(
+        env,
+        incidentId,
+        `:jigsaw: Affected components changed from *${escapeMrkdwn(labelOf(before))}* to *${escapeMrkdwn(label)}* by ${agentLabel(agent)}.`,
+      );
+    } catch {
+      /* non-fatal */
+    }
+  }
   return "ok";
 }
 

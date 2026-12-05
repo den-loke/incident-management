@@ -7,6 +7,7 @@
 // without picking regions read as all.
 
 import type { Env } from "./env";
+import { agentLabel, agentPlainLabel } from "./slack/escape";
 import { D1Db } from "./status/d1";
 
 export const REGIONS = [
@@ -62,7 +63,8 @@ export async function setIncidentRegions(
   incidentId: string,
   regions: RegionId[],
   actor?: string,
-  opts: { announce?: boolean } = {},
+  /** `agent`: name of the MCP agent that changed it, named in the notice and the timeline (#304). */
+  opts: { announce?: boolean; agent?: string } = {},
 ): Promise<boolean> {
   const db = new D1Db(env.DB);
   const inc = await db.get<{ status: string; regions: string }>(
@@ -77,7 +79,7 @@ export async function setIncidentRegions(
   await db.run("UPDATE incidents SET regions = ? WHERE id = ?", [JSON.stringify(next), incidentId]);
   await db.run(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [`iu_${crypto.randomUUID()}`, incidentId, `Affected regions set to ${regionsLabel(next)}.`, inc.status, new Date().toISOString()],
+    [`iu_${crypto.randomUUID()}`, incidentId, `Affected regions set to ${regionsLabel(next)}${opts.agent ? ` by ${agentPlainLabel(opts.agent)}` : ""}.`, inc.status, new Date().toISOString()],
   );
 
   if (opts.announce === false) return true;
@@ -85,7 +87,9 @@ export async function setIncidentRegions(
     const { refreshDashboard, announceInChannel } = await import("./incidents/dashboard");
     await refreshDashboard(env, incidentId);
     const user = actor?.replace(/^web:/, "");
-    const by = user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
+    const by = opts.agent
+      ? ` by ${agentLabel(opts.agent)}`
+      : user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
     await announceInChannel(
       env,
       incidentId,
