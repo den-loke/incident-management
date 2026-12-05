@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
+import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
   __resetIncidentClientOverrides,
@@ -467,6 +467,49 @@ describe("conversational control — router dispatch", () => {
     expect(reply?.text).toContain(b.incidentId);
     expect(reply?.text).toContain(`<#${b.channelId}>`);
     expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("a question comparing this incident with ANOTHER one gets both records, each labelled (#300)", async () => {
+    const a = await declareInChannel("CV kiosk payments failing");
+    const b = await declareInChannel("CV receipt emails late");
+    await new D1Db(env.DB).run(
+      "INSERT OR IGNORE INTO incident_roles (incident_id, role, slack_user_id) VALUES (?, 'engineering_lead', 'U_HOMELEAD')",
+      [a.incidentId],
+    );
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      mention(a.channelId, `<@U_BOT> is this related to ${b.incidentId}? who leads each?`, "U_SUP"),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "answered", incidentId: b.incidentId, intent: "other-incident" });
+    // The model is asked about the named incident and is given the channel's own one too.
+    expect(fake.calls).toHaveLength(1);
+    const ctx = fake.calls[0].ctx;
+    expect(ctx.incidentId).toBe(b.incidentId);
+    expect(ctx.askedFrom).toMatchObject({ incidentId: a.incidentId, name: "CV kiosk payments failing" });
+    expect(ctx.askedFrom?.roles.map((r) => r.holder)).toContain("U_HOMELEAD");
+    const prompt = renderContext(ctx);
+    expect(prompt).toContain(`Incident ${b.incidentId}:`);
+    expect(prompt).toContain(`Incident ${a.incidentId}:`);
+    expect(prompt.indexOf("THE INCIDENT ASKED ABOUT")).toBeLessThan(prompt.indexOf(`Incident ${b.incidentId}:`));
+    expect(prompt.indexOf("THIS INCIDENT")).toBeLessThan(prompt.indexOf(`Incident ${a.incidentId}:`));
+    // The reply covers both, still points at the other channel, and posts nothing there.
+    const reply = slack.posted.find((p) => p.channel === a.channelId);
+    expect(reply?.text).toContain(a.incidentId);
+    expect(reply?.text).toContain("<@U_HOMELEAD>");
+    expect(reply?.text).toContain(`<#${b.channelId}>`);
+    expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("a question in an incident's own channel carries no second incident (#300)", async () => {
+    const a = await declareInChannel("CV single record question");
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    await routeSlackEvent(mention(a.channelId, "<@U_BOT> who is the engineering lead?"), env as any);
+    expect(fake.calls.at(-1)?.ctx.askedFrom).toBeUndefined();
+    expect(renderContext(fake.calls.at(-1)!.ctx)).not.toContain("THIS INCIDENT");
   });
 
   it("@bot 'what other incidents are open?' inside an incident channel lists the others, not this one (#299)", async () => {
