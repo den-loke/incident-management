@@ -1,7 +1,7 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyPublishButton, applyReaction, closePendingSuggestions, recordSuggestion } from "../src/incidents/suggestions";
+import { announceWebPublish, applyPublishButton, applyReaction, closePendingSuggestions, recordSuggestion } from "../src/incidents/suggestions";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { __setPostmortemSummarizer } from "../src/postmortem/service";
@@ -224,6 +224,39 @@ describe("post-mortem publish suggestion (Publish / Keep as draft buttons)", () 
     const out = await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_late");
     expect(out.result).toBe("accepted");
     expect((await pmStatus(incidentId))?.published_at).toBe(before);
+  });
+
+  it("a web publish after Keep as draft rewrites the prompt to published (#308)", async () => {
+    const incidentId = await declareAndResolve("PM suggest web after keep");
+    const [sug] = await publishSuggestions(incidentId);
+    await applyPublishButton(env as any, sug.channel, sug.ts, false, "U_pm_keeper");
+    await new PostmortemStore(new D1Db(env.DB)).publish(incidentId);
+    const postsBefore = slack.posted.length;
+
+    await announceWebPublish(env as any, incidentId, "web:U_pm_web2");
+    const [after] = await publishSuggestions(incidentId);
+    expect(after.status).toBe("accepted");
+    expect(after.decided_by).toBe("web:U_pm_web2");
+    const last = slack.updated.filter((u) => u.ts === sug.ts).at(-1);
+    expect(last?.text).toContain("published by <@U_pm_web2> (web)");
+    expect(last?.text).not.toContain("kept as a draft");
+    // The prompt was rewritten, so no extra note is posted.
+    expect(slack.posted.length).toBe(postsBefore);
+    // A late click on the old prompt still changes nothing.
+    const before = (await pmStatus(incidentId))?.published_at;
+    await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_late2");
+    expect((await pmStatus(incidentId))?.published_at).toBe(before);
+  });
+
+  it("a web publish with no prompt to rewrite posts a note in the channel (#308)", async () => {
+    const incidentId = await declareAndResolve("PM suggest web no prompt");
+    const [sug] = await publishSuggestions(incidentId);
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(incidentId).run();
+    await new PostmortemStore(new D1Db(env.DB)).publish(incidentId);
+
+    await announceWebPublish(env as any, incidentId, "web:U_pm_web3");
+    const note = slack.posted.filter((p) => p.channel === sug.channel).at(-1);
+    expect(note?.text).toContain(`The post-mortem for *${incidentId}* was published by <@U_pm_web3> (web)`);
   });
 
   it("publishing from the web closes the pending prompt so a late click does nothing", async () => {

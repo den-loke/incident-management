@@ -370,3 +370,52 @@ export async function closePendingSuggestions(
     }
   }
 }
+
+/**
+ * A post-mortem was just published on the web: make the incident channel say
+ * so (#308). A pending "publish this draft?" prompt is closed and rewritten as
+ * before. If the prompt had already been answered "Keep as draft", it would go
+ * on saying the write-up is a draft, so the most recent one is marked accepted
+ * and rewritten to "published by ... (web)". With no prompt at all (resolved
+ * before prompts existed, or the post failed) a short note is posted instead.
+ * Best-effort: the publish stands whatever Slack does.
+ */
+export async function announceWebPublish(env: Env, incidentId: string, decidedBy: string): Promise<void> {
+  const db = new D1Db(env.DB);
+  const hadPending = await db.get<{ id: string }>(
+    "SELECT id FROM incident_suggestions WHERE incident_id = ? AND kind = 'publish_postmortem' AND status = 'pending' LIMIT 1",
+    [incidentId],
+  );
+  await closePendingSuggestions(env, incidentId, "publish_postmortem", "accepted", decidedBy);
+  if (hadPending) return;
+
+  const last = await db.get<Suggestion>(
+    "SELECT * FROM incident_suggestions WHERE incident_id = ? AND kind = 'publish_postmortem' ORDER BY created_at DESC, ts DESC LIMIT 1",
+    [incidentId],
+  );
+  if (last) {
+    await db.run(
+      "UPDATE incident_suggestions SET status = 'accepted', decided_by = ?, decided_at = ? WHERE id = ?",
+      [decidedBy, nowIso(), last.id],
+    );
+    await settlePublishPrompt(env, last, "published", decidedBy);
+    return;
+  }
+
+  try {
+    const ch = await db.get<{ channel: string | null }>(
+      "SELECT channel FROM incident_channels WHERE incident_id = ?",
+      [incidentId],
+    );
+    if (!ch?.channel) return;
+    const { buildDeclareSlack } = await import("./commands");
+    const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
+    const who = decidedBy.startsWith("web:") ? `<@${decidedBy.slice(4)}> (web)` : `<@${decidedBy}>`;
+    await (await buildDeclareSlack(env)).postMessage(
+      ch.channel,
+      `:white_check_mark: The post-mortem for *${incidentId}* was published by ${who}.${base ? ` <${base}/incidents/${incidentId}|Read it>.` : ""}`,
+    );
+  } catch {
+    /* non-fatal */
+  }
+}

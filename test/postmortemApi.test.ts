@@ -188,6 +188,24 @@ describe("post-mortem API", () => {
     expect(after.action_items[0].done).toBe(true);
   });
 
+  it("publishing again changes nothing: same published time, one audit entry (#308)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    const first = await req("POST", `/api/incidents/${id}/postmortem/publish`, c);
+    expect(await first.json()).toEqual({ ok: true });
+    const before = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+
+    const again = await req("POST", `/api/incidents/${id}/postmortem/publish`, c);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ ok: true, already_published: true });
+    const after = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(after.published_at).toBe(before.published_at);
+    const audits = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'postmortem.publish' AND target_id = ?",
+    ).bind(id).first<{ n: number }>();
+    expect(audits?.n).toBe(1);
+  });
+
   it("won't publish while the incident is open, or with no post-mortem (#195)", async () => {
     const c = await cookie();
     const d = (await (await req("POST", "/api/incidents", c, { name: "Still burning" })).json()) as {
