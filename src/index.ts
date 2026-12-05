@@ -865,7 +865,13 @@ export default {
       if (!(await incidentExists(env, decodeURIComponent(updateMatch[1])))) {
         return json({ error: "not_found" }, 404);
       }
-      if (!(await postIncidentUpdate(env, decodeURIComponent(updateMatch[1]), text, status))) {
+      // Name the signed-in person, exactly as the Slack paths do (#311):
+      // "<@U>: text" for a plain update, "... by <@U>: text" for a status change.
+      const by = `<@${session.user_id}>`;
+      const posted = status
+        ? await postIncidentUpdate(env, decodeURIComponent(updateMatch[1]), text, status, { by })
+        : await postIncidentUpdate(env, decodeURIComponent(updateMatch[1]), `${by}: ${text}`);
+      if (!posted) {
         return json({ error: "resolved" }, 409);
       }
       await recordAudit(env, {

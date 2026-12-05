@@ -102,6 +102,34 @@ describe("incident management API", () => {
     expect(inc?.status).toBe("identified");
   });
 
+  it("names the signed-in person on web updates, like the Slack paths (#311)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (
+      await post("/api/incidents", cookie, { name: "Refunds stuck" })
+    ).json()) as { incidentId: string };
+    const latest = () =>
+      env.DB.prepare("SELECT latest_update, latest_update_by FROM incidents WHERE id = ?")
+        .bind(incidentId)
+        .first<{ latest_update: string | null; latest_update_by: string | null }>();
+    const bodies = async () =>
+      (
+        await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ?")
+          .bind(incidentId)
+          .all<{ body: string }>()
+      ).results.map((r) => r.body);
+
+    // Plain update: "<@U>: text" in the channel, author on the pinned card.
+    expect((await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "refunds are flowing again" })).status).toBe(200);
+    expect(await latest()).toEqual({ latest_update: "refunds are flowing again", latest_update_by: "<@U1>" });
+    expect(await bodies()).toContain("<@U1>: refunds are flowing again");
+
+    // Status change: the note stays bare, the author rides on the notice and the card.
+    expect(
+      (await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "watching error rates", status: "monitoring" })).status,
+    ).toBe(200);
+    expect(await latest()).toEqual({ latest_update: "watching error rates", latest_update_by: "<@U1>" });
+  });
+
   it("refuses to resolve through an update: that's a two-person sign-off (#195)", async () => {
     const cookie = await authedCookie();
     const declared = (await (
