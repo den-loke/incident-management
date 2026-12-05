@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { ruleClassify, stripMention, isQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
@@ -467,6 +467,47 @@ describe("conversational control — router dispatch", () => {
     expect(reply?.text).toContain(b.incidentId);
     expect(reply?.text).toContain(`<#${b.channelId}>`);
     expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("@bot 'what other incidents are open?' inside an incident channel lists the others, not this one (#299)", async () => {
+    const a = await declareInChannel("CV checkout errors");
+    const b = await declareInChannel("CV loyalty points late");
+    for (const q of ["what other incidents are open right now?", "are there any other open incidents at the moment?"]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${q}`, "U_SUP"), env as any);
+      expect(res).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-open-incidents" });
+      const reply = slack.posted.find((p) => p.channel === a.channelId);
+      expect(reply?.text).toContain("<@U_SUP>");
+      expect(reply?.text).toContain("other incident");
+      expect(reply?.text).toContain(b.incidentId);
+      expect(reply?.text).toContain(`<#${b.channelId}>`);
+      // This channel's own incident is not listed as one of the "others".
+      expect(reply?.text).not.toContain(`<#${a.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+    }
+  });
+
+  it("isOtherIncidentsQuestion matches the general question only (#299)", () => {
+    for (const yes of [
+      "<@U_BOT> what other incidents are open right now?",
+      "are there any other open incidents at the moment?",
+      "how many incidents are open",
+      "do we have other incidents going on?",
+      "is anything else going on right now?",
+      "any other active incidents?",
+    ]) {
+      expect(isOtherIncidentsQuestion(yes), yes).toBe(true);
+    }
+    for (const no of [
+      "is this incident still open?",
+      "what's the status?",
+      "is anything else going on with the database?",
+      "is this related to INC-12 or other incidents?",
+      "other incidents are open, noting for the record",
+      "who is the engineering lead?",
+    ]) {
+      expect(isOtherIncidentsQuestion(no), no).toBe(false);
+    }
   });
 
   it("a command naming ANOTHER incident inside an incident channel acts only on this one (#207, #201)", async () => {

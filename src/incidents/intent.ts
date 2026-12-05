@@ -64,6 +64,27 @@ export function isQuestion(raw: string): boolean {
 }
 
 /**
+ * A question about the OTHER open incidents, asked without naming one ("what
+ * other incidents are open right now?", "are there any other open incidents?",
+ * "is anything else going on?"). Inside an incident channel this is answered
+ * with the list of open incidents rather than from this incident's record,
+ * which knows nothing about the others (#299). A question about this incident
+ * ("is this incident still open?") does not match.
+ */
+export function isOtherIncidentsQuestion(raw: string): boolean {
+  if (!isQuestion(raw)) return false;
+  const text = stripMention(raw).trim().toLowerCase();
+  if (/\binc[\s_-]?\d+\b/.test(text)) return false;
+  const state = "(?:open|active|ongoing|live|running|in progress|going on|happening)";
+  return (
+    new RegExp(`\\bother\\s+(?:${state}\\s+)?incidents?\\b`).test(text) ||
+    new RegExp(`\\b(?:what|which|how many|any|are there|do we have)\\b.*\\bincidents\\b.*\\b${state}\\b`).test(text) ||
+    new RegExp(`\\b(?:what|which|how many|any|are there|do we have)\\b.*\\b${state}\\s+incidents\\b`).test(text) ||
+    /\b(?:anything|something)\s+else\s+(?:is\s+)?(?:open|going on|happening)\b(?!\s+(?:with|on|in|to|for)\b)/.test(text)
+  );
+}
+
+/**
  * A severity level that doesn't exist ("set severity to sev7", "sev0"), or null.
  * Only SEV1-SEV3 exist; without this, "sev7" fell through to the question
  * answerer, which replied with a confusing note about documented levels (#149).
