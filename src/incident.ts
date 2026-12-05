@@ -93,10 +93,14 @@ interface PostUpdateCommand {
 interface SetSeverityIfOpenCommand {
   cmd: "setSeverityIfOpen";
   severity: IncidentSeverity;
+  /** Name of the agent making the change (#304). */
+  agent?: string;
 }
 interface SetRegionsIfOpenCommand {
   cmd: "setRegionsIfOpen";
   regions: string[];
+  /** Name of the agent making the change (#304). */
+  agent?: string;
 }
 interface ResolveCommand {
   cmd: "resolve";
@@ -263,26 +267,26 @@ export class Incident implements DurableObject {
         );
       }
       case "setSeverityIfOpen": {
-        const { severity } = command;
+        const { severity, agent } = command;
         return json(
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             const incidentId = await this.requireIncidentId();
             const { setSeverity } = await import("./incidents/severity");
-            const outcome = await setSeverity(this.env, incidentId, severity);
+            const outcome = await setSeverity(this.env, incidentId, severity, undefined, { agent });
             if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
             return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
           }),
         );
       }
       case "setRegionsIfOpen": {
-        const { regions } = command;
+        const { regions, agent } = command;
         return json(
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             const incidentId = await this.requireIncidentId();
             const { setIncidentRegions, parseRegions } = await import("./regions");
-            const found = await setIncidentRegions(this.env, incidentId, parseRegions(regions));
+            const found = await setIncidentRegions(this.env, incidentId, parseRegions(regions), undefined, { agent });
             return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
           }),
         );

@@ -17,6 +17,19 @@ export function escapeMrkdwn(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/**
+ * Attribution for anything an agent (MCP) does in an incident channel, so a
+ * change nobody in the channel asked for says who made it (#304).
+ */
+export function agentLabel(agentName: string): string {
+  return `:robot_face: _${escapeMrkdwn(agentName)} (agent)_`;
+}
+
+/** The same attribution as plain text, for timeline entries. */
+export function agentPlainLabel(agentName: string): string {
+  return `${agentName} (agent)`;
+}
+
 const BROADCAST = /<!(channel|here|everyone)(?:\|[^>]*)?>/gi;
 // User-group mentions: `<!subteam^S0123>` or `<!subteam^S0123|@eng>`.
 const SUBTEAM = /<!subteam\^[A-Za-z0-9]+(?:\|([^>]*))?>/gi;

@@ -20,7 +20,7 @@ import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath }
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { recordAudit } from "../audit/log";
-import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { agentLabel, neutralizeBroadcasts } from "../slack/escape";
 
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = { name: "incident-management", version: "1.0.0" };
@@ -79,11 +79,6 @@ function agentText(v: unknown, field: string, max: number): string | undefined {
   const t = v.trim();
   if (t.length > max) throw new Error(`${field} must be ${max} characters or fewer`);
   return t ? neutralizeBroadcasts(t) : undefined;
-}
-
-/** Attribution prefix for anything an agent posts into the incident channel. */
-function agentLabel(agentName: string): string {
-  return `:robot_face: _${escapeMrkdwn(agentName)} (agent)_`;
 }
 
 const PERIODS = ["7d", "30d", "90d", "all"];
@@ -267,7 +262,7 @@ export const MCP_TOOLS: ToolDef[] = [
         throw new Error("severity must be one of sev1, sev2, sev3");
       }
       const id = await requireOpenIncident(env, args);
-      const outcome = await setSeverityIfOpen(env, id, severity);
+      const outcome = await setSeverityIfOpen(env, id, severity, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordAudit(env, {
@@ -292,7 +287,7 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, agentName) => {
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
-      const outcome = await setRegionsIfOpen(env, id, regions);
+      const outcome = await setRegionsIfOpen(env, id, regions, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordAudit(env, {
@@ -317,7 +312,7 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, agentName) => {
       const components = await parseComponentIds(env, args.components, true);
       const id = await requireOpenIncident(env, args);
-      const outcome = await setIncidentComponents(env, id, components);
+      const outcome = await setIncidentComponents(env, id, components, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordAudit(env, {
