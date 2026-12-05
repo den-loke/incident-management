@@ -23,6 +23,7 @@ import { SEVERITY_LABEL } from "../status/types";
 import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
 import { regionsLabel, type RegionId } from "../regions";
+import { PostmortemStore } from "../postmortem/store";
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 
@@ -57,6 +58,20 @@ export interface IncidentContext {
     components: string;
   }[];
   /**
+   * The saved post-mortem and its action items (#307), so "who has the
+   * follow-ups?" and "is the write-up out?" are answered from the record
+   * instead of guessed from the timeline. Null when none has been saved yet;
+   * left undefined when it could not be loaded.
+   */
+  postmortem?: {
+    status: string;
+    updatedAt: string;
+    publishedAt: string | null;
+    summary: string;
+    rootCause: string;
+    actionItems: { description: string; owner: string | null; dueAt: string | null; done: boolean }[];
+  } | null;
+  /**
    * Set when the question was asked in ANOTHER incident's channel and named
    * this one (#300): a short record of the incident the person is standing in,
    * so "this", "each" and "which started first" can be answered about both.
@@ -80,6 +95,37 @@ function fmtDuration(seconds: number | null): string {
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   return `${h}h ${m % 60}m`;
+}
+
+/** Keep free text in the context short; the full write-up lives on the web. */
+function clip(text: string | null | undefined, max = 600): string {
+  const t = (text ?? "").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** The post-mortem section of the rendered context (#307). */
+function renderPostmortem(pm: IncidentContext["postmortem"]): string {
+  if (pm === undefined) return "  (could not be loaded; say you can't tell rather than that there is none)";
+  if (pm === null) return "  (none saved yet: no draft, nothing published, no action items)";
+  const state =
+    pm.status === "published"
+      ? `PUBLISHED${pm.publishedAt ? ` at ${pm.publishedAt}` : ""}`
+      : `DRAFT, not published yet (last saved ${pm.updatedAt}); its wording may still change`;
+  const items = pm.actionItems.length
+    ? pm.actionItems
+        .map(
+          (a, i) =>
+            `    ${i + 1}. ${a.description} | owner: ${a.owner ?? "nobody yet"} | ` +
+            `due: ${a.dueAt ?? "no date"} | ${a.done ? "DONE" : "open"}`,
+        )
+        .join("\n")
+    : "    (none)";
+  return [
+    `  State: ${state}`,
+    `  Summary: ${pm.summary || "(empty)"}`,
+    `  Root cause: ${pm.rootCause || "(empty)"}`,
+    `  Action items (${pm.actionItems.length}):\n${items}`,
+  ].join("\n");
 }
 
 /** Build the grounded context for an incident. Null if the incident is unknown. */
@@ -121,7 +167,38 @@ export async function buildIncidentContext(
     }
   }
 
+  // The post-mortem is best-effort context as well: a failed read leaves it
+  // out (undefined) rather than claiming there is none.
+  let postmortem: IncidentContext["postmortem"];
+  try {
+    const pm = await new PostmortemStore(db).get(incidentId);
+    postmortem = pm
+      ? {
+          status: pm.status,
+          updatedAt: pm.updated_at,
+          publishedAt: pm.published_at ?? null,
+          summary: clip(pm.summary),
+          rootCause: clip(pm.root_cause),
+          actionItems: pm.action_items.map((a) => ({
+            description: clip(a.description, 300),
+            // A linked Slack user becomes a working mention; a typed name
+            // stays plain text, as for the on-call above.
+            owner: a.owner_slack_id
+              ? `<@${a.owner_slack_id}>`
+              : a.owner?.trim()
+                ? `${a.owner.trim()} (name only, not a Slack mention)`
+                : null,
+            dueAt: a.due_at ?? null,
+            done: a.done,
+          })),
+        }
+      : null;
+  } catch {
+    /* leave undefined */
+  }
+
   return {
+    postmortem,
     incidentId: detail.id,
     name: detail.name,
     status: detail.status,
@@ -181,6 +258,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline:\n${timeline}`,
+    `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem)}`,
   ];
   const home = ctx.askedFrom;
   if (!home) return lines.join("\n");
@@ -245,6 +323,11 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
                 "answer about both where the question compares or links them, name " +
                 "each by its id, and do not claim they are related unless the " +
                 "context shows it. " +
+                "Questions about action items, follow-ups, their owners or due " +
+                "dates, and about the post-mortem (whether one exists, draft or " +
+                "published) are answered from the post-mortem section only, not " +
+                "from the timeline; list every action item asked about, one per " +
+                "line if there are several, and say when the write-up is a draft. " +
                 "No preamble, no markdown headings.",
             },
             { role: "user", content: `Context:\n${renderContext(ctx)}\n\nQuestion: ${question}` },

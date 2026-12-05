@@ -21,6 +21,8 @@ import { __setControlsSlackClient } from "../src/incidents/controls";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { PostmortemStore } from "../src/postmortem/store";
+import { D1Db } from "../src/status/d1";
 
 describe("incident answerer", () => {
   const created: string[] = [];
@@ -91,6 +93,53 @@ describe("incident answerer", () => {
     expect(ctx!.status).toBe("identified");
     expect(ctx!.roles.some((r) => r.holder === "U_ENG")).toBe(true);
     expect(ctx!.timeline.some((t) => t.body.includes("found the bad deploy"))).toBe(true);
+  });
+
+  it("puts the saved post-mortem and its action items in the context (#307)", async () => {
+    const { incidentId } = await declare("Pool saturation");
+    let ctx = await buildIncidentContext(env as any, incidentId);
+    expect(ctx!.postmortem).toBeNull();
+    expect(renderContext(ctx!)).toContain("none saved yet");
+
+    const store = new PostmortemStore(new D1Db(env.DB));
+    try {
+      const pm = await store.saveDraft(incidentId, {
+        summary: "Connection pool ran out",
+        impact: "",
+        root_cause: "Pool size too small",
+        contributing_factors: "",
+        action_items: ["Add a pool saturation alert", "Raise the pool size", "Write the runbook"],
+      });
+      const [alert, raise, runbook] = pm.action_items;
+      await store.setActionItemOwnerDue(alert.id, { owner: "Eddie", owner_slack_id: "U_EDDIE", due_at: "2026-12-12" });
+      await store.setActionItemOwnerDue(runbook.id, { owner: "Sam", owner_slack_id: null, due_at: null });
+      await store.setActionItemDone(raise.id, true);
+
+      ctx = await buildIncidentContext(env as any, incidentId);
+      expect(ctx!.postmortem!.status).toBe("draft");
+      expect(ctx!.postmortem!.actionItems).toHaveLength(3);
+      let text = renderContext(ctx!);
+      expect(text).toContain("DRAFT, not published yet");
+      expect(text).toContain("Root cause: Pool size too small");
+      expect(text).toMatch(/Add a pool saturation alert \| owner: <@U_EDDIE> \| due: 2026-12-12 \| open/);
+      expect(text).toMatch(/Raise the pool size \| owner: nobody yet \| due: no date \| DONE/);
+      expect(text).toMatch(/Write the runbook \| owner: Sam \(name only/);
+
+      await store.publish(incidentId);
+      ctx = await buildIncidentContext(env as any, incidentId);
+      text = renderContext(ctx!);
+      expect(ctx!.postmortem!.publishedAt).toBeTruthy();
+      expect(text).toContain(`PUBLISHED at ${ctx!.postmortem!.publishedAt}`);
+    } finally {
+      await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(incidentId).run();
+      await env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(incidentId).run();
+    }
+  });
+
+  it("says the post-mortem could not be loaded, not that there is none (#307)", () => {
+    const ctx = { postmortem: undefined } as unknown as IncidentContext;
+    Object.assign(ctx, { roles: [], timeline: [], durations: {}, maintenance: [] });
+    expect(renderContext(ctx)).toContain("could not be loaded");
   });
 
   it("buildIncidentContext returns null for an unknown incident", async () => {
