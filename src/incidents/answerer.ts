@@ -24,6 +24,7 @@ import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
 import { regionsLabel, type RegionId } from "../regions";
 import { PostmortemStore } from "../postmortem/store";
+import { neutralizeBroadcasts } from "../slack/escape";
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 
@@ -97,9 +98,13 @@ function fmtDuration(seconds: number | null): string {
   return `${h}h ${m % 60}m`;
 }
 
-/** Keep free text in the context short; the full write-up lives on the web. */
+/**
+ * Keep free text in the context short (the full write-up lives on the web) and
+ * defuse broadcasts: post-mortem text is typed on the web and the model may
+ * quote it back into the channel.
+ */
 function clip(text: string | null | undefined, max = 600): string {
-  const t = (text ?? "").trim();
+  const t = neutralizeBroadcasts((text ?? "").trim());
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
@@ -186,7 +191,7 @@ export async function buildIncidentContext(
             owner: a.owner_slack_id
               ? `<@${a.owner_slack_id}>`
               : a.owner?.trim()
-                ? `${a.owner.trim()} (name only, not a Slack mention)`
+                ? `${clip(a.owner, 80)} (name only, not a Slack mention)`
                 : null,
             dueAt: a.due_at ?? null,
             done: a.done,

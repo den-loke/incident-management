@@ -108,7 +108,7 @@ describe("incident answerer", () => {
         impact: "",
         root_cause: "Pool size too small",
         contributing_factors: "",
-        action_items: ["Add a pool saturation alert", "Raise the pool size", "Write the runbook"],
+        action_items: ["Add a pool saturation alert", "Raise the pool size", "Write the runbook <!channel>"],
       });
       const [alert, raise, runbook] = pm.action_items;
       await store.setActionItemOwnerDue(alert.id, { owner: "Eddie", owner_slack_id: "U_EDDIE", due_at: "2026-12-12" });
@@ -123,7 +123,9 @@ describe("incident answerer", () => {
       expect(text).toContain("Root cause: Pool size too small");
       expect(text).toMatch(/Add a pool saturation alert \| owner: <@U_EDDIE> \| due: 2026-12-12 \| open/);
       expect(text).toMatch(/Raise the pool size \| owner: nobody yet \| due: no date \| DONE/);
-      expect(text).toMatch(/Write the runbook \| owner: Sam \(name only/);
+      expect(text).toMatch(/Write the runbook .* \| owner: Sam \(name only/);
+      // Text typed on the web can't ping the channel when the bot quotes it.
+      expect(text).not.toContain("<!channel>");
 
       await store.publish(incidentId);
       ctx = await buildIncidentContext(env as any, incidentId);
