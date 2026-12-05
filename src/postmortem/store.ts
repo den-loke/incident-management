@@ -174,9 +174,10 @@ export class PostmortemStore {
   /** Mark a post-mortem published (finalized). */
   async publish(incidentId: string): Promise<void> {
     const now = nowIso();
+    // Only a draft is published: a repeat call never moves published_at (#308).
     await this.db.run(
-      "UPDATE postmortems SET status = ?, published_at = ?, updated_at = ? WHERE incident_id = ?",
-      ["published" as PostmortemStatus, now, now, incidentId],
+      "UPDATE postmortems SET status = ?, published_at = ?, updated_at = ? WHERE incident_id = ? AND status <> ?",
+      ["published" as PostmortemStatus, now, now, incidentId, "published" as PostmortemStatus],
     );
   }
 }

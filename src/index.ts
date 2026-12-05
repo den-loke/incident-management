@@ -1116,14 +1116,17 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const incidentId = decodeURIComponent(pmPublishMatch[1]);
       const db = new D1Db(env.DB);
-      const row = await db.get<{ status: string; has_pm: number }>(
+      const row = await db.get<{ status: string; pm_status: string | null }>(
         `SELECT i.status AS status,
-                EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = i.id) AS has_pm
+                (SELECT p.status FROM postmortems p WHERE p.incident_id = i.id) AS pm_status
            FROM incidents i WHERE i.id = ?`,
         [incidentId],
       );
-      if (!row || !row.has_pm) return json({ error: "not_found" }, 404);
+      if (!row || !row.pm_status) return json({ error: "not_found" }, 404);
       if (row.status !== "resolved") return json({ error: "not_resolved" }, 409);
+      // Publishing again (a second person, a retry, a double click) changes
+      // nothing: no new published time, audit entry or action-item export (#308).
+      if (row.pm_status === "published") return json({ ok: true, already_published: true });
       const store = new PostmortemStore(db);
       await store.publish(incidentId);
       await recordAudit(env, {
@@ -1132,10 +1135,11 @@ export default {
         target_type: "incident",
         target_id: incidentId,
       });
-      // A pending "publish this draft?" ✅/❌ prompt in Slack is now moot.
+      // Tell the channel: the "publish this draft?" prompt in Slack is rewritten
+      // (also one already answered "Keep as draft"), or a note is posted (#308).
       try {
-        const { closePendingSuggestions } = await import("./incidents/suggestions");
-        await closePendingSuggestions(env, incidentId, "publish_postmortem", "accepted", `web:${session.user_id}`);
+        const { announceWebPublish } = await import("./incidents/suggestions");
+        await announceWebPublish(env, incidentId, `web:${session.user_id}`);
       } catch {
         /* non-fatal */
       }
