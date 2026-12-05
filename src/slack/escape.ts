@@ -25,11 +25,6 @@ export function agentLabel(agentName: string): string {
   return `:robot_face: _${escapeMrkdwn(agentName)} (agent)_`;
 }
 
-/** The same attribution as plain text, for timeline entries. */
-export function agentPlainLabel(agentName: string): string {
-  return `${agentName} (agent)`;
-}
-
 const BROADCAST = /<!(channel|here|everyone)(?:\|[^>]*)?>/gi;
 // User-group mentions: `<!subteam^S0123>` or `<!subteam^S0123|@eng>`.
 const SUBTEAM = /<!subteam\^[A-Za-z0-9]+(?:\|([^>]*))?>/gi;
@@ -42,4 +37,12 @@ export function neutralizeBroadcasts(s: string): string {
   return s
     .replace(BROADCAST, (_m, kind: string) => `@​${kind.toLowerCase()}`)
     .replace(SUBTEAM, (_m, label: string | undefined) => `@​${(label ?? "team").replace(/^@/, "").replace(/[<>&]/g, "")}`);
+}
+
+/**
+ * The agent attribution as plain text, for timeline entries. Broadcasts are
+ * defused because timeline text can be replayed into Slack (catch-ups, summaries).
+ */
+export function agentPlainLabel(agentName: string): string {
+  return `${neutralizeBroadcasts(agentName)} (agent)`;
 }
