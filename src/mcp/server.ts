@@ -58,6 +58,11 @@ const INCIDENT_ID_SCHEMA = { type: "string", description: "Incident id, e.g. 'IN
  * be open. Agents never act on a resolved incident (resolve is human-only).
  */
 async function requireOpenIncident(env: Env, args: Record<string, unknown>): Promise<string> {
+  return (await openIncident(env, args)).id;
+}
+
+/** As requireOpenIncident, and also says which status the incident has now. */
+async function openIncident(env: Env, args: Record<string, unknown>): Promise<{ id: string; status: string }> {
   const id = typeof args.incident_id === "string" ? args.incident_id.trim() : "";
   if (!id) throw new Error("incident_id is required");
   const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [id]);
@@ -65,7 +70,7 @@ async function requireOpenIncident(env: Env, args: Record<string, unknown>): Pro
   // Fast-fail preflight for clear errors only. The binding open-only check runs
   // at the mutation, serialized with resolve in the incident's DO.
   if (row.status === "resolved") throw resolvedError(id);
-  return id;
+  return { id, status: row.status };
 }
 
 function resolvedError(id: string): Error {
@@ -218,7 +223,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "set_status",
     description:
-      "Move an open incident to investigating, identified or monitoring, with an optional note. Resolving is human-only (joint sign-off) and is not available here.",
+      "Move an open incident to investigating, identified or monitoring, with an optional note. Setting the status it already has, without a note, changes nothing and posts nothing (the result says unchanged). Resolving is human-only (joint sign-off) and is not available here.",
     inputSchema: {
       type: "object",
       properties: {
@@ -233,8 +238,12 @@ export const MCP_TOOLS: ToolDef[] = [
       if (!(AGENT_SETTABLE_STATUSES as readonly unknown[]).includes(status)) {
         throw new Error(`status must be one of ${AGENT_SETTABLE_STATUSES.join(", ")} (resolve is human-only)`);
       }
-      const id = await requireOpenIncident(env, args);
+      const { id, status: current } = await openIncident(env, args);
       const note = agentText(args.note, "note", 4000);
+      // Re-asserting the current status with nothing to say is not an update:
+      // posting it would bury the last real update and reset the update
+      // reminder (#318). A note is still posted, whatever the status.
+      if (!note && current === status) return { incident_id: id, status, unchanged: true };
       const label = agentLabel(agentName);
       const body = note ? `${label}: ${note}` : `Status set to *${status as string}* by ${label}.`;
       if (!(await postIncidentUpdateIfOpen(env, id, body, status as AgentSettableStatus))) throw resolvedError(id);
