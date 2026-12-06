@@ -88,6 +88,7 @@ export function DeclareIncidentDialog({
           <Input
             autoFocus
             placeholder="e.g. Checkout returning 500s"
+            maxLength={200}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -125,7 +126,7 @@ export function DeclareIncidentDialog({
           <ComponentPicker all={allComponents} value={components} onChange={setComponents} disabled={busy} />
         </Field>
         <Field label="First update (optional)">
-          <Textarea value={body} onChange={(e) => setBody(e.target.value)} />
+          <Textarea maxLength={10000} value={body} onChange={(e) => setBody(e.target.value)} />
         </Field>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>
@@ -345,6 +346,7 @@ export function IncidentActions({
           <Textarea
             autoFocus
             placeholder="Update details"
+            maxLength={10000}
             value={body}
             onChange={(e) => setBody(e.target.value)}
           />
@@ -368,6 +370,7 @@ export function IncidentActions({
           <Textarea
             autoFocus
             placeholder="Resolution note (optional)"
+            maxLength={10000}
             value={body}
             onChange={(e) => setBody(e.target.value)}
           />
