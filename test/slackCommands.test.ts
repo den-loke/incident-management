@@ -186,6 +186,29 @@ describe("channel-scoped commands", () => {
     expect(advancing!.body).toContain("root cause found");
   });
 
+  it.each([
+    ["status identified: bad deploy", "bad deploy"],
+    ["status identified, bad deploy", "bad deploy"],
+    ["status identified - bad deploy", "bad deploy"],
+    ["status Identified:bad deploy", "bad deploy"],
+    ["status identified.", "Status set to *identified*"],
+  ])("status ignores punctuation after the status word: %s (#324)", async (typed, expected) => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s");
+    const { text } = await runCommand({ text: typed, user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("Status → *identified*");
+    const updates = await updateBodies(incidentId);
+    const advancing = updates.find((u) => u.status === "identified");
+    expect(advancing).toBeTruthy();
+    expect(advancing!.body.startsWith(expected)).toBe(true);
+  });
+
+  it("status still rejects an unknown word that ends in punctuation (#324)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s");
+    const { text } = await runCommand({ text: "status kaput: all broken", user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("`kaput:` is not a settable status");
+    expect((await updateBodies(incidentId)).some((u) => u.body.includes("all broken"))).toBe(false);
+  });
+
   it("status rejects an invalid status", async () => {
     const { channelId } = await declareVia("Checkout 500s");
     const { text } = await runCommand({
