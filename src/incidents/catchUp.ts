@@ -1,13 +1,9 @@
 // A late-joiner catch-up (#266): when someone joins an incident channel at
-// least five minutes after it was declared, the bot posts an AI-written
-// catch-up in the channel, addressed to them. It is written from the incident
-// record plus the recent channel conversation, and falls back to a plain
-// status summary when the model is unavailable.
-//
-// The post is public, so one catch-up serves everyone who arrives soon after
-// it: a join within CATCH_UP_REUSE_MS of the last catch-up, with no update
-// since, gets a one-line pointer threaded under that catch-up instead of a
-// second wall of text (and a second model call).
+// least five minutes after it was declared, the bot sends them an AI-written
+// catch-up that only they can see (an ephemeral message in the channel). It is
+// written from the incident record plus the recent channel conversation, and
+// falls back to a plain status summary when the model is unavailable. Every
+// late joiner gets their own, written at the moment they join.
 
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -24,8 +20,6 @@ import { buildIncidentContext, renderContext, type IncidentContext } from "./ans
 
 /** Joins within this long of the incident being declared are the initial invites: stay quiet. */
 export const CATCH_UP_QUIET_MS = 5 * 60_000;
-/** A catch-up this recent, with no update since, also covers the next person to join. */
-export const CATCH_UP_REUSE_MS = 10 * 60_000;
 /** How much of the channel conversation the model reads. */
 const MAX_MESSAGES = 40;
 const MAX_MESSAGE_CHARS = 400;
@@ -52,13 +46,11 @@ interface Row {
   latest_update_by: string | null;
   latest_update_at: string | null;
   current_summary: string | null;
-  last_catch_up_at: string | null;
-  last_catch_up_ts: string | null;
 }
 
 const loadRow = (env: Env, incidentId: string) =>
   new D1Db(env.DB).get<Row>(
-    "SELECT id, name, status, severity, routing_path, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, last_catch_up_at, last_catch_up_ts FROM incidents WHERE id = ?",
+    "SELECT id, name, status, severity, routing_path, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary FROM incidents WHERE id = ?",
     [incidentId],
   );
 
@@ -228,47 +220,20 @@ async function recentConversation(env: Env, incidentId: string): Promise<CatchUp
 }
 
 /**
- * Take the right to write the next catch-up. False when a catch-up was claimed
- * within the reuse window and the incident has had no update since: that one
- * still covers this joiner. One UPDATE, so two joins at once claim only once.
- */
-async function claimCatchUp(env: Env, incidentId: string, now: number): Promise<boolean> {
-  const cutoff = new Date(now - scaledDurationMs(env, CATCH_UP_REUSE_MS)).toISOString();
-  const res = await env.DB.prepare(
-    `UPDATE incidents SET last_catch_up_at = ?, last_catch_up_ts = NULL
-      WHERE id = ?
-        AND (last_catch_up_at IS NULL OR last_catch_up_at < ?
-             OR (latest_update_at IS NOT NULL AND latest_update_at > last_catch_up_at))`,
-  )
-    .bind(new Date(now).toISOString(), incidentId, cutoff)
-    .run();
-  return (res.meta?.changes ?? 0) > 0;
-}
-
-/**
- * Catch up someone who joined the incident's channel. Posts in the channel:
- * the AI catch-up, or a pointer to a catch-up posted moments ago. A resolved
- * incident gets a short private note instead. Best-effort; false when nothing
- * was sent.
+ * Catch up someone who joined the incident's channel, privately: the AI
+ * catch-up, or a short note when the incident is already resolved.
+ * Best-effort; false when nothing was sent.
  */
 export async function sendCatchUp(env: Env, incidentId: string, channelId: string, userId: string, now = Date.now()): Promise<boolean> {
   const inc = await loadRow(env, incidentId);
   if (!inc || tooEarly(env, inc, now)) return false;
   const slack = buildRouterSlack(env);
-  const audit = (detail: Record<string, unknown>) =>
-    auditSlack(env, userId, "incident.catch_up", { type: "incident", id: incidentId }, detail).catch(() => {});
+  const audit = (kind: string) =>
+    auditSlack(env, userId, "incident.catch_up", { type: "incident", id: incidentId }, { kind }).catch(() => {});
 
-  // Nothing to get up to speed on: a quiet private note, not a channel post.
   if (inc.status === "resolved") {
     await slack.postEphemeral(channelId, userId, resolvedNote(inc, userId)).catch(() => {});
-    await audit({ kind: "resolved" });
-    return true;
-  }
-
-  if (!(await claimCatchUp(env, incidentId, now))) {
-    const text = `:wave: Welcome, <@${userId}>. The catch-up ${inc.last_catch_up_ts ? "above" : "I'm posting now"} is still current.`;
-    await slack.postMessage(channelId, text, inc.last_catch_up_ts ?? undefined).catch(() => {});
-    await audit({ kind: "pointer" });
+    await audit("resolved");
     return true;
   }
 
@@ -279,18 +244,16 @@ export async function sendCatchUp(env: Env, incidentId: string, channelId: strin
   } catch {
     body = null;
   }
-  const ai = !!body;
   const text =
     `:wave: Welcome, <@${userId}>. Catching you up on ${titleOf(inc)}\n` +
-    (body ? `${neutralizeBroadcasts(body)}\n_AI summary of the incident so far. Ask \`@bot what's happening?\` for more._` : await factLines(env, inc, now));
+    (body
+      ? `${neutralizeBroadcasts(body)}\n_AI summary of the incident so far, visible only to you. Ask \`@bot what's happening?\` for more._`
+      : await factLines(env, inc, now));
   try {
-    const ts = await slack.postMessage(channelId, text);
-    await env.DB.prepare("UPDATE incidents SET last_catch_up_ts = ? WHERE id = ?").bind(ts, incidentId).run();
+    await slack.postEphemeral(channelId, userId, text);
   } catch {
-    // The post failed: release the claim so the next joiner gets a fresh try.
-    await env.DB.prepare("UPDATE incidents SET last_catch_up_at = NULL WHERE id = ?").bind(incidentId).run().catch(() => {});
     return false;
   }
-  await audit({ kind: ai ? "ai" : "plain" });
+  await audit(body ? "ai" : "plain");
   return true;
 }
