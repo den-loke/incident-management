@@ -241,7 +241,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     if (note.length > MAX_TEXT) return json({ error: "body must be 10000 characters or fewer" }, 400);
     const severity = isIncidentSeverity(body.severity) ? body.severity : undefined;
     const routingPath = isRoutingPath(body.routing_path) ? body.routing_path : undefined;
-    const result = await declareIncident(env, name, note || undefined, severity, routingPath);
+    const result = await declareIncident(env, name, note || undefined, severity, routingPath, { practice: true });
     // Every practice incident is a drill: kept out of analytics, purgeable.
     await markDrill(env, result.incidentId);
     await recordAudit(env, {

@@ -43,6 +43,9 @@ async function alertsChannel(env: Env, alert: AlertRow): Promise<string | null> 
     );
     if (row?.channel) return row.channel;
   }
+  // A drill page only ever lands in its own drill's channel, never the real
+  // alerts channel (#317).
+  if (alert.is_drill === 1) return null;
   return env.ONCALL_FALLBACK_CHANNEL ?? null;
 }
 
@@ -64,9 +67,6 @@ async function targetFor(env: Env, level: number, alert: AlertRow): Promise<Resp
 async function fireLevel(env: Env, alert: AlertRow, level: number): Promise<void> {
   const channel = await alertsChannel(env, alert);
   if (!channel) return; // nowhere to page; empty-rotation-safe, no error.
-  // A drill page only ever lands in its own drill's channel. If that link is
-  // gone, stop rather than fall back to the real alerts channel (#317).
-  if (alert.is_drill === 1 && !alert.incident_id) return;
   const target = await targetFor(env, level, alert);
   const results = await pageAlert(env, channel, alert, level, target);
   for (const page of results) {
@@ -131,6 +131,13 @@ export async function sweepEscalations(
   now: Date = new Date(),
 ): Promise<{ escalated: number }> {
   const db = new D1Db(env.DB);
+  // A drill page ends with its drill: once that is resolved (or purged), close
+  // the page, acked or not, so it stops climbing and leaves the open list (#317).
+  await db.run(
+    `UPDATE oncall_alerts SET status = 'resolved'
+      WHERE is_drill = 1 AND status IN ('firing', 'ack')
+        AND (incident_id IS NULL OR incident_id IN (SELECT id FROM incidents WHERE status = 'resolved'))`,
+  );
   // Per still-firing alert: its max level, the newest fired_at AT that level,
   // and whether ANY row at that level has been acked.
   const rows = await db.all<LatestEsc>(
@@ -154,17 +161,6 @@ export async function sweepEscalations(
     if (new Date(r.fired_at).getTime() > cutoff) continue; // not timed out yet
     const alert = await getAlert(env, r.alert_id);
     if (!alert || alert.status !== "firing") continue;
-    // A drill page ends with its drill: once that is resolved (or purged), close
-    // the page instead of climbing the ladder (#317).
-    if (alert.is_drill === 1) {
-      const inc = alert.incident_id
-        ? await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [alert.incident_id])
-        : null;
-      if (!inc || inc.status === "resolved") {
-        await db.run("UPDATE oncall_alerts SET status = 'resolved' WHERE id = ?", [alert.id]);
-        continue;
-      }
-    }
     await fireLevel(env, alert, r.level + 1);
     escalated++;
   }

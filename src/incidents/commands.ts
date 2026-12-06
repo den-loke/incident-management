@@ -62,6 +62,11 @@ export interface DeclareOrigin {
    * only the drill teams are invited or paged.
    */
   drill?: boolean;
+  /**
+   * A practice-API declare: a drill under its given name. Flagged before anyone
+   * is invited, so it gets the drill teams too.
+   */
+  practice?: boolean;
 }
 
 /** Strip a `web:` actor prefix and reject anything that isn't a Slack user id. */
@@ -147,7 +152,8 @@ export async function declareIncident(
   // Slack failure must not fail the declare. Opting in from the Home tab once
   // covers all future incidents. Lazy import avoids a module cycle.
   // A drill invites the Drill Stakeholders team instead, never the real one (#317).
-  const drill = isDrillName(name);
+  const drill = isDrillName(name) || origin.practice === true;
+  if (origin.practice) await markDrill(env, incidentId);
   try {
     if (drill) {
       const slack = await buildDeclareSlack(env);
