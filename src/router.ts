@@ -182,7 +182,7 @@ export async function routeSlackEvent(
     }
     return { action: "home-published" };
   }
-  // Someone joined a channel: if it's an incident's, catch them up in the channel (#266).
+  // Someone joined a channel: if it's an incident's, catch them up privately (#266).
   if (event.type === "member_joined_channel" && event.user && event.channel) {
     const ourBots = (envelope.authorizations ?? []).map((a) => a.user_id);
     if (ourBots.includes(event.user)) return { action: "ignored" };
@@ -192,7 +192,7 @@ export async function routeSlackEvent(
     );
     if (!joined) return { action: "ignored" };
     // An escalated person arriving is acknowledged in the channel AND still gets
-    // the catch-up: they need it most.
+    // the private catch-up: they need it most.
     const { acknowledgeEscalation } = await import("./incidents/escalate");
     const acked = await acknowledgeEscalation(env, buildRouterSlack(env), joined.incident_id, event.channel, event.user).catch(() => false);
     const { sendCatchUp } = await import("./incidents/catchUp");
