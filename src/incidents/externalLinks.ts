@@ -41,6 +41,7 @@ export function isJiraKey(s: string): boolean {
 export type CreateOutcome =
   | { result: "created"; link: ExternalLink }
   | { result: "unconfigured" }
+  | { result: "drill" }
   | { result: "not_found" };
 
 /**
@@ -55,6 +56,8 @@ export async function createJiraForIncident(
   const db = new D1Db(env.DB);
   const incident = await db.get<Incident>("SELECT * FROM incidents WHERE id = ?", [incidentId]);
   if (!incident) return { result: "not_found" };
+  // Drills never create Jira issues (#317).
+  if ((incident as { is_drill?: number | null }).is_drill === 1) return { result: "drill" };
 
   const tracker = buildIssueTracker(env);
   if (!tracker) return { result: "unconfigured" };

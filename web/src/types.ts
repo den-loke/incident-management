@@ -38,6 +38,14 @@ export interface Team {
   source: "slack" | "app";
 }
 
+/** A drill team: used only by drills, always managed in the app. */
+export interface DrillTeam {
+  key: "engineering" | "support" | "stakeholders";
+  label: string;
+  members: string[];
+  phones: Record<string, string | null>;
+}
+
 export interface Component {
   id: string;
   name: string;

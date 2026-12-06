@@ -89,6 +89,8 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
   "• `/incident escalate <@user> [message]` — page someone for more hands on this incident",
   "• `/incident route <support|internal|external>` — Support only (no Engineering), full response, or partner issue",
+  "• `/incident drill <title>` — start a drill: a practice incident that only involves the drill teams",
+  "• `/incident drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
   "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
 
@@ -152,6 +154,8 @@ export async function handleSlackCommand(
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
+    case "drill":
+      return handleDrill(payload, arg, env, ctx);
     case "route":
       return handleRoute(payload, arg, env);
     case "request":
@@ -162,6 +166,61 @@ export async function handleSlackCommand(
     default:
       return ephemeral(`Unknown subcommand \`${sub}\`.\n\n${USAGE}`);
   }
+}
+
+/**
+ * `/incident drill <title>` starts a drill; `/incident drill page`, typed in a
+ * drill's channel, pages the drill on-call (#317). A drill runs through the
+ * real engine but only ever involves the drill teams.
+ */
+async function handleDrill(
+  payload: SlashPayload,
+  arg: string,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
+  if (arg.trim().toLowerCase() === "page") {
+    if (!here) return ephemeral("Run `/incident drill page` inside a drill's channel. Start one with `/incident drill <title>`.");
+    const { pageDrillOnCall, drillPageText } = await import("../incidents/drillPage");
+    // Refusals are answered straight away; a page that will go out runs in the background.
+    const { isDrillIncident } = await import("../incidents/drills");
+    if (!(await isDrillIncident(env, here))) return ephemeral(drillPageText({ result: "not_a_drill" }));
+    ctx.waitUntil(
+      (async () => {
+        const outcome = await pageDrillOnCall(env, here, payload.user_id);
+        if (outcome.result !== "paged") {
+          await buildSlack(env).postEphemeral(payload.channel_id, payload.user_id, drillPageText(outcome));
+        }
+      })().catch(() => {}),
+    );
+    return ephemeral("Paging the drill on-call…");
+  }
+  if (here) {
+    const { alreadyInIncidentText } = await import("../router");
+    return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
+  }
+  if (!arg) {
+    return ephemeral(
+      "Usage: `/incident drill <title>` starts a drill. It runs like a real incident but only invites and pages the drill teams, and nothing goes to Statuspage or Jira.",
+    );
+  }
+  ctx.waitUntil(
+    (async () => {
+      const { incidentId, channelId, duplicate } = await declareIncident(env, arg, undefined, undefined, undefined, {
+        declaredBy: payload.user_id,
+        sourceChannel: payload.channel_id || undefined,
+        dedupe: true,
+        drill: true,
+      });
+      if (duplicate) return;
+      await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash", drill: true });
+      await buildSlack(env)
+        .postMessage(channelId, `Drill started by <@${payload.user_id}>.`)
+        .catch(() => {});
+    })(),
+  );
+  return ephemeral(`Starting drill *${arg}*… I'll spin up its channel now.`);
 }
 
 /**

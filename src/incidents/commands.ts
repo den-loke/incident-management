@@ -11,7 +11,7 @@ import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
-import { isDrillName, markDrill } from "./drills";
+import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
 import { soakDurationLabel } from "./soakFormat";
 
 /** Build an internal command request for a DO stub. */
@@ -57,6 +57,11 @@ export interface DeclareOrigin {
    * and the practice API keep their own rules.
    */
   dedupe?: boolean;
+  /**
+   * Declare as a drill (#317): named "[DRILL] …", kept out of reporting, and
+   * only the drill teams are invited or paged.
+   */
+  drill?: boolean;
 }
 
 /** Strip a `web:` actor prefix and reject anything that isn't a Slack user id. */
@@ -88,6 +93,7 @@ export async function declareIncident(
   routingPath?: RoutingPath,
   origin: DeclareOrigin = {},
 ): Promise<DeclareResult> {
+  if (origin.drill) name = drillName(name);
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.
   // With dedupe it is also where two declares of the same title meet: the
@@ -140,11 +146,17 @@ export async function declareIncident(
   // Invite every standing stakeholder to the new channel. Best-effort — a
   // Slack failure must not fail the declare. Opting in from the Home tab once
   // covers all future incidents. Lazy import avoids a module cycle.
+  // A drill invites the Drill Stakeholders team instead, never the real one (#317).
+  const drill = isDrillName(name);
   try {
-    const { inviteStakeholdersToChannel } = await import(
-      "../stakeholders/service"
-    );
-    await inviteStakeholdersToChannel(env, channelId);
+    if (drill) {
+      const slack = await buildDeclareSlack(env);
+      if (isDrillModeName(name)) await slack.postMessage(channelId, DRILL_BANNER).catch(() => {});
+      await inviteDrillStakeholders(slack, env, channelId);
+    } else {
+      const { inviteStakeholdersToChannel } = await import("../stakeholders/service");
+      await inviteStakeholdersToChannel(env, channelId);
+    }
   } catch {
     /* non-fatal: stakeholders can still be invited manually */
   }
@@ -172,7 +184,9 @@ export async function declareIncident(
       try {
         await slack.postMessage(
           origin.sourceChannel,
-          `:rotating_light: ${who} *${incidentId}*: ${escapeMrkdwn(name)}. Follow along in <#${channelId}>.`,
+          isDrillModeName(name)
+            ? `:test_tube: ${declarer ? `<@${declarer}> started` : "Started"} a drill, *${incidentId}*: ${escapeMrkdwn(name)}. This is practice, not a real incident. It runs in <#${channelId}>.`
+            : `:rotating_light: ${who} *${incidentId}*: ${escapeMrkdwn(name)}. Follow along in <#${channelId}>.`,
         );
       } catch {
         /* non-fatal: e.g. the bot can't post in the source channel */

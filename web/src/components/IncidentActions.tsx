@@ -40,6 +40,8 @@ export function DeclareIncidentDialog({
   const [regions, setRegions] = useState<RegionId[]>([]);
   const [components, setComponents] = useState<string[]>([]);
   const [allComponents, setAllComponents] = useState<PickableComponent[]>([]);
+  const [drill, setDrill] = useState(false);
+  const [page, setPage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -62,6 +64,8 @@ export function DeclareIncidentDialog({
     setRoutingPath("internal");
     setRegions([]);
     setComponents([]);
+    setDrill(false);
+    setPage(false);
     setErr(null);
   }
 
@@ -69,7 +73,7 @@ export function DeclareIncidentDialog({
     setBusy(true);
     setErr(null);
     try {
-      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions, components);
+      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions, components, drill ? { page } : undefined);
       reset();
       onClose();
       onDone();
@@ -81,9 +85,31 @@ export function DeclareIncidentDialog({
   }
 
   return (
-    <Dialog open={open} onClose={() => !busy && onClose()} title="Declare incident">
+    <Dialog open={open} onClose={() => !busy && onClose()} title={drill ? "Start a drill" : "Declare incident"}>
       <ErrorLine msg={err} />
       <div className="space-y-3">
+        <div className="rounded-lg bg-muted/60 p-3 text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5" checked={drill} disabled={busy} onChange={(e) => setDrill(e.target.checked)} />
+            <span>
+              <span className="font-medium">This is a drill</span>
+              <span className="block text-xs text-muted-foreground">
+                Practice only. It involves the drill teams, never the real ones, and nothing goes to Statuspage or Jira.
+              </span>
+            </span>
+          </label>
+          {drill && (
+            <label className="mt-2 flex items-start gap-2">
+              <input type="checkbox" className="mt-0.5" checked={page} disabled={busy} onChange={(e) => setPage(e.target.checked)} />
+              <span>
+                <span className="font-medium">Page the drill on-call</span>
+                <span className="block text-xs text-muted-foreground">
+                  Sends a real page to whoever is next on Drill Engineering: Slack, then a text and a phone call if they don’t answer.
+                </span>
+              </span>
+            </label>
+          )}
+        </div>
         <Field label="Incident name">
           <Input
             autoFocus
@@ -133,7 +159,7 @@ export function DeclareIncidentDialog({
             Cancel
           </Button>
           <Button size="sm" onClick={submit} disabled={busy || !name.trim()}>
-            {busy ? "Declaring…" : "Declare"}
+            {busy ? (drill ? "Starting…" : "Declaring…") : drill ? "Start drill" : "Declare"}
           </Button>
         </div>
       </div>

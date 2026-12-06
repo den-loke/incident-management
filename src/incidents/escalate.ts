@@ -14,6 +14,7 @@ import { auditSlack, auditSystem } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
 import { elapsedLabel } from "./reminders";
 import { whoIsOnCall, nextResponder } from "../oncall/rotation";
+import { isDrillIncident } from "./drills";
 
 /** An escalation is only acknowledged by a join/post within this long. */
 export const ESCALATE_ACK_WINDOW_MS = 60 * 60_000;
@@ -31,7 +32,12 @@ export interface EscalateArgs {
 /** DM the target and announce in the channel. Returns whether the DM landed. */
 export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateArgs): Promise<boolean> {
   const delivered = await slack
-    .postMessage(a.target, `:rotating_light: <@${a.from}> is pulling you into <#${a.channelId}>${a.reason}`)
+    .postMessage(
+      a.target,
+      (await isDrillIncident(env, a.incidentId))
+        ? `:test_tube: *Drill, not a real incident.* <@${a.from}> is pulling you into <#${a.channelId}>${a.reason}`
+        : `:rotating_light: <@${a.from}> is pulling you into <#${a.channelId}>${a.reason}`,
+    )
     .then(() => true)
     .catch(() => false);
   const text = delivered
@@ -167,8 +173,17 @@ export async function sweepEscalationNudges(
     if (waited < windowMs) continue;
     // Who to try next: whoever is on call, or the one after them if that is
     // the person who is not answering.
-    let next = await whoIsOnCall(env, now).catch(() => null);
-    if (next && next.id === p.target) next = await nextResponder(env, next.id).catch(() => null);
+    // In a drill that is the drill on-call, never the real rotation (#317).
+    let next: { id: string } | null;
+    if (await isDrillIncident(env, p.incidentId).catch(() => false)) {
+      const { drillOnCall, drillTurn } = await import("../teams/drill");
+      const turn = await drillTurn(env).catch(() => 0);
+      next = await drillOnCall(env, turn).catch(() => null);
+      if (next && next.id === p.target) next = await drillOnCall(env, turn, 1).catch(() => null);
+    } else {
+      next = await whoIsOnCall(env, now).catch(() => null);
+      if (next && next.id === p.target) next = await nextResponder(env, next.id).catch(() => null);
+    }
     const who = next && next.id !== p.target && next.id !== p.from ? `<@${next.id}>` : null;
     const text =
       `:hourglass_flowing_sand: No sign of <@${p.target}> yet, ${elapsedLabel(env, waited)} after <@${p.from}> escalated to them. ` +

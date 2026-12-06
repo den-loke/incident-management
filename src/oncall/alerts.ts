@@ -40,6 +40,8 @@ export interface AlertRow {
   last_fired_at?: string | null;
   /** Who attached this alert to an already-open incident (#227). Null when unlinked or promoted. */
   attached_by?: string | null;
+  /** 1 for a drill page (#317): the ladder pages the drill on-call, never the real rotation. */
+  is_drill?: number | null;
 }
 
 /** "The alert that started this incident" or, for an attached one (#227), "An alert attached to this incident". */

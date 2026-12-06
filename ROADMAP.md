@@ -45,6 +45,14 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   through the real engine but are excluded from Insights, reports/CSV, history and
   follow-ups. `POST /api/practice/drills/purge` (test env, practice token) archives
   drill channels and deletes drill rows. See `docs/DEPLOY.md` → Drills.
+- ✅ **Drill mode with its own teams** — #317. `/incident drill <title>` or the Drill
+  switch on the web declare form starts a `[DRILL]` incident in an `inc-<n>-drill`
+  channel. A drill only involves the drill teams (Drill Engineering, Drill Support,
+  Drill Stakeholders; app-managed on the Teams page, migration `0041`): real
+  stakeholders, the real rotation and the on-call manager are never invited, paged
+  or named, and nothing goes to Statuspage or Jira. `/incident drill page` runs the
+  normal escalation ladder (Slack, SMS, voice) against Drill Engineering, taking
+  turns in list order. See `docs/DEPLOY.md` → Drills.
 - ✅ **Practice API for agent-driven practice runs (test env only)** — #81.
   `/api/practice/incidents/*` (`src/practice/api.ts`) lets an agent declare,
   inspect, update, talk in the channel and resolve (real two-person handshake)

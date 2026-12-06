@@ -47,8 +47,13 @@ async function alertsChannel(env: Env, alert: AlertRow): Promise<string | null> 
 }
 
 /** Who to page at a given level. L2 has no specific target (broadcast). */
-async function targetFor(env: Env, level: number): Promise<Responder | null> {
+async function targetFor(env: Env, level: number, alert: AlertRow): Promise<Responder | null> {
   if (level >= MAX_LEVEL) return null;
+  // A drill page goes to the drill on-call, never the real rotation (#317).
+  if (alert.is_drill === 1) {
+    const { drillOnCall, drillTurn } = await import("../teams/drill");
+    return drillOnCall(env, await drillTurn(env, alert.received_at), level);
+  }
   const primary = await whoIsOnCall(env);
   if (level === 0) return primary;
   // Level 1: the next responder after the primary in rotation order.
@@ -59,7 +64,10 @@ async function targetFor(env: Env, level: number): Promise<Responder | null> {
 async function fireLevel(env: Env, alert: AlertRow, level: number): Promise<void> {
   const channel = await alertsChannel(env, alert);
   if (!channel) return; // nowhere to page; empty-rotation-safe, no error.
-  const target = await targetFor(env, level);
+  // A drill page only ever lands in its own drill's channel. If that link is
+  // gone, stop rather than fall back to the real alerts channel (#317).
+  if (alert.is_drill === 1 && !alert.incident_id) return;
+  const target = await targetFor(env, level, alert);
   const results = await pageAlert(env, channel, alert, level, target);
   for (const page of results) {
     if (page.channel === "slack" && page.ok && page.provider_sid) {
@@ -146,6 +154,17 @@ export async function sweepEscalations(
     if (new Date(r.fired_at).getTime() > cutoff) continue; // not timed out yet
     const alert = await getAlert(env, r.alert_id);
     if (!alert || alert.status !== "firing") continue;
+    // A drill page ends with its drill: once that is resolved (or purged), close
+    // the page instead of climbing the ladder (#317).
+    if (alert.is_drill === 1) {
+      const inc = alert.incident_id
+        ? await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [alert.incident_id])
+        : null;
+      if (!inc || inc.status === "resolved") {
+        await db.run("UPDATE oncall_alerts SET status = 'resolved' WHERE id = ?", [alert.id]);
+        continue;
+      }
+    }
     await fireLevel(env, alert, r.level + 1);
     escalated++;
   }
