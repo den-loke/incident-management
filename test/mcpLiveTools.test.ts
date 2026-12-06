@@ -173,8 +173,29 @@ describe("MCP live-response tools", () => {
 
   it("set_status supplies an attributed note when no note is provided", async () => {
     const id = await raise();
+    // raise() reuses one incident: start from another status so this is a real change (#318).
+    expect((await call("set_status", { incident_id: id, status: "investigating", note: "Back to investigating" })).isError).toBe(false);
     expect((await call("set_status", { incident_id: id, status: "monitoring" })).isError).toBe(false);
     expect(slack.posted.some((m) => m.text.includes("*Monitoring*") && m.text.includes(`${AGENT} (agent)`))).toBe(true);
+  });
+
+  it("set_status with the current status and no note posts nothing and changes nothing (#318)", async () => {
+    const made = await call("raise_incident", { name: "mcplive repeated status check", severity: "sev3" });
+    const { incident_id: id } = JSON.parse(made.content[0].text) as { incident_id: string };
+    raised.push(id);
+    expect((await call("set_status", { incident_id: id, status: "identified" })).isError).toBe(false);
+    const before = await snapshot(id);
+    for (let i = 0; i < 2; i++) {
+      const r = await call("set_status", { incident_id: id, status: "identified", note: i ? "   " : undefined });
+      expect(r.isError).toBe(false);
+      expect(JSON.parse(r.content[0].text)).toEqual({ incident_id: id, status: "identified", unchanged: true });
+    }
+    expect(await snapshot(id)).toEqual(before);
+    // With a note it is a real update and is posted, even though the status is the same.
+    const noted = await call("set_status", { incident_id: id, status: "identified", note: "Still identified, fix rolling out" });
+    expect(JSON.parse(noted.content[0].text)).toEqual({ incident_id: id, status: "identified" });
+    expect(slack.posted.some((m) => m.text.includes("Still identified, fix rolling out"))).toBe(true);
+    expect((await snapshot(id)).updates.length).toBe(before.updates.length + 1);
   });
 
   it("severity, region and component changes by an agent name the agent in the channel and on the timeline (#304)", async () => {
