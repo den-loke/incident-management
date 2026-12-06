@@ -5,6 +5,7 @@
 // Read-only, pure over the Db port.
 
 import { readRegions, regionsLabel } from "../regions";
+import { readComponentIds } from "../incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
@@ -21,6 +22,8 @@ export interface IncidentDetail extends Incident {
   /** Affected regions; [] = all regions. */
   regions: string[];
   regions_label: string;
+  /** Affected status-page component ids; [] = none. */
+  components: string[];
   /** Derived durations in seconds (null when the endpoint isn't reached yet). */
   durations: {
     total_seconds: number | null;
@@ -50,11 +53,31 @@ export async function getIncidentDetail(
     // Stored as JSON; [] = all regions.
     regions: readRegions((incident as { regions?: string }).regions),
     regions_label: regionsLabel(readRegions((incident as { regions?: string }).regions)),
+    // Stored as a JSON string; hand out the list, like regions (#319).
+    components: readComponentIds((incident as { components?: string | null }).components),
     updates,
     channel: chan?.channel ?? null,
     channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
     durations: deriveDurationsSeconds(incident),
   };
+}
+
+// Columns the app keeps for its own scheduling (reminders, catch-ups, drill
+// retention). They mean nothing to an agent reading an incident.
+const INTERNAL_FIELDS = [
+  "last_catch_up_ts",
+  "last_catch_up_at",
+  "soak_prompted_at",
+  "last_reminded_at",
+  "reminder_count",
+  "keep_until",
+] as const;
+
+/** The detail as an agent should see it: internal bookkeeping columns removed. */
+export function agentIncidentView(detail: IncidentDetail): IncidentDetail {
+  const out: Record<string, unknown> = { ...detail };
+  for (const f of INTERNAL_FIELDS) delete out[f];
+  return out as unknown as IncidentDetail;
 }
 
 /** Just the timeline (updates, chronological) for one incident. Null if unknown. */

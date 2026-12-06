@@ -33,6 +33,13 @@ async function seedIncident(id: string) {
   ).bind("iu_2", id, "Fixed", "resolved", "2026-09-02T00:40:00.000Z").run();
 }
 
+async function seedIncident2(id: string) {
+  await env.DB.prepare(
+    `INSERT INTO incidents (id, name, status, severity, routing_path, created_at, last_updated_at)
+     VALUES (?, 'Slow checkout', 'investigating', 'sev2', 'internal', ?, ?)`,
+  ).bind(id, "2026-09-02T01:00:00.000Z", "2026-09-02T01:00:00.000Z").run();
+}
+
 async function rpc(body: unknown) {
   return SELF.fetch("https://x/mcp", {
     method: "POST",
@@ -97,5 +104,40 @@ describe("per-incident read helpers + MCP tools", () => {
       params: { name: "get_incident", arguments: { incident_id: "INC-nope" } },
     })).json()) as { result: { isError: boolean } };
     expect(bad.result.isError).toBe(true);
+  });
+
+  it("get_incident and get_draft_report_data return components as a list and drop bookkeeping columns (#319)", async () => {
+    await seedIncident("INC-104");
+    await seedIncident2("INC-105");
+    await env.DB.prepare(
+      "UPDATE incidents SET components = ?, reminder_count = 3, last_reminded_at = ?, keep_until = ? WHERE id = ?",
+    ).bind('["cmp_office"]', "2026-09-02T00:20:00.000Z", "2026-09-09T00:00:00.000Z", "INC-104").run();
+
+    const call = async (name: string, id: string) => {
+      const res = (await (await rpc({
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { incident_id: id } },
+      })).json()) as { result: { content: { text: string }[]; isError: boolean } };
+      expect(res.result.isError).toBe(false);
+      return JSON.parse(res.result.content[0].text) as Record<string, any>;
+    };
+
+    const inc = await call("get_incident", "INC-104");
+    expect(inc.components).toEqual(["cmp_office"]);
+    expect(Array.isArray(inc.regions)).toBe(true);
+    for (const f of ["last_catch_up_ts", "last_catch_up_at", "soak_prompted_at", "last_reminded_at", "reminder_count", "keep_until"]) {
+      expect(inc).not.toHaveProperty(f);
+    }
+
+    const report = await call("get_draft_report_data", "INC-104");
+    expect(report.incident.components).toEqual(["cmp_office"]);
+    expect(report.incident).not.toHaveProperty("reminder_count");
+
+    // No components set: an empty list, not the string "[]".
+    expect((await call("get_incident", "INC-105")).components).toEqual([]);
+
+    // The helper other surfaces use keeps the bookkeeping but parses the list too.
+    const detail = await getIncidentDetail(env as any, "INC-104");
+    expect(detail!.components).toEqual(["cmp_office"]);
+    expect((detail as any).reminder_count).toBe(3);
   });
 });

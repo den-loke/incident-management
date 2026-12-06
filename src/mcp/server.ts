@@ -15,7 +15,7 @@ import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
 import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
-import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
+import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
@@ -386,7 +386,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "get_incident",
     description:
-      "One incident's full detail by id (e.g. 'INC-42'): status, severity, routing path, lifecycle timestamps, derived durations (total / time-to-identify / time-to-resolve in seconds), Slack channel, and its update timeline.",
+      "One incident's full detail by id (e.g. 'INC-42'): status, severity, routing path, lifecycle timestamps, affected regions and components (lists), derived durations (total / time-to-identify / time-to-resolve in seconds), Slack channel, and its update timeline.",
     inputSchema: {
       type: "object",
       properties: { incident_id: { type: "string", description: "Incident id, e.g. 'INC-42'." } },
@@ -396,7 +396,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const id = typeof args.incident_id === "string" ? args.incident_id : "";
       const detail = await getIncidentDetail(env, id);
       if (!detail) throw new Error(`unknown incident: ${id || "(none)"}`);
-      return detail;
+      return agentIncidentView(detail);
     },
   },
   {
@@ -428,7 +428,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const id = typeof args.incident_id === "string" ? args.incident_id : "";
       const data = await getDraftReportData(env, id);
       if (!data) throw new Error(`unknown incident: ${id || "(none)"}`);
-      return data;
+      return { ...data, incident: agentIncidentView(data.incident) };
     },
   },
 ];
