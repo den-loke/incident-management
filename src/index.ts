@@ -391,9 +391,53 @@ export default {
       // Stakeholders usergroup; surface both so the web Teams page lists who
       // actually gets invited to new incident channels.
       const stakeholder_optins = await new StakeholderStore(new D1Db(env.DB)).list();
-      const teamIds = teams.flatMap((t) => t.members);
+      // Drill teams (#317): who takes part in drills, and whose turn the next drill page is.
+      const { resolveDrillTeams, drillOnCall, drillTurn } = await import("./teams/drill");
+      const drill_teams = await resolveDrillTeams(env);
+      const drill_next_page = (await drillOnCall(env, await drillTurn(env)))?.id ?? null;
+      const teamIds = [...teams, ...drill_teams].flatMap((t) => t.members);
       const user_names = await resolveNames(env, [...teamIds, ...stakeholder_optins]);
-      return json({ teams, stakeholder_optins, user_names });
+      return json({ teams, stakeholder_optins, drill_teams, drill_next_page, user_names });
+    }
+
+    // --- Drill team membership (#317). Session-gated; anyone signed in may edit,
+    // as with the app-managed response teams.
+    // POST /api/drill-teams/:key/members {user_id, phone?} · DELETE /api/drill-teams/:key/members/:user_id
+    const drillMemberMatch = url.pathname.match(/^\/api\/drill-teams\/([^/]+)\/members(?:\/([^/]+))?$/);
+    if (drillMemberMatch && (request.method === "POST" || request.method === "DELETE")) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const { isDrillTeamKey, isPhone, addDrillTeamMember, removeDrillTeamMember } = await import("./teams/drill");
+      const key = decodeURIComponent(drillMemberMatch[1]);
+      if (!isDrillTeamKey(key)) return json({ error: "unknown_team" }, 404);
+      const body = request.method === "POST" ? await readJson(request) : null;
+      const userId =
+        request.method === "POST"
+          ? typeof body?.user_id === "string" ? body.user_id.trim() : ""
+          : drillMemberMatch[2] ? decodeURIComponent(drillMemberMatch[2]) : "";
+      if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
+      let changed: boolean;
+      if (request.method === "POST") {
+        let phone: string | null | undefined;
+        if (body?.phone === null || body?.phone === "") phone = null;
+        else if (typeof body?.phone === "string") {
+          phone = body.phone.replace(/[\s()-]/g, "");
+          if (!isPhone(phone)) return json({ error: "phone_invalid", message: "Use the international format, for example +61412345678." }, 400);
+        } else if (given(body?.phone)) return json({ error: "phone_invalid" }, 400);
+        changed = (await addDrillTeamMember(env, key, userId, phone)) !== "noop";
+      } else {
+        changed = await removeDrillTeamMember(env, key, userId);
+      }
+      if (changed) {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: request.method === "POST" ? "drill_team.member_set" : "drill_team.member_remove",
+          target_type: "team",
+          target_id: `drill:${key}`,
+          detail: { user_id: userId },
+        });
+      }
+      return json({ ok: true, changed });
     }
 
     // --- App-managed team membership (fallback when a team has no usable Slack
@@ -724,10 +768,16 @@ export default {
       } catch (e) {
         return json({ error: "invalid_components", message: (e as Error).message }, 400);
       }
+      // {drill: true} starts a drill (#317); {page: true} with it also pages the drill on-call.
+      if (given(body?.drill) && typeof body?.drill !== "boolean") return json({ error: "invalid_drill" }, 400);
+      if (given(body?.page) && typeof body?.page !== "boolean") return json({ error: "invalid_page" }, 400);
+      const drill = body?.drill === true;
+      if (body?.page === true && !drill) return json({ error: "page_needs_drill", message: "Only a drill can page the drill on-call." }, 400);
       const result = await declareIncident(env, name, note, severity, routingPath, {
         declaredBy: session.user_id,
         regions,
         dedupe: true,
+        drill,
       });
       // Same title declared moments ago and still open: say so instead of
       // opening a second incident (#147). The form stays open, so a different
@@ -745,9 +795,26 @@ export default {
         action: "incident.declare",
         target_type: "incident",
         target_id: result.incidentId,
-        detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions, components },
+        detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions, components, ...(drill ? { drill: true } : {}) },
       });
+      if (drill && body?.page === true) {
+        const { pageDrillOnCall } = await import("./incidents/drillPage");
+        const page = await pageDrillOnCall(env, result.incidentId, `web:${session.user_id}`);
+        return json({ ...result, drill_page: page.result }, 201);
+      }
       return json(result, 201);
+    }
+
+    // POST /api/incidents/:id/drill/page — page the drill on-call for a drill (#317).
+    const drillPageMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/drill\/page$/);
+    if (request.method === "POST" && drillPageMatch) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      const { pageDrillOnCall, drillPageText } = await import("./incidents/drillPage");
+      const outcome = await pageDrillOnCall(env, decodeURIComponent(drillPageMatch[1]), `web:${session.user_id}`);
+      if (outcome.result === "paged") return json({ ok: true, alert_id: outcome.alertId, target: outcome.target }, 201);
+      if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
+      return json({ error: outcome.result, message: drillPageText(outcome).replace(/^:test_tube: /, "") }, 409);
     }
 
     // PUT /api/incidents/:id/regions {regions: ["au", …]} — [] = all regions.
@@ -973,6 +1040,7 @@ export default {
       const outcome = await createJiraForIncident(env, incidentId, `web:${session.user_id}`);
       if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
       if (outcome.result === "unconfigured") return json({ error: "jira_unconfigured" }, 409);
+      if (outcome.result === "drill") return json({ error: "drill", message: "Drills never create Jira issues." }, 409);
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.jira.create",

@@ -279,6 +279,27 @@ its name starts with `[E2E]` or `[DRILL]` (use this prefix for persona runs
 through real Slack). Drills run through the real engine and Slack channel, but
 they're left out of Insights, reports (and the CSV), history and follow-ups.
 
+### Drill mode and drill teams
+
+A drill never involves the real teams. It uses the three **drill teams** on the
+web Teams page (Drill Engineering, Drill Support, Drill Stakeholders), which are
+always managed in the app. Add people who have agreed to take part.
+
+- Start one with `/incident drill <title>` in Slack, or tick "This is a drill" on
+  the web declare form. The incident is named `[DRILL] <title>` and its channel
+  `inc-<n>-drill`.
+- Only Drill Stakeholders are invited. The real stakeholders, the real on-call
+  rotation and `ONCALL_MANAGER` are never invited, paged or named.
+- Nothing is proposed to Statuspage (unless `STATUSPAGE_API_BASE` points at a
+  stand-in) and nothing is created in or exported to Jira.
+- `/incident drill page` in the drill's channel (or "Page the drill on-call" on
+  the web) sends a real page through the normal escalation ladder: Slack, then
+  SMS and a voice call per the channel policy, to the member's mobile number on
+  the Teams page. Pages take turns through Drill Engineering in list order;
+  level 1 is the next person, level 2 an @channel in the drill's own channel.
+  Every page, text and call says it is a drill. The page stops when someone
+  acknowledges it or the drill is resolved.
+
 After a run, clean up on the test env:
 
 ```bash

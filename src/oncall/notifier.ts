@@ -100,6 +100,30 @@ export interface PageResult {
 /** Ack / Create-incident buttons for a level 0/1 page. */
 function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] {
   const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  if (alert.is_drill === 1) {
+    // A drill page (#317): says so first, and only offers Ack (it already belongs to its drill).
+    return [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `${mention} :test_tube: *Drill page${sev}, not a real alert* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Escalation level ${level}. Click Ack to acknowledge._`,
+        },
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Ack" },
+            style: "primary",
+            action_id: `${ACK_ACTION_PREFIX}${alert.id}`,
+            value: alert.id,
+          },
+        ],
+      },
+    ];
+  }
   return [
     {
       type: "section",
@@ -145,8 +169,9 @@ export async function pageViaSlack(
   const slack = buildSlack(env);
   const mention =
     level >= 2 ? "<!channel>" : target ? `<@${target.id}>` : "";
+  // The on-call manager is a real person: never copied on a drill page (#317).
   const managerPing =
-    level === 1 && env.ONCALL_MANAGER ? ` (cc <@${env.ONCALL_MANAGER}>)` : "";
+    level === 1 && env.ONCALL_MANAGER && alert.is_drill !== 1 ? ` (cc <@${env.ONCALL_MANAGER}>)` : "";
   let ts: string;
   try {
     ts = await slack.postBlocks(
@@ -166,6 +191,7 @@ export async function pageViaSlack(
 /** SMS body for a page — short, with the ack instruction. */
 function smsBody(alert: AlertRow, level: number): string {
   const sev = alert.severity ? ` [${alert.severity.toUpperCase()}]` : "";
+  if (alert.is_drill === 1) return `DRILL, not a real alert${sev} (L${level}): ${alert.title}. Reply Y or ACK to acknowledge.`;
   return `ALERT${sev} (L${level}): ${alert.title}. Reply Y or ACK to acknowledge.`;
 }
 
@@ -178,7 +204,10 @@ function voiceTwiml(env: Env, alert: AlertRow, level: number): string {
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const action = `${base}/api/twilio/voice`;
   const sev = alert.severity ? ` severity ${alert.severity.toUpperCase()}` : "";
-  const say = `On call alert level ${level}.${sev}. ${alert.title}. Press 1 to acknowledge.`;
+  const say =
+    alert.is_drill === 1
+      ? `This is a drill, not a real alert. Drill page level ${level}.${sev}. ${alert.title}. Press 1 to acknowledge.`
+      : `On call alert level ${level}.${sev}. ${alert.title}. Press 1 to acknowledge.`;
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return (
     `<?xml version="1.0" encoding="UTF-8"?>` +
@@ -450,6 +479,8 @@ export async function refreshAlertMessages(
     lines.push(`:eyes: *Acked${sev}* — ${escapeMrkdwn(alert.title)}`);
   } else if (external) {
     lines.push(`:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}`);
+  } else if (alert.is_drill === 1) {
+    lines.push(`:test_tube: *Drill page${sev}, not a real alert* — ${escapeMrkdwn(alert.title)}`);
   } else {
     lines.push(`:rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}`);
   }

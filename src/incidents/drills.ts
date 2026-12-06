@@ -18,6 +18,37 @@ export function isDrillName(name: string): boolean {
   return DRILL_PREFIX.test(name);
 }
 
+/** A drill someone started on purpose ("[DRILL] …"), as opposed to an E2E or practice-API run. */
+export function isDrillModeName(name: string): boolean {
+  return /^\s*\[drill\]/i.test(name);
+}
+
+/** The name a drill is declared under: "[DRILL] <title>", unless it already carries a drill tag. */
+export function drillName(title: string): string {
+  return isDrillName(title) ? title.trim() : `[DRILL] ${title.trim()}`;
+}
+
+/** True when the incident is a drill. Unknown ids are not drills. */
+export async function isDrillIncident(env: Env, incidentId: string): Promise<boolean> {
+  const row = await new D1Db(env.DB).get<{ is_drill: number | null }>("SELECT is_drill FROM incidents WHERE id = ?", [incidentId]);
+  return row?.is_drill === 1;
+}
+
+/**
+ * Invite the Drill Stakeholders team to a drill's channel, in place of the
+ * real stakeholders (#317). Best-effort, like the real invite.
+ */
+export async function inviteDrillStakeholders(slack: SlackClient, env: Env, channelId: string): Promise<void> {
+  const { drillTeamMembers } = await import("../teams/drill");
+  const users = await drillTeamMembers(env, "stakeholders");
+  if (users.length > 0) await slack.inviteToChannel(channelId, users);
+}
+
+export const DRILL_BANNER =
+  ":test_tube: *This is a drill.* Nothing here is a real incident. Only the drill teams are invited or paged, " +
+  "the real on-call is left alone, and nothing is sent to Statuspage or Jira. " +
+  "To page the drill on-call, run `/incident drill page` in this channel.";
+
 /** Flag an incident as a drill. Idempotent. */
 export async function markDrill(env: Env, incidentId: string): Promise<void> {
   await new D1Db(env.DB).run("UPDATE incidents SET is_drill = 1 WHERE id = ?", [incidentId]);

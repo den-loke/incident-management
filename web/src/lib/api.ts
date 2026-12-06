@@ -57,8 +57,22 @@ export function declareIncident(
   routingPath?: string,
   regions?: string[],
   components?: string[],
+  drill?: { page: boolean },
 ): Promise<void> {
-  return postJson("/api/incidents", { name, body, severity, routing_path: routingPath, regions, components });
+  return postJson("/api/incidents", {
+    name,
+    body,
+    severity,
+    routing_path: routingPath,
+    regions,
+    components,
+    ...(drill ? { drill: true, page: drill.page } : {}),
+  });
+}
+
+/** Page the drill on-call for a drill (Slack, then SMS and a call). */
+export function pageDrillOnCall(incidentId: string): Promise<void> {
+  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/drill/page`, {});
 }
 
 /** Set which status-page components an open incident affects ([] = none marked). */
@@ -423,7 +437,16 @@ export function fetchDecisionFlow(): Promise<DecisionFlow> {
 export interface TeamsResponse {
   teams: import("@/types").Team[];
   stakeholder_optins: string[];
+  drill_teams?: import("@/types").DrillTeam[];
+  /** Whose turn the next drill page is (null when Drill Engineering is empty). */
+  drill_next_page?: string | null;
   user_names?: Record<string, string>;
+}
+export function setDrillTeamMember(team: string, userId: string, phone?: string | null): Promise<void> {
+  return postJson(`/api/drill-teams/${encodeURIComponent(team)}/members`, { user_id: userId, ...(phone !== undefined ? { phone } : {}) });
+}
+export function removeDrillTeamMember(team: string, userId: string): Promise<void> {
+  return reqJson(`/api/drill-teams/${encodeURIComponent(team)}/members/${encodeURIComponent(userId)}`, "DELETE");
 }
 export function addTeamMember(team: string, userId: string): Promise<void> {
   return postJson(`/api/teams/${encodeURIComponent(team)}/members`, { user_id: userId });

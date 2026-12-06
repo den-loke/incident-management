@@ -43,12 +43,20 @@ async function alertsChannel(env: Env, alert: AlertRow): Promise<string | null> 
     );
     if (row?.channel) return row.channel;
   }
+  // A drill page only ever lands in its own drill's channel, never the real
+  // alerts channel (#317).
+  if (alert.is_drill === 1) return null;
   return env.ONCALL_FALLBACK_CHANNEL ?? null;
 }
 
 /** Who to page at a given level. L2 has no specific target (broadcast). */
-async function targetFor(env: Env, level: number): Promise<Responder | null> {
+async function targetFor(env: Env, level: number, alert: AlertRow): Promise<Responder | null> {
   if (level >= MAX_LEVEL) return null;
+  // A drill page goes to the drill on-call, never the real rotation (#317).
+  if (alert.is_drill === 1) {
+    const { drillOnCall, drillTurn } = await import("../teams/drill");
+    return drillOnCall(env, await drillTurn(env, alert.received_at), level);
+  }
   const primary = await whoIsOnCall(env);
   if (level === 0) return primary;
   // Level 1: the next responder after the primary in rotation order.
@@ -59,7 +67,7 @@ async function targetFor(env: Env, level: number): Promise<Responder | null> {
 async function fireLevel(env: Env, alert: AlertRow, level: number): Promise<void> {
   const channel = await alertsChannel(env, alert);
   if (!channel) return; // nowhere to page; empty-rotation-safe, no error.
-  const target = await targetFor(env, level);
+  const target = await targetFor(env, level, alert);
   const results = await pageAlert(env, channel, alert, level, target);
   for (const page of results) {
     if (page.channel === "slack" && page.ok && page.provider_sid) {
@@ -123,6 +131,13 @@ export async function sweepEscalations(
   now: Date = new Date(),
 ): Promise<{ escalated: number }> {
   const db = new D1Db(env.DB);
+  // A drill page ends with its drill: once that is resolved (or purged), close
+  // the page, acked or not, so it stops climbing and leaves the open list (#317).
+  await db.run(
+    `UPDATE oncall_alerts SET status = 'resolved'
+      WHERE is_drill = 1 AND status IN ('firing', 'ack')
+        AND (incident_id IS NULL OR incident_id IN (SELECT id FROM incidents WHERE status = 'resolved'))`,
+  );
   // Per still-firing alert: its max level, the newest fired_at AT that level,
   // and whether ANY row at that level has been acked.
   const rows = await db.all<LatestEsc>(

@@ -65,7 +65,7 @@ export interface StatuspagePayload {
 
 export type ProposeOutcome =
   | { posted: true; ts: string }
-  | { posted: false; reason: "not_configured" | "below_threshold" | "no_channel" | "no_incident" };
+  | { posted: false; reason: "not_configured" | "below_threshold" | "no_channel" | "no_incident" | "drill" };
 
 function quote(text: string): string {
   return text
@@ -83,8 +83,14 @@ export async function proposeStatuspageUpdate(
 ): Promise<ProposeOutcome> {
   if (!statuspageConfigured(env)) return { posted: false, reason: "not_configured" };
   const db = new D1Db(env.DB);
-  const inc = await db.get<{ severity: string | null }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+  const inc = await db.get<{ severity: string | null; is_drill: number | null }>(
+    "SELECT severity, is_drill FROM incidents WHERE id = ?",
+    [incidentId],
+  );
   if (!inc) return { posted: false, reason: "no_incident" };
+  // A drill never reaches the real Statuspage (#317). It may still exercise the
+  // prompt against a stand-in, which is what STATUSPAGE_API_BASE points at.
+  if (inc.is_drill === 1 && !env.STATUSPAGE_API_BASE) return { posted: false, reason: "drill" };
   const sev = isIncidentSeverity(inc.severity) ? inc.severity : null;
   if (!sev || SEVERITY_RANK[sev] < SEVERITY_RANK[minSeverity(env)]) {
     return { posted: false, reason: "below_threshold" };
@@ -199,6 +205,10 @@ export async function publishStatuspageUpdate(
   where?: { channel: string; ts: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!statuspageConfigured(env)) return { ok: false, error: "Statuspage is not configured" };
+  if (!env.STATUSPAGE_API_BASE) {
+    const { isDrillIncident } = await import("../incidents/drills");
+    if (await isDrillIncident(env, incidentId)) return { ok: false, error: "Drills are never published to Statuspage" };
+  }
   try {
     await buildStatuspageSink(env).appendIncidentUpdate(incidentId, payload.body, payload.status, undefined, `slack:${approvedBy}`);
   } catch (e) {

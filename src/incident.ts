@@ -18,6 +18,7 @@ import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
 import { neutralizeBroadcasts } from "./slack/escape";
 import { isRepeatSummary } from "./incidents/summaryDedupe";
+import { isDrillName } from "./incidents/drills";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
@@ -341,7 +342,7 @@ export class Incident implements DurableObject {
       severity: cmd.severity,
       routingPath: cmd.routingPath,
     });
-    const channelId = await slack.createChannel(channelName(incident.id));
+    const channelId = await slack.createChannel(channelName(incident.id, isDrillName(cmd.name)));
     if (cmd.body) {
       await this.postAndRecord(slack, incident.id, channelId, `:rotating_light: ${cmd.body}`);
     }
@@ -591,11 +592,12 @@ export class Incident implements DurableObject {
 }
 
 /** Slack channel names: lowercase, no dots. */
-function channelName(incidentId: string): string {
+function channelName(incidentId: string, drill = false): string {
   // incidentId is like "INC-42"; lowercase and strip a leading inc[_-] so we
   // get "inc-42" (not "inc-inc-42"), then sanitise to Slack's charset.
   const bare = incidentId.replace(/^inc[_-]/i, "");
-  return `inc-${bare.replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`.slice(0, 80);
+  // A drill's channel says so in its name ("inc-42-drill"), so nobody mistakes it for the real thing (#317).
+  return `inc-${bare.replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`.slice(0, 74) + (drill ? "-drill" : "");
 }
 
 function json(body: unknown, status = 200): Response {

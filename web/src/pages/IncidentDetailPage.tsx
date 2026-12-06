@@ -530,6 +530,42 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
   );
 }
 
+/**
+ * Shown on every drill: says it is practice, and offers the drill page (#317).
+ */
+function DrillBanner({ incidentId, open }: { incidentId: string; open: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function page() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.pageDrillOnCall(incidentId);
+      setMsg("Paging the drill on-call now. Watch the drill’s Slack channel.");
+    } catch (e) {
+      setMsg(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div role="status" className="rounded-lg bg-muted/60 p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong>This is a drill.</strong> Only the drill teams are invited or paged, and nothing goes to Statuspage
+          or Jira.
+        </span>
+        {open ? (
+          <Button size="sm" variant="outline" onClick={page} disabled={busy}>
+            {busy ? "Paging…" : "Page the drill on-call"}
+          </Button>
+        ) : null}
+      </div>
+      {msg ? <p className="mt-2 text-muted-foreground">{msg}</p> : null}
+    </div>
+  );
+}
+
 export function IncidentDetailPage({
   id,
   data,
@@ -572,6 +608,7 @@ export function IncidentDetailPage({
             </div>
           </div>
 
+          {incident.is_drill ? <DrillBanner incidentId={incident.id} open={open} /> : null}
           <SoakHint status={incident.status} until={incident.monitoring_until} />
           <MaintenanceHint windows={incident.maintenance} />
 
