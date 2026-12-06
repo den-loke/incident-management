@@ -117,7 +117,7 @@ describe("unanswered escalations (#279)", () => {
     const res = await join("U_ALICE");
     expect(res.intent).toBe("escalation-ack");
     expect(slack.posted.some((p) => p.text.includes("<@U_ALICE> acknowledged"))).toBe(true);
-    expect(slack.ephemeral.some((e) => e.user === "U_ALICE" && e.text.includes("Catching you up"))).toBe(true);
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("<@U_ALICE>. Catching you up"))).toBe(true);
   });
 
   it("stops watching once the incident is resolved", async () => {
