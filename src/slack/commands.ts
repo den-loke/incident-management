@@ -301,9 +301,12 @@ async function handleStatus(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const [statusRaw, ...noteParts] = arg.split(/\s+/);
-  const status = (statusRaw ?? "").toLowerCase();
-  const note = noteParts.join(" ").trim();
+  const statusRaw = arg.trim().split(/\s+/)[0] ?? "";
+  // Punctuation after the status word is how people type it ("identified: bad
+  // deploy", "identified, bad deploy"), so it separates the note like a space (#324).
+  const typed = arg.trim().match(/^([a-z]+)(?:[\s:,.;\-—–]+([\s\S]*))?$/i);
+  const status = (typed?.[1] ?? "").toLowerCase();
+  const note = (typed?.[2] ?? "").trim();
   const allowed = SETTABLE_STATUSES as readonly string[];
   if (!allowed.includes(status)) {
     return ephemeral(
