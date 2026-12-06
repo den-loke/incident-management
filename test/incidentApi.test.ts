@@ -202,6 +202,65 @@ describe("incident management API", () => {
     const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string }>();
     expect(inc?.status).toBe("resolved");
   });
+  it("refuses over-long text and unknown values instead of dropping them (#312)", async () => {
+    const cookie = await authedCookie();
+    const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>())?.n;
+    const before = await count();
+    const bad = async (payload: unknown, error: string) => {
+      const res = await post("/api/incidents", cookie, payload);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(error);
+    };
+    await bad({ name: "x".repeat(201) }, "too_long");
+    await bad({ name: "Long note", body: "x".repeat(10001) }, "too_long");
+    await bad({ name: "Bad sev", severity: "critical" }, "invalid_severity");
+    await bad({ name: "Bad route", routing_path: "bogus" }, "invalid_routing_path");
+    await bad({ name: "Bad region", regions: ["zz", "au"] }, "invalid_regions");
+    expect(await count()).toBe(before);
+
+    // Empty choices from the form still mean "not chosen".
+    const ok = await post("/api/incidents", cookie, { name: "Limits ok", severity: "", routing_path: null, regions: ["au"] });
+    expect(ok.status).toBe(201);
+    const { incidentId } = (await ok.json()) as { incidentId: string };
+
+    const updates = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?").bind(incidentId).first<{ n: number }>())?.n;
+    const n = await updates();
+    const long = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "x".repeat(10001) });
+    expect(long.status).toBe(400);
+    expect(((await long.json()) as { error: string }).error).toBe("too_long");
+    const status = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "all good", status: "fixed" });
+    expect(status.status).toBe(400);
+    expect(((await status.json()) as { error: string }).error).toBe("invalid_status");
+    expect(await updates()).toBe(n);
+    expect((await post(`/api/incidents/${incidentId}/resolve`, cookie, { body: "x".repeat(10001) })).status).toBe(400);
+    expect((await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "x".repeat(10000) })).status).toBe(200);
+  });
+
+  it("refuses a region change on a resolved incident (#312)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (
+      await post("/api/incidents", cookie, { name: "Regions done", regions: ["au"] })
+    ).json()) as { incidentId: string };
+    await post(`/api/incidents/${incidentId}/resolve`, cookie, {});
+    expect((await confirmResolve(env as any, incidentId, "web:U_OTHER")).ok).toBe(true);
+    const res = await SELF.fetch(`https://example.com/api/incidents/${incidentId}/regions`, {
+      method: "PUT",
+      headers: { "content-type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ regions: [] }),
+    });
+    expect(res.status).toBe(409);
+    const inc = await env.DB.prepare("SELECT regions FROM incidents WHERE id = ?").bind(incidentId).first<{ regions: string }>();
+    expect(JSON.parse(inc!.regions)).toEqual(["au"]);
+  });
+
+  it("accepts a fractional audit limit instead of failing (#312)", async () => {
+    const cookie = await authedCookie();
+    const res = await SELF.fetch("https://example.com/api/audit?limit=1.5", { headers: { Cookie: cookie } });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { entries: unknown[] }).entries.length).toBeLessThanOrEqual(1);
+  });
+
   it("returns 404 not_found for updates and resolve on an unknown incident id (#153)", async () => {
     const cookie = await authedCookie();
     const upd = await post("/api/incidents/INC-888888/updates", cookie, { body: "ghost update" });

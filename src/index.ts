@@ -109,6 +109,17 @@ async function readJson(
   }
 }
 
+/** Web text limits, the same as the MCP and practice routes (#312). */
+const WEB_NAME_MAX = 200;
+const WEB_TEXT_MAX = 10000;
+/** A field counts as sent unless it is missing, null or an empty string (the web form sends those for "not chosen"). */
+function given(v: unknown): boolean {
+  return v !== undefined && v !== null && v !== "";
+}
+function tooLong(field: string, max: number): Response {
+  return json({ error: "too_long", field, max, message: `${field} must be ${max} characters or fewer` }, 400);
+}
+
 function isIncidentStatus(v: unknown): v is IncidentStatus {
   return (
     typeof v === "string" &&
@@ -693,7 +704,17 @@ export default {
       const body = await readJson(request);
       const name = typeof body?.name === "string" ? body.name.trim() : "";
       if (!name) return json({ error: "name_required" }, 400);
+      // Same limits and strictness as the MCP and practice routes (#312): a
+      // bad value is refused, not dropped on the way to a default.
+      if (name.length > WEB_NAME_MAX) return tooLong("name", WEB_NAME_MAX);
+      if (given(body?.body) && typeof body?.body !== "string") return json({ error: "invalid_body" }, 400);
       const note = typeof body?.body === "string" ? body.body : undefined;
+      if (note && note.trim().length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
+      if (given(body?.severity) && !isIncidentSeverity(body?.severity)) return json({ error: "invalid_severity" }, 400);
+      if (given(body?.routing_path) && !isRoutingPath(body?.routing_path)) return json({ error: "invalid_routing_path" }, 400);
+      if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
+        return json({ error: "invalid_regions" }, 400);
+      }
       const severity = isIncidentSeverity(body?.severity) ? body.severity : undefined;
       const routingPath = isRoutingPath(body?.routing_path) ? body.routing_path : undefined;
       const regions = parseRegions(body?.regions);
@@ -740,6 +761,9 @@ export default {
       }
       const id = decodeURIComponent(regionsMatch[1]);
       const regions = parseRegions(body.regions);
+      // Open incidents only, like severity, route and components (#312).
+      const current = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first<{ status: string }>();
+      if (current?.status === "resolved") return json({ error: "resolved" }, 409);
       const ok = await setIncidentRegions(env, id, regions, session.user_id);
       if (ok) {
         await recordAudit(env, {
@@ -857,6 +881,9 @@ export default {
       const body = await readJson(request);
       const text = typeof body?.body === "string" ? body.body.trim() : "";
       if (!text) return json({ error: "body_required" }, 400);
+      if (text.length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
+      // An unknown status is refused, not posted as a plain update (#312).
+      if (given(body?.status) && !isIncidentStatus(body?.status)) return json({ error: "invalid_status" }, 400);
       const status = isIncidentStatus(body?.status) ? body.status : undefined;
       // Resolving is a two-person sign-off (invariant 5): an update can't do it.
       if (status === "resolved") {
@@ -889,7 +916,9 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       const body = await readJson(request);
+      if (given(body?.body) && typeof body?.body !== "string") return json({ error: "invalid_body" }, 400);
       const note = typeof body?.body === "string" ? body.body : undefined;
+      if (note && note.trim().length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
       const incidentId = decodeURIComponent(resolveMatch[1]);
       if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
       // Joint sign-off: this REQUESTS resolution; a different person confirms.
@@ -1012,7 +1041,8 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const targetId = url.searchParams.get("target") ?? undefined;
       const limitRaw = Number(url.searchParams.get("limit"));
-      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : undefined;
+      // Whole numbers only: a fractional LIMIT makes D1 throw (#312). listAudit caps it at 500.
+      const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.floor(limitRaw) : undefined;
       const entries = await listAudit(env, { targetId, limit });
       return json({ entries });
     }
