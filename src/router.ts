@@ -292,8 +292,8 @@ export async function routeSlackEvent(
     // A question naming a DIFFERENT, known incident ("what's the latest on
     // INC-97?" asked in INC-96's channel) is answered from that incident's
     // record, with a pointer to its channel, as off-channel questions are
-    // (#207). Only questions: commands still act on this channel's own
-    // incident and nothing else (#201).
+    // (#207). Only questions: a command naming another incident changes
+    // nothing anywhere and is pointed at that incident's channel (#323).
     const otherAnswer = await answerAboutOtherIncident(env, db, event, row.incident_id);
     if (otherAnswer) return otherAnswer;
     // "What other incidents are open?" has no answer in this incident's own
@@ -348,6 +348,25 @@ export async function routeSlackEvent(
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "answer" };
     }
+    // A command that names a DIFFERENT, known incident was most likely typed in
+    // the wrong channel. Carrying it out here would silently record a wrong
+    // update, change severity or start a resolve on the wrong incident, so
+    // nothing changes and the reply points at the right channel (#323).
+    // An explicit "update: <body>" may mention another incident in its body
+    // ("update: same root cause as INC-150"): only the part before the body counts.
+    const verbatimBody = intent.action === "update" ? explicitUpdateBody(event.text ?? "") : undefined;
+    const commandPart = verbatimBody ? (event.text ?? "").slice(0, (event.text ?? "").lastIndexOf(verbatimBody)) : event.text ?? "";
+    const elsewhere = await otherIncidentNamed(db, commandPart, row.incident_id);
+    if (elsewhere) {
+      await buildRouterSlack(env)
+        .postMessage(
+          event.channel,
+          `<@${event.user ?? "there"}> ${wrongChannelText(row.incident_id, elsewhere)}`,
+          answerThreadTs(event),
+        )
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-incident-command" };
+    }
     const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent, event.text ?? "");
     const MENTION_ACTION: Record<string, string> = {
       update: "incident.update.post",
@@ -388,6 +407,17 @@ export async function routeSlackEvent(
         .catch(() => {});
       return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
     }
+    // Chat about resolving ANOTHER incident ("can we resolve the INC-150
+    // incident?") must not offer to resolve this one (#323).
+    const elsewhere = await otherIncidentNamed(db, event.text ?? "", row.incident_id);
+    if (elsewhere) {
+      if (event.user) {
+        await buildRouterSlack(env)
+          .postEphemeral(event.channel, event.user, wrongChannelText(row.incident_id, elsewhere))
+          .catch(() => {});
+      }
+      return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
+    }
     if (event.user) {
       const { resolvePrompt } = await import("./slack/confirmTriggers");
       const p = resolvePrompt(row.incident_id, parseChatResolve(event.text ?? ""));
@@ -424,6 +454,44 @@ export function answerThreadTs(event: Pick<SlackEvent, "ts" | "thread_ts">): str
 export function mentionedIncidentId(text: string): string | undefined {
   const m = text.match(/\binc[\s_-]?(\d+)\b/i);
   return m ? `INC-${Number(m[1])}` : undefined;
+}
+
+/** Every incident id named in the text, normalised, in order, without repeats. */
+export function mentionedIncidentIds(text: string): string[] {
+  const ids = [...text.matchAll(/\binc[\s_-]?(\d+)\b/gi)].map((m) => `INC-${Number(m[1])}`);
+  return [...new Set(ids)];
+}
+
+/**
+ * The first known incident, other than this channel's own, that the text names
+ * (#323). Undefined when it names none, only its own, or only ids that are not
+ * incidents with a channel (a ticket key that happens to look like one must not
+ * block a command).
+ */
+async function otherIncidentNamed(
+  db: D1Db,
+  text: string,
+  ownIncidentId: string,
+): Promise<{ incidentId: string; channel: string } | undefined> {
+  // A handful is plenty: a message listing dozens of ids is not a command for one of them.
+  for (const id of mentionedIncidentIds(text).slice(0, 10)) {
+    if (id === ownIncidentId) continue;
+    const target = await db.get<{ channel: string }>(
+      "SELECT channel FROM incident_channels WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1",
+      [id],
+    );
+    if (target) return { incidentId: id, channel: target.channel };
+  }
+  return undefined;
+}
+
+/** Reply to a command typed in one incident's channel that names another incident (#323). */
+export function wrongChannelText(ownIncidentId: string, other: { incidentId: string; channel: string }): string {
+  return (
+    `This channel is for ${ownIncidentId}, and that names ${other.incidentId}, so I didn't change anything. ` +
+    `For ${other.incidentId}, use <#${other.channel}>. ` +
+    `If you meant ${ownIncidentId}, send it again without the other id, or as \`update: <text>\` to post an update that mentions ${other.incidentId}.`
+  );
 }
 
 /**
