@@ -473,7 +473,8 @@ async function otherIncidentNamed(
   text: string,
   ownIncidentId: string,
 ): Promise<{ incidentId: string; channel: string } | undefined> {
-  for (const id of mentionedIncidentIds(text)) {
+  // A handful is plenty: a message listing dozens of ids is not a command for one of them.
+  for (const id of mentionedIncidentIds(text).slice(0, 10)) {
     if (id === ownIncidentId) continue;
     const target = await db.get<{ channel: string }>(
       "SELECT channel FROM incident_channels WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1",
