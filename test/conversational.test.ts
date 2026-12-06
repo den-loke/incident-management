@@ -553,13 +553,73 @@ describe("conversational control — router dispatch", () => {
     }
   });
 
-  it("a command naming ANOTHER incident inside an incident channel acts only on this one (#207, #201)", async () => {
+  async function snapshot(incidentId: string) {
+    const db = new D1Db(env.DB);
+    const inc = await db.get<{ severity: string | null; status: string }>("SELECT severity, status FROM incidents WHERE id = ?", [incidentId]);
+    const updates = await db.all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    return { ...inc, updates: updates.length, resolve: await getResolutionRequest(env as any, incidentId) };
+  }
+
+  it("a command naming ANOTHER incident inside an incident channel changes nothing and points at its channel (#323)", async () => {
     const a = await declareInChannel("CV own incident");
     const b = await declareInChannel("CV other incident");
-    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> this is sev1 like ${b.incidentId}`), env as any);
-    expect(res.incidentId).toBe(a.incidentId);
-    const other = await new D1Db(env.DB).get<{ severity: string | null }>("SELECT severity FROM incidents WHERE id = ?", [b.incidentId]);
-    expect(other?.severity).not.toBe("sev1");
+    const before = { a: await snapshot(a.incidentId), b: await snapshot(b.incidentId) };
+    for (const cmd of [
+      `update ${b.incidentId}: rolled back the payments deploy`,
+      `resolve ${b.incidentId}`,
+      `set ${b.incidentId} to sev1`,
+      `status of ${b.incidentId.toLowerCase()} is now monitoring`,
+      `this is sev1 like ${b.incidentId}`,
+    ]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
+      expect(res, cmd).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-incident-command" });
+      const reply = slack.posted.find((p) => p.channel === a.channelId);
+      expect(reply?.text, cmd).toContain("<@U_ENG>");
+      expect(reply?.text, cmd).toContain("didn't change anything");
+      expect(reply?.text, cmd).toContain(`<#${b.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === b.channelId), cmd).toBe(false);
+      expect(await snapshot(a.incidentId), cmd).toEqual(before.a);
+      expect(await snapshot(b.incidentId), cmd).toEqual(before.b);
+    }
+  });
+
+  it("commands naming the channel's OWN incident, or an id that is no incident, still work (#323)", async () => {
+    const a = await declareInChannel("CV own id command");
+    await declareInChannel("CV bystander");
+    const sev = await routeSlackEvent(mention(a.channelId, `<@U_BOT> set ${a.incidentId} to sev1`), env as any);
+    expect(sev).toMatchObject({ action: "mention-actioned", intent: "severity" });
+    expect((await snapshot(a.incidentId)).severity).toBe("sev1");
+    const upd = await routeSlackEvent(mention(a.channelId, "<@U_BOT> update: vendor ticket INC-999999 raised"), env as any);
+    expect(upd).toMatchObject({ action: "mention-actioned", intent: "update" });
+    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> resolve ${a.incidentId.toLowerCase()}`), env as any);
+    expect(res).toMatchObject({ action: "mention-actioned", intent: "resolve" });
+  });
+
+  it("an explicit update whose BODY mentions another incident is still posted here (#323)", async () => {
+    const a = await declareInChannel("CV update mentions other");
+    const b = await declareInChannel("CV the other one");
+    const res = await routeSlackEvent(
+      mention(a.channelId, `<@U_BOT> update: same root cause as ${b.incidentId}, rolling back`),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "mention-actioned", incidentId: a.incidentId, intent: "update" });
+    const updates = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [a.incidentId]);
+    expect(updates.some((u) => u.body.endsWith(`same root cause as ${b.incidentId}, rolling back`))).toBe(true);
+    expect((await snapshot(b.incidentId)).updates).toBe(0);
+  });
+
+  it("plain chat about resolving ANOTHER incident does not offer to resolve this one (#323)", async () => {
+    const a = await declareInChannel("CV chat resolve own");
+    const b = await declareInChannel("CV chat resolve other");
+    slack.ephemeral.length = 0;
+    const msg = (text: string) =>
+      ({ type: "event_callback", event: { type: "message", channel: a.channelId, user: "U_ENG", text } }) as Parameters<typeof routeSlackEvent>[0];
+    const res = await routeSlackEvent(msg(`can we resolve the ${b.incidentId} incident?`), env as any);
+    expect(res).toMatchObject({ action: "ignored", incidentId: a.incidentId });
+    expect(slack.ephemeral.at(-1)?.text).toContain(`<#${b.channelId}>`);
+    const own = await routeSlackEvent(msg(`let's resolve the incident ${a.incidentId}`), env as any);
+    expect(own.action).toBe("confirm-prompted");
   });
 
   it("a question naming its OWN incident in its channel is answered as usual (#207)", async () => {
