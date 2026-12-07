@@ -519,6 +519,13 @@ export default {
 
     // --- MCP-over-HTTP; credentials resolve to a provisioned agent and all
     // requests are attributed to that immutable agent name. ---
+    // Only POST is offered (no server-to-client stream), so every other method is a 405 (#327).
+    if (url.pathname === "/mcp" && request.method !== "POST") {
+      return new Response(JSON.stringify({ error: "method_not_allowed" }), {
+        status: 405,
+        headers: { Allow: "POST", "content-type": "application/json" },
+      });
+    }
     if (request.method === "POST" && url.pathname === "/mcp") {
       const bearer = readMcpBearer(request.headers);
       const agent = bearer ? await authorizeAgent(env, bearer) : null;
@@ -540,7 +547,7 @@ export default {
         return json(out);
       }
       const res = await dispatchMcp(env, payload, agent.agent_name);
-      return res ? json(res) : new Response(null, { status: 204 });
+      return res ? json(res) : new Response(null, { status: 202 });
     }
 
     const ackMatch = url.pathname.match(/^\/api\/oncall\/alerts\/([^/]+)\/ack$/);
