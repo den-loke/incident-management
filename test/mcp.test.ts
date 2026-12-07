@@ -181,9 +181,18 @@ describe("MCP connector (/mcp)", () => {
     expect(m.error?.code).toBe(-32601);
   });
 
-  it("a notification (no id) gets a 204 and no body", async () => {
+  it("a notification (no id) gets a 202 and no body", async () => {
     const res = await rpc({ jsonrpc: "2.0", method: "notifications/initialized" });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(202);
+  });
+
+  it("GET and other non-POST methods on /mcp answer 405 with Allow: POST, with or without a token", async () => {
+    for (const method of ["GET", "PUT", "DELETE"]) {
+      const res = await SELF.fetch("https://x.example/mcp", { method, headers: { accept: "text/event-stream" } });
+      expect(res.status).toBe(405);
+      expect(res.headers.get("Allow")).toBe("POST");
+      expect(res.headers.get("content-type")).not.toContain("text/html");
+    }
   });
 
   it("handles a JSON-RPC batch, dropping notification replies", async () => {
