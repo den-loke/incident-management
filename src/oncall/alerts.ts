@@ -203,10 +203,29 @@ async function refreshPage(env: Env, db: D1Db, alert: AlertRow): Promise<void> {
  * single statement, so of N concurrent requests exactly one creates and the
  * rest fold into it (issue #152).
  */
+export const MAX_ALERT_TITLE = 200;
+
+/** Known severity hints; anything else is dropped rather than shown as sent. */
+export function normaliseAlertSeverity(s: string | undefined | null): string | undefined {
+  const v = s?.trim().toLowerCase();
+  return v && /^sev[1-4]$/.test(v) ? v : undefined;
+}
+
+/** Cap a title so a noisy source can't flood a page, SMS or voice call. */
+export function capAlertTitle(t: string): string {
+  const chars = Array.from(t);
+  return chars.length > MAX_ALERT_TITLE ? chars.slice(0, MAX_ALERT_TITLE - 1).join("").trimEnd() + "…" : t;
+}
+
 export async function ingestAlert(
   env: Env,
-  input: AlertInput,
+  rawInput: AlertInput,
 ): Promise<IngestOutcome> {
+  const input: AlertInput = {
+    ...rawInput,
+    title: capAlertTitle(rawInput.title),
+    severity: normaliseAlertSeverity(rawInput.severity),
+  };
   const db = new D1Db(env.DB);
   const status = input.status ?? "firing";
   const dedupKey = input.dedup_key ?? null;
