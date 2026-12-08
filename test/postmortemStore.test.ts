@@ -80,7 +80,7 @@ describe("PostmortemStore", () => {
     expect(results.every((r) => r.incident_id === "inc_pm")).toBe(true);
     const pm = (await store.get("inc_pm"))!;
     expect(pm.action_items.map((a) => a.description)).toEqual([`${pm.summary}1`]);
-    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM postmortems").first<{ n: number }>();
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM postmortems WHERE incident_id = ?").bind("inc_pm").first<{ n: number }>();
     expect(n?.n).toBe(1);
   });
 
