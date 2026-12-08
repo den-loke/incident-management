@@ -160,3 +160,5 @@ shape". Rough value order:
    "keep merging and building" autonomy but flag anything that touches real
    accounts / is destructive.
 6. Update **Current state** and **Next goal** here when a slice lands.
+7. If the slice changes what users can see or do, update the public website
+   (`site/`, see `.claude/skills/website/SKILL.md`) in the same PR.

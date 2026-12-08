@@ -101,6 +101,11 @@ From `NORTH_STAR.md`. Flag these as **blocking**:
 - A new env var appears in the ARCHITECTURE §10 table and `.dev.vars.example`.
 - A shipped feature updates "Current state" in `NORTH_STAR.md` and `ROADMAP.md`.
 - Deploy or setup steps go in `docs/DEPLOY.md`.
+- A user-visible feature change (added, removed, renamed or behaviour the
+  site describes) updates the public website in `site/` in the same PR, per
+  `.claude/skills/website/SKILL.md`. Missing it is **should fix**; a site that
+  advertises a removed feature is **blocking**. The PR body may instead say
+  "Website: no change needed because …".
 
 ## 7. Writing the review
 

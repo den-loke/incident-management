@@ -8,6 +8,10 @@ run through Slack. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 current state, and what to build next (the source of intent for goal-driven
 development). The ordered feature list is [`ROADMAP.md`](ROADMAP.md).
 
+**Website:** the public site lives in [`site/`](site/) and is published to GitHub
+Pages by [`.github/workflows/pages.yml`](.github/workflows/pages.yml). Feature
+changes update it in the same PR (see [`.claude/skills/website/SKILL.md`](.claude/skills/website/SKILL.md)).
+
 ## Develop
 
 ```bash
