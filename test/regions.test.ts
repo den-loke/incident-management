@@ -126,6 +126,27 @@ describe("regions on incidents and maintenance", () => {
     expect(((await res.json()) as { regions: string[] }).regions).toEqual(["au"]);
   });
 
+  it("maintenance windows refuse unknown or malformed regions (#337)", async () => {
+    const c = await cookie();
+    for (const regions of [["mars"], "au", ["au", "xx"], [1]]) {
+      const res = await call("POST", "/api/maintenance", c, {
+        title: "REG mw bad",
+        regions,
+        starts_at: "2030-01-03T00:00:00Z",
+        ends_at: "2030-01-03T01:00:00Z",
+      });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("invalid_regions");
+    }
+    const ok = await call("POST", "/api/maintenance", c, {
+      title: "REG mw upper",
+      regions: ["AU"],
+      starts_at: "2030-01-03T00:00:00Z",
+      ends_at: "2030-01-03T01:00:00Z",
+    });
+    expect(ok.status).toBe(201);
+  });
+
   it("the Slack dashboard shows the regions", () => {
     const s = {
       incidentId: "INC-1",

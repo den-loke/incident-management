@@ -710,6 +710,9 @@ export default {
       // Bounds: a window nobody can read or that outlives the plan is a mistake.
       if (Date.parse(endsAt) - Date.parse(startsAt) > MAINT_MAX_MS) return json({ error: "window_too_long" }, 400);
       if (typeof body?.body === "string" && body.body.length > MAINT_BODY_MAX) return json({ error: "body_too_long" }, 400);
+      if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
+        return json({ error: "invalid_regions" }, 400);
+      }
       const requested = Array.isArray(body?.components)
         ? (body.components as unknown[]).filter((c): c is string => typeof c === "string")
         : [];
