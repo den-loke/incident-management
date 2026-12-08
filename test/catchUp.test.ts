@@ -31,7 +31,7 @@ describe("member_joined_channel catch-up", () => {
     __setStakeholderSlackClient(undefined);
     __setRouterSlackClient(undefined);
     for (const id of ids.splice(0)) {
-      for (const t of ["incident_updates", "incident_roles", "incident_channels", "incident_messages"]) {
+      for (const t of ["incident_updates", "incident_roles", "incident_channels", "incident_messages", "incident_catch_ups"]) {
         await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
       }
       await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
@@ -109,6 +109,31 @@ describe("member_joined_channel catch-up", () => {
     expect(toUser(channelId, "U_TWO")).toHaveLength(1);
     expect(toUser(channelId, "U_TWO")[0].text).toContain("<@U_TWO>");
     expect(inChannel(channelId)).toHaveLength(0);
+  });
+
+  it("sends no second catch-up when the same person leaves and rejoins (#336)", async () => {
+    const writer = new FakeCatchUpWriter();
+    __setCatchUpWriter(() => writer);
+    const { channelId } = await incident(20 * 60_000);
+    await Promise.all([join(channelId, "U_FLAP"), join(channelId, "U_FLAP")]);
+    expect((await join(channelId, "U_FLAP")).action).toBe("ignored");
+    expect(writer.calls).toHaveLength(1);
+    expect(toUser(channelId, "U_FLAP")).toHaveLength(1);
+    // Someone else joining is still caught up.
+    await join(channelId, "U_OTHER");
+    expect(writer.calls).toHaveLength(2);
+  });
+
+  it("catches a rejoiner up again once the cooldown has passed", async () => {
+    const writer = new FakeCatchUpWriter();
+    __setCatchUpWriter(() => writer);
+    const { incidentId, channelId } = await incident(60 * 60_000);
+    await join(channelId, "U_BACK");
+    await env.DB.prepare("UPDATE incident_catch_ups SET sent_at = ? WHERE incident_id = ? AND slack_user_id = ?")
+      .bind(new Date(Date.now() - 11 * 60_000).toISOString(), incidentId, "U_BACK").run();
+    await join(channelId, "U_BACK");
+    expect(writer.calls).toHaveLength(2);
+    expect(toUser(channelId, "U_BACK")).toHaveLength(2);
   });
 
   it("stays quiet for the bot, joins in the first five minutes and unmapped channels", async () => {
