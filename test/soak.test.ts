@@ -202,6 +202,21 @@ describe("monitoring soak: end to end (#280)", () => {
     expect(JSON.stringify(fake.updated.at(-1)?.blocks ?? fake.postedBlocks.at(-1)?.blocks)).toContain("Monitoring until");
   });
 
+  it("an unreadable 'until' phrase is refused and leaves the status alone (#332)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak unreadable");
+    for (const phrase of ["until banana: x", "until 0h: zero", "until 99999d: forever", "until tomorrow: y", "until 3x: z"]) {
+      const text = await runCommand({ text: `status monitoring ${phrase}`, user_id: "U_BOB", channel_id: channelId });
+      expect(text).toContain("couldn't read");
+      expect(text).toContain("not changed");
+    }
+    const row = await soakRow(incidentId);
+    expect(row?.status).not.toBe("monitoring");
+    expect(row?.monitoring_until).toBeNull();
+    // Ordinary notes that don't start with "until" are untouched.
+    await runCommand({ text: "status monitoring watching it until it settles", user_id: "U_BOB", channel_id: channelId });
+    expect((await soakRow(incidentId))?.status).toBe("monitoring");
+  });
+
   it("a plain Monitoring status sets no check-back time", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "Soak none");
     await runCommand({ text: "status monitoring fix deployed", user_id: "U_BOB", channel_id: channelId });

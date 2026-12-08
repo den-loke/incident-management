@@ -56,6 +56,16 @@ export function parseSoakNote(note: string): SoakRequest | undefined {
 }
 
 /**
+ * A note that starts with "until <something>" but isn't a duration we can read
+ * ("until banana", "until 0h", "until tomorrow"): the person wanted a soak, so
+ * the caller refuses rather than saving the words as the note (#332).
+ */
+export function isUnreadableSoak(note: string): boolean {
+  const t = note.trim();
+  return /^until\s+\S/i.test(t) && !parseSoakNote(t);
+}
+
+/**
  * The same phrase in a message to the bot ("set status to monitoring until 24h:
  * fix deployed"). Read from what the person typed, so it doesn't depend on a
  * classifier carrying the phrase through.
