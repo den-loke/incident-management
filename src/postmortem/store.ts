@@ -57,7 +57,9 @@ export class PostmortemStore {
    * overwrites a published post-mortem. Replaces action items with the draft's.
    * An item keeps its id, owner, due date, progress, Jira key and nudge history
    * when the draft names it by id (the editor does, so rewording is safe, #291)
-   * or, failing that, when its description is unchanged (#275).
+   * or, failing that, when its description is unchanged (#275). The fields
+   * and the item list are written in one transaction, so concurrent saves are
+   * last-writer-wins on the whole draft (#334).
    */
   async saveDraft(
     incidentId: string,
@@ -66,34 +68,16 @@ export class PostmortemStore {
     const existing = await this.get(incidentId);
     if (existing?.status === "published") return existing;
 
-    const id = existing?.id ?? uid("pm");
     const now = nowIso();
-    let prior: PriorItem[] = [];
-
-    if (existing) {
-      await this.db.run(
-        `UPDATE postmortems SET summary = ?, impact = ?, root_cause = ?,
-           contributing_factors = ?, updated_at = ? WHERE id = ?`,
-        [draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, id],
-      );
-      // Items are replaced wholesale; remember each one's state so an edit
-      // doesn't wipe it.
-      prior = await this.db.all<PriorItem>(
-        "SELECT id, description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at FROM postmortem_action_items WHERE postmortem_id = ?",
-        [id],
-      );
-      await this.db.run(
-        "DELETE FROM postmortem_action_items WHERE postmortem_id = ?",
-        [id],
-      );
-    } else {
-      await this.db.run(
-        `INSERT INTO postmortems
-           (id, incident_id, status, summary, impact, root_cause, contributing_factors, created_at, updated_at)
-         VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?)`,
-        [id, incidentId, draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, now],
-      );
-    }
+    // Remember each existing item's state so an edit doesn't wipe it. Read
+    // outside the write below; a stale read can only cost a pairing, never
+    // mix two saves' lists.
+    const prior: PriorItem[] = existing
+      ? await this.db.all<PriorItem>(
+          "SELECT id, description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at FROM postmortem_action_items WHERE postmortem_id = ?",
+          [existing.id],
+        )
+      : [];
 
     const wanted = draft.action_items
       .map((a) => (typeof a === "string" ? { description: a } : a))
@@ -114,19 +98,43 @@ export class PostmortemStore {
       match[i] = p;
     });
 
+    // One transaction for the whole draft (#334): two people saving at once
+    // each replace the fields AND the item list atomically, so the last save
+    // wins whole and the list is never a mix of both. Statements resolve the
+    // post-mortem by incident id and skip a published one, so a concurrent
+    // create or publish can't fail or reopen it.
+    const stmts: { sql: string; params: unknown[] }[] = [
+      {
+        sql: `INSERT INTO postmortems
+                (id, incident_id, status, summary, impact, root_cause, contributing_factors, created_at, updated_at)
+              VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(incident_id) DO UPDATE SET summary = excluded.summary,
+                impact = excluded.impact, root_cause = excluded.root_cause,
+                contributing_factors = excluded.contributing_factors, updated_at = excluded.updated_at
+              WHERE postmortems.status <> 'published'`,
+        params: [uid("pm"), incidentId, draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, now],
+      },
+      {
+        sql: `DELETE FROM postmortem_action_items WHERE postmortem_id =
+                (SELECT id FROM postmortems WHERE incident_id = ? AND status <> 'published')`,
+        params: [incidentId],
+      },
+    ];
     for (const [i, a] of wanted.entries()) {
       const k = match[i];
-      await this.db.run(
-        `INSERT INTO postmortem_action_items
-           (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          k?.id ?? uid("ai"), id, a.description, k?.owner ?? null, k?.done ?? 0, now,
+      stmts.push({
+        sql: `INSERT INTO postmortem_action_items
+                (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at)
+              SELECT ?, p.id, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                FROM postmortems p WHERE p.incident_id = ? AND p.status <> 'published'`,
+        params: [
+          k?.id ?? uid("ai"), a.description, k?.owner ?? null, k?.done ?? 0, now,
           k?.owner_slack_id ?? null, k?.due_at ?? null, k?.jira_key ?? null,
-          k?.nudge_count ?? 0, k?.last_nudged_at ?? null,
+          k?.nudge_count ?? 0, k?.last_nudged_at ?? null, incidentId,
         ],
-      );
+      });
     }
+    await this.db.batch(stmts);
 
     return (await this.get(incidentId))!;
   }
