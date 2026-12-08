@@ -1,0 +1,71 @@
+name: Website
+
+# Publishes the public website in site/ to GitHub Pages.
+# Images come from screenshots/ (the committed UI snapshots) at build time.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "screenshots/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - "screenshots/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble site
+        run: |
+          rm -rf _site
+          mkdir -p _site/img
+          cp -R site/. _site/
+          cp screenshots/*.png _site/img/
+          touch _site/.nojekyll
+
+      # Fails the build if the page references a local file that isn't there
+      # (e.g. a screenshot that was renamed or removed).
+      - name: Check local links
+        run: |
+          missing=0
+          for f in _site/*.html; do
+            for ref in $(grep -oE '(src|href)="[^"#:]+"' "$f" | sed -E 's/^(src|href)="//; s/"$//'); do
+              if [ ! -e "_site/$ref" ]; then echo "::error file=site/$(basename "$f")::missing $ref"; missing=1; fi
+            done
+          done
+          exit $missing
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

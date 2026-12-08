@@ -13,3 +13,4 @@ web/storybook-static/
 web/screenshots/
 .kiro/
 .worktrees/
+_site/

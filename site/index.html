@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>incident-management: Slack-first incident response on Cloudflare</title>
+  <meta name="description" content="An opinionated, serverless incident-management tool for one team and one Slack workspace. Runs on Cloudflare Workers, Durable Objects and D1.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top">incident-management</a>
+      <nav>
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#oncall">On-call</a>
+        <a href="#stack">Stack</a>
+        <a class="btn btn-sm" href="https://github.com/den-loke/incident-management">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero wrap">
+      <p class="eyebrow">Open source · Slack-first · Serverless</p>
+      <h1>Run incidents in Slack.<br>Keep the record without trying.</h1>
+      <p class="lede">
+        An opinionated incident-management tool for one team and one Slack workspace.
+        Declare in Slack, claim a role, post updates, page people, resolve with two
+        sign-offs. A web mirror, status page, on-call and post-mortems come with it.
+        It runs entirely on Cloudflare, with nothing to keep alive.
+      </p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/den-loke/incident-management">View the source</a>
+        <a class="btn btn-ghost" href="https://github.com/den-loke/incident-management/blob/main/docs/DEPLOY.md">Deploy your own</a>
+      </div>
+      <figure class="hero-shot">
+        <img src="img/pages-statuspage--incident-detail-active.png" alt="The web view of an active SEV1 incident, showing its activity, severity, roles and Slack channel link." width="960" height="1200">
+      </figure>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section id="how" class="band">
+      <div class="wrap">
+        <h2>One incident, start to finish</h2>
+        <p class="sub">A fixed process, so nobody has to decide how to run it while things are on fire.</p>
+        <ol class="steps">
+          <li>
+            <span class="n">1</span>
+            <h3>Declare</h3>
+            <p><code>/incident declare</code> or the button on an alert opens a dedicated channel with a pinned dashboard card that stays current.</p>
+          </li>
+          <li>
+            <span class="n">2</span>
+            <h3>Claim roles</h3>
+            <p>Two roles, no more: an <strong>Engineering Lead</strong> owns the fix, a <strong>Customer Support Lead</strong> owns comms and severity.</p>
+          </li>
+          <li>
+            <span class="n">3</span>
+            <h3>Keep people informed</h3>
+            <p>Update reminders on a timer, AI summaries for stakeholders, and a private catch-up for anyone who joins late.</p>
+          </li>
+          <li>
+            <span class="n">4</span>
+            <h3>Resolve together</h3>
+            <p>Engineering requests resolve; a <em>different</em> person confirms. No flow ever waits on a role nobody claimed.</p>
+          </li>
+          <li>
+            <span class="n">5</span>
+            <h3>Learn</h3>
+            <p>A drafted post-mortem from the incident timeline, with action items you can export to Jira and track to done.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="features" class="wrap">
+      <h2>Everything happens where the team already is</h2>
+      <div class="grid">
+        <article>
+          <h3>Talk to it</h3>
+          <p>@-mention the bot in plain words: <code>this is sev1</code>, <code>set status monitoring</code>, <code>escalate to @sam</code>, <code>summary?</code>. Slash commands and buttons do the same things.</p>
+        </article>
+        <article>
+          <h3>Escalations that are tracked</h3>
+          <p>Pull someone in and the channel sees whether the message landed, when they showed up, and who is on call next if they don't.</p>
+        </article>
+        <article>
+          <h3>Status page with a human gate</h3>
+          <p>An internal status page is always on. Customer-facing updates are mirrored to Statuspage only after a person approves the wording.</p>
+        </article>
+        <article>
+          <h3>Web mirror</h3>
+          <p>Sign in with Slack to see every incident, its timeline, roles, audit log and post-mortem. Every web action calls the same code as Slack.</p>
+        </article>
+        <article>
+          <h3>Monitoring soak</h3>
+          <p>Say "monitoring until 24h" and reminders pause until the check-back, then one prompt: resolve, or extend.</p>
+        </article>
+        <article>
+          <h3>Maintenance windows</h3>
+          <p>Schedule maintenance; components flip to under-maintenance for the window, and overlapping incidents say so.</p>
+        </article>
+        <article>
+          <h3>Insights and history</h3>
+          <p>Volume by severity, time to resolve, the follow-up backlog across incidents, and a searchable history of past incidents.</p>
+        </article>
+        <article>
+          <h3>Drills</h3>
+          <p>Practise on a clearly marked drill incident, with a drill on-call, so the real rotation is never paged by accident.</p>
+        </article>
+        <article>
+          <h3>MCP connector</h3>
+          <p>Give AI agents a revocable token to raise incidents, post updates and query reports. Every agent action lands in the audit log.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- SCREENSHOTS -->
+    <section class="band">
+      <div class="wrap">
+        <h2>A quiet, plain interface</h2>
+        <p class="sub">Black and white, no clutter. Screenshots use sample data.</p>
+        <div class="shots">
+          <figure>
+            <img src="img/pages-statuspage--postmortem-editor.png" alt="Post-mortem editor with summary, impact, root cause and action items." loading="lazy" width="960" height="1200">
+            <figcaption>Post-mortems drafted from the timeline</figcaption>
+          </figure>
+          <figure>
+            <img src="img/pages-statuspage--escalation-timeline-story.png" alt="Timeline of an escalation, from page to acknowledgement." loading="lazy">
+            <figcaption>Escalation timeline</figcaption>
+          </figure>
+          <figure>
+            <img src="img/pages-statuspage--active-incident.png" alt="Internal status page showing an active incident." loading="lazy">
+            <figcaption>Internal status page</figcaption>
+          </figure>
+          <figure>
+            <img src="img/pages-statuspage--audit-log.png" alt="Audit log of incident actions from Slack, web and agents." loading="lazy">
+            <figcaption>Audit log</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ON-CALL -->
+    <section id="oncall" class="wrap split">
+      <div>
+        <h2>On-call built in</h2>
+        <p class="sub">No separate paging product needed.</p>
+      </div>
+      <ul class="checks">
+        <li><strong>Rotations and overrides</strong> for the Engineering roster, generated by a cron.</li>
+        <li><strong>Alert ingestion</strong> over signed HTTP webhooks, including a Zendesk receiver.</li>
+        <li><strong>Escalation ladder</strong> through Slack, then SMS and voice via Twilio, with acknowledgement from any of them.</li>
+        <li><strong>Alert to incident</strong> in one click, or attach an alert to an incident that's already open.</li>
+        <li><strong>Partner status monitoring</strong>: when an upstream provider goes down, Support gets a notice without paging anyone.</li>
+      </ul>
+    </section>
+
+    <!-- STACK -->
+    <section id="stack" class="band">
+      <div class="wrap">
+        <h2>Serverless, single-tenant, opinionated</h2>
+        <div class="grid grid-3">
+          <article>
+            <h3>Cloudflare only</h3>
+            <p>Workers for HTTP, one Durable Object per incident owning its alarms, D1 as the source of truth, cron triggers for sweeps. No always-on process.</p>
+          </article>
+          <article>
+            <h3>Hard-coded on purpose</h3>
+            <p>Severities, roles, templates and workflow are fixed in code. There is no settings screen to get wrong at 3am.</p>
+          </article>
+          <article>
+            <h3>Yours to run</h3>
+            <p>Deploy it to your own Cloudflare account and Slack workspace. Your incident data stays in your D1 database.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- GET STARTED -->
+    <section class="wrap closing">
+      <h2>Try it</h2>
+      <p class="sub">You can run a full fake incident locally with no Slack workspace and no AI key.</p>
+      <pre><code>npm ci &amp;&amp; npm --prefix web ci
+npm run dev                # wrangler dev, AUTH_MODE=bypass
+npm run dev:fake-incident  # drive a scripted incident</code></pre>
+      <div class="cta">
+        <a class="btn" href="https://github.com/den-loke/incident-management#readme">Read the README</a>
+        <a class="btn btn-ghost" href="https://github.com/den-loke/incident-management/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Not a commercial product. Built in the open on GitHub.</p>
+  </footer>
+</body>
+</html>
