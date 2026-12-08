@@ -3,7 +3,9 @@
 // catch-up that only they can see (an ephemeral message in the channel). It is
 // written from the incident record plus the recent channel conversation, and
 // falls back to a plain status summary when the model is unavailable. Every
-// late joiner gets their own, written at the moment they join.
+// late joiner gets their own, written at the moment they join, and at most one
+// per person per incident within CATCH_UP_COOLDOWN_MS (#336), so leaving and
+// rejoining does not run up model calls.
 
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -20,6 +22,8 @@ import { buildIncidentContext, renderContext, type IncidentContext } from "./ans
 
 /** Joins within this long of the incident being declared are the initial invites: stay quiet. */
 export const CATCH_UP_QUIET_MS = 5 * 60_000;
+/** A person who got a catch-up this recently gets no second one on a rejoin. */
+export const CATCH_UP_COOLDOWN_MS = 10 * 60_000;
 /** How much of the channel conversation the model reads. */
 const MAX_MESSAGES = 40;
 const MAX_MESSAGE_CHARS = 400;
@@ -220,6 +224,28 @@ async function recentConversation(env: Env, incidentId: string): Promise<CatchUp
 }
 
 /**
+ * Claim this person's catch-up for the incident. Atomic, so rejoins that race
+ * each other claim it once. False while their last one is within the cooldown.
+ */
+async function claimCatchUp(env: Env, incidentId: string, userId: string, now: number): Promise<boolean> {
+  const cutoff = new Date(now - scaledDurationMs(env, CATCH_UP_COOLDOWN_MS)).toISOString();
+  const res = await env.DB.prepare(
+    "INSERT INTO incident_catch_ups (incident_id, slack_user_id, sent_at) VALUES (?, ?, ?) " +
+      "ON CONFLICT (incident_id, slack_user_id) DO UPDATE SET sent_at = excluded.sent_at WHERE incident_catch_ups.sent_at < ?",
+  )
+    .bind(incidentId, userId, new Date(now).toISOString(), cutoff)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+/** Give the claim back when nothing reached the person, so their next join can try again. */
+const releaseCatchUp = (env: Env, incidentId: string, userId: string) =>
+  env.DB.prepare("DELETE FROM incident_catch_ups WHERE incident_id = ? AND slack_user_id = ?")
+    .bind(incidentId, userId)
+    .run()
+    .catch(() => {});
+
+/**
  * Catch up someone who joined the incident's channel, privately: the AI
  * catch-up, or a short note when the incident is already resolved.
  * Best-effort; false when nothing was sent.
@@ -227,12 +253,18 @@ async function recentConversation(env: Env, incidentId: string): Promise<CatchUp
 export async function sendCatchUp(env: Env, incidentId: string, channelId: string, userId: string, now = Date.now()): Promise<boolean> {
   const inc = await loadRow(env, incidentId);
   if (!inc || tooEarly(env, inc, now)) return false;
+  if (!(await claimCatchUp(env, incidentId, userId, now))) return false;
   const slack = buildRouterSlack(env);
   const audit = (kind: string) =>
     auditSlack(env, userId, "incident.catch_up", { type: "incident", id: incidentId }, { kind }).catch(() => {});
 
   if (inc.status === "resolved") {
-    await slack.postEphemeral(channelId, userId, resolvedNote(inc, userId)).catch(() => {});
+    try {
+      await slack.postEphemeral(channelId, userId, resolvedNote(inc, userId));
+    } catch {
+      await releaseCatchUp(env, incidentId, userId);
+      return false;
+    }
     await audit("resolved");
     return true;
   }
@@ -252,6 +284,7 @@ export async function sendCatchUp(env: Env, incidentId: string, channelId: strin
   try {
     await slack.postEphemeral(channelId, userId, text);
   } catch {
+    await releaseCatchUp(env, incidentId, userId);
     return false;
   }
   await audit(body ? "ai" : "plain");
