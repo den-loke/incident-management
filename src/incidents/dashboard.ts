@@ -34,7 +34,7 @@ import {
   type IncidentStatus,
   type RoutingPath,
 } from "../status/types";
-import { escapeMrkdwn } from "../slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { loadIncidentMaintenance, type IncidentMaintenance } from "../maintenance/overlap";
 import { soakLine } from "./soak";
 import {
@@ -252,6 +252,74 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
   return blocks;
 }
 
+/** Slack's limit on a channel topic. */
+export const TOPIC_MAX = 250;
+
+/** Short role names for the one-line topic. */
+const TOPIC_ROLE: Record<IncidentRole, string> = {
+  engineering_lead: "Eng",
+  customer_support_lead: "Support",
+};
+
+/** Cut mrkdwn to `max` chars without leaving half a `<@U…>` mention or link. */
+function cutMrkdwn(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let cut = text.slice(0, Math.max(0, max - 1));
+  const open = cut.lastIndexOf("<");
+  if (open > cut.lastIndexOf(">")) cut = cut.slice(0, open);
+  const amp = cut.lastIndexOf("&");
+  if (amp > cut.lastIndexOf(";")) cut = cut.slice(0, amp);
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * The channel topic: one line of live status in the channel header, so anyone
+ * glancing at the channel sees where the incident stands without opening the
+ * pinned card. Built only from things that change on real events (status,
+ * severity, leads, regions, the latest human update), never the auto-summary,
+ * because every topic change also posts a "set the channel topic" line.
+ */
+export function topicText(s: DashboardState): string {
+  const status = `${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}`;
+  const sev = s.severity.toUpperCase();
+  if (s.status === "resolved") {
+    const url = s.appBaseUrl ? `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}` : undefined;
+    return cutMrkdwn([status, sev, ...(url ? [`Details and post-mortem: ${url}`] : [])].join(" · "), TOPIC_MAX);
+  }
+  const roles = rolesForPath(s.routingPath).map(
+    (r) => `${TOPIC_ROLE[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`,
+  );
+  const head = [status, sev, ...roles, regionsLabel(s.regions ?? [])].join(" · ");
+  const latest = s.latestUpdate?.text ? neutralizeBroadcasts(s.latestUpdate.text).replace(/\s+/g, " ").trim() : "";
+  if (!latest) return cutMrkdwn(head, TOPIC_MAX);
+  const prefix = `${head} · Latest: `;
+  // Too little room left for a readable update: leave it to the card.
+  if (TOPIC_MAX - prefix.length < 20) return cutMrkdwn(head, TOPIC_MAX);
+  return prefix + cutMrkdwn(latest, TOPIC_MAX - prefix.length);
+}
+
+/** Slack hands a topic back with &, < and > escaped; compare unescaped. */
+function sameTopic(a: string, b: string): boolean {
+  const un = (t: string) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+  return un(a) === un(b);
+}
+
+/**
+ * Set the channel topic to the incident's live status, only when it changed
+ * (each change posts a line in the channel). Best-effort: never throws.
+ */
+async function syncTopic(slack: SlackClient, channel: string, state: DashboardState): Promise<void> {
+  if (!slack.setTopic) return;
+  try {
+    const want = topicText(state);
+    const have = slack.channelTopic ? await slack.channelTopic(channel).catch(() => undefined) : undefined;
+    if (have !== undefined && sameTopic(have, want)) return;
+    await slack.setTopic(channel, want);
+  } catch (e) {
+    console.error("channel topic update failed", state.incidentId, e instanceof Error ? e.message : e);
+  }
+}
+
 /** Read the full dashboard state for an incident from D1 + role store. */
 async function readState(env: Env, incidentId: string): Promise<DashboardState | undefined> {
   const db = new D1Db(env.DB);
@@ -340,6 +408,7 @@ export async function ensureDashboard(
     [ts, incidentId],
   );
   await slack.pin(channelId, ts);
+  await syncTopic(slack, channelId, state);
 }
 
 /**
@@ -362,6 +431,7 @@ export async function refreshDashboard(env: Env, incidentId: string): Promise<vo
         dashboardText(state),
         dashboardBlocks(state),
       );
+      await syncTopic(slack, loc.channel, state);
     } else {
       await ensureDashboard(env, incidentId, loc.channel);
     }
