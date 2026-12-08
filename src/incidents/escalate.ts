@@ -29,6 +29,33 @@ export interface EscalateArgs {
   via: string;
 }
 
+/**
+ * Why `target` cannot be escalated to, or null when it can (#335). Paging
+ * yourself or the incident app (any bot) looks like help was called when nobody
+ * can come. A failed bot lookup does not block: the DM result still decides.
+ */
+export async function escalateRefusal(slack: SlackClient, from: string, target: string): Promise<string | null> {
+  if (target === from) return `<@${target}> is you. Pick someone else to page.`;
+  const bot = slack.isBot ? await slack.isBot(target).catch(() => false) : false;
+  if (bot) return `<@${target}> is an app, not a person. Pick a person to page.`;
+  return null;
+}
+
+/** Most people one `/incident escalate` will page at once. */
+export const ESCALATE_MAX_TARGETS = 5;
+
+/**
+ * Split `<@A> <@B|name>, <@C> and <@D> message` into the leading mentions (deduped, in
+ * order) and the message after them. Null when it does not start with a mention.
+ */
+export function parseEscalateTargets(arg: string): { targets: string[]; note: string } | null {
+  const lead = arg.match(/^((?:<@[A-Z0-9_]+(?:\|[^>]*)?>(?:[\s,&]|and\s+(?=<@))*)+)([\s\S]*)$/i);
+  if (!lead) return null;
+  const targets: string[] = [];
+  for (const m of lead[1].matchAll(/<@([A-Z0-9_]+)(?:\|[^>]*)?>/gi)) if (!targets.includes(m[1])) targets.push(m[1]);
+  return { targets, note: lead[2].trim() };
+}
+
 /** DM the target and announce in the channel. Returns whether the DM landed. */
 export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateArgs): Promise<boolean> {
   const delivered = await slack

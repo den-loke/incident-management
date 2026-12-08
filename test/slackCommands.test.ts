@@ -266,7 +266,7 @@ describe("/incident escalate", () => {
       user_id: "U_BOB",
       channel_id: channelId,
     });
-    expect(text).toContain("Paged <@U_DEV>");
+    expect(text).toContain("Paging <@U_DEV>");
     // DM to the target user id.
     const dm = fake.posted.find((p) => p.channel === "U_DEV");
     expect(dm).toBeTruthy();
@@ -285,8 +285,48 @@ describe("/incident escalate", () => {
       user_id: "U_BOB",
       channel_id: channelId,
     });
-    expect(text).toContain("Paged <@U_DEV>");
+    expect(text).toContain("Paging <@U_DEV>");
     expect(fake.posted.some((p) => p.channel === "U_DEV")).toBe(true);
+  });
+
+  it("refuses yourself and the incident app with a reason, paging nobody (#335)", async () => {
+    const { channelId } = await declareVia("Payments latency");
+    fake.bots.add("U_INCIDENTBOT");
+    fake.posted.length = 0;
+    const self = await runCommand({ text: "escalate <@U_BOB> me", user_id: "U_BOB", channel_id: channelId });
+    expect(self.text).toContain("is you");
+    expect(self.text).not.toContain("Paging");
+    const bot = await runCommand({ text: "escalate <@U_INCIDENTBOT|incident> help", user_id: "U_BOB", channel_id: channelId });
+    expect(bot.text).toContain("is an app, not a person");
+    expect(bot.text).not.toContain("Paging");
+    expect(fake.posted.filter((p) => p.channel === channelId || p.channel === "U_BOB" || p.channel === "U_INCIDENTBOT")).toEqual([]);
+  });
+
+  it("pages every person mentioned up front, not only the first (#335)", async () => {
+    const { channelId } = await declareVia("Payments latency");
+    fake.posted.length = 0;
+    const { text } = await runCommand({
+      text: "escalate <@U_DEV|dev> and <@U_OPS> two people please",
+      user_id: "U_BOB",
+      channel_id: channelId,
+    });
+    expect(text).toContain("Paging <@U_DEV>, <@U_OPS>");
+    for (const who of ["U_DEV", "U_OPS"]) {
+      const dm = fake.posted.find((p) => p.channel === who);
+      expect(dm!.text).toContain("two people please");
+      expect(dm!.text).not.toContain("<@U_OPS>");
+    }
+    expect(fake.posted.filter((p) => p.channel === channelId && p.text.includes("escalated to"))).toHaveLength(2);
+  });
+
+  it("pages the others and explains the refusal in a mixed list (#335)", async () => {
+    const { channelId } = await declareVia("Payments latency");
+    fake.posted.length = 0;
+    const { text } = await runCommand({ text: "escalate <@U_BOB> <@U_DEV>", user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("Paging <@U_DEV>");
+    expect(text).toContain("<@U_BOB> is you");
+    expect(fake.posted.some((p) => p.channel === "U_DEV")).toBe(true);
+    expect(fake.posted.some((p) => p.channel === "U_BOB")).toBe(false);
   });
 
   it("requires a mention", async () => {

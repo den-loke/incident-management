@@ -342,7 +342,13 @@ export async function applyIntent(
       const { buildRouterSlack } = await import("../router");
       const slack = buildRouterSlack(env);
       const reason = intent.text ? `: “${intent.text}”` : ".";
-      const { escalateToUser } = await import("./escalate");
+      const { escalateToUser, escalateRefusal } = await import("./escalate");
+      // Yourself or the incident app: say why, privately, instead of paging (#335).
+      const why = await escalateRefusal(slack, userId, intent.target);
+      if (why) {
+        await slack.postEphemeral(channelId, userId, why).catch(() => {});
+        return { applied: "escalate" };
+      }
       await escalateToUser(env, slack, { incidentId, channelId, from: userId, target: intent.target, reason, via: "mention" });
       return { applied: "escalate" };
     }

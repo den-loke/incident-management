@@ -74,6 +74,18 @@ describe("unanswered escalations (#279)", () => {
     expect(nudges()).toHaveLength(1);
   });
 
+  it("an @mention escalation to the incident app or yourself is refused privately, with no nudge later (#335)", async () => {
+    slack.bots.add("U_BOT");
+    slack.posted.length = 0;
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_BOT> need eyes"), env as any);
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_DEN> me"), env as any);
+    expect(slack.posted.filter((p) => p.text.includes("escalated to"))).toEqual([]);
+    const told = slack.ephemeral.filter((e) => e.user === "U_DEN").map((e) => e.text);
+    expect(told.some((t) => t.includes("is an app, not a person"))).toBe(true);
+    expect(told.some((t) => t.includes("is you"))).toBe(true);
+    expect((await sweepEscalationNudges(env as any, slack, new Date(Date.now() + 30 * MIN))).nudged).toBe(0);
+  });
+
   it("names the responder after the one who is not answering", async () => {
     await env.DB.prepare("INSERT OR IGNORE INTO oncall_responders (id, name, phone, active, sort_order) VALUES ('U_BACKUP279', 'Bea Backup', NULL, 1, 1)").run();
     try {

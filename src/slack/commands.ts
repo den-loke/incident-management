@@ -87,7 +87,7 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
   "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
-  "• `/incident escalate <@user> [message]` — page someone for more hands on this incident",
+  "• `/incident escalate <@user> [<@user>…] [message]` — page people for more hands on this incident",
   "• `/incident route <support|internal|external>` — Support only (no Engineering), full response, or partner issue",
   "• `/incident drill <title>` — start a drill: a practice incident that only involves the drill teams",
   "• `/incident drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
@@ -399,29 +399,48 @@ async function handleEscalate(
   // ids are alphanumeric, a strict subset.)
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
-  const m = arg.match(/^<@([A-Z0-9_]+)(?:\|[^>]*)?>\s*(.*)$/i);
-  if (!m) {
+  const { parseEscalateTargets, escalateRefusal, escalateToUser, ESCALATE_MAX_TARGETS } = await import("../incidents/escalate");
+  const parsed = parseEscalateTargets(arg);
+  if (!parsed) {
     return ephemeral("Usage: `/incident escalate <@user> [message]` — mention who to page.");
   }
-  const targetId = m[1];
-  const note = m[2].trim();
+  const { note } = parsed;
+  // Everyone mentioned up front is paged (#335), not only the first; yourself
+  // and the incident app are refused with a reason instead of "paged".
+  const slack = buildSlack(env);
+  const lines: string[] = [];
+  const targets: string[] = [];
+  for (const t of parsed.targets) {
+    if (targets.length >= ESCALATE_MAX_TARGETS) {
+      lines.push(`Not paged <@${t}>: at most ${ESCALATE_MAX_TARGETS} people per escalate.`);
+      continue;
+    }
+    const why = await escalateRefusal(slack, payload.user_id, t);
+    if (why) lines.push(why);
+    else targets.push(t);
+  }
+  if (targets.length === 0) return ephemeral(lines.join("\n"));
 
   ctx.waitUntil(
     (async () => {
-      const slack = buildSlack(env);
       const reason = note ? `: “${note}”` : ".";
-      const { escalateToUser } = await import("../incidents/escalate");
-      await escalateToUser(env, slack, {
-        incidentId,
-        channelId: payload.channel_id,
-        from: payload.user_id,
-        target: targetId,
-        reason,
-        via: "slash",
-      });
+      for (const target of targets) {
+        await escalateToUser(env, slack, {
+          incidentId,
+          channelId: payload.channel_id,
+          from: payload.user_id,
+          target,
+          reason,
+          via: "slash",
+        });
+      }
     })(),
   );
-  return ephemeral(`Paged <@${targetId}> to help on this incident.`);
+  // The DM has not been sent yet: say "paging", and that the channel will say
+  // if it could not be delivered, rather than promise it landed.
+  const who = targets.map((t) => `<@${t}>`).join(", ");
+  lines.unshift(`Paging ${who} to help on this incident. The channel will say if a message could not be delivered.`);
+  return ephemeral(lines.join("\n"));
 }
 
 

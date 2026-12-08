@@ -324,8 +324,11 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
         );
         const reason = msg ? `: “${msg}”` : ".";
         if (chan?.channel) {
-          const { escalateToUser } = await import("./escalate");
-          await escalateToUser(env, slack, { incidentId, channelId: chan.channel, from: userId, target, reason, via: "modal" });
+          const { escalateToUser, escalateRefusal } = await import("./escalate");
+          // The user picker also lists apps and yourself (#335).
+          const why = await escalateRefusal(slack, userId, target);
+          if (why) await slack.postEphemeral(chan.channel, userId, why).catch(() => {});
+          else await escalateToUser(env, slack, { incidentId, channelId: chan.channel, from: userId, target, reason, via: "modal" });
         }
       }
       return true;
