@@ -143,6 +143,21 @@ describe("routeSlackEvent", () => {
     expect(row?.name).toBe("checkout slow");
   });
 
+  it("stores a declared title as typed, not with Slack's &amp; escaping (#359)", async () => {
+    const declared = await routeSlackEvent(
+      callbackEvent({
+        type: "app_mention",
+        channel: "C_ORIGIN_AMP",
+        user: "U1",
+        text: "<@U_BOT> declare Fish &amp; chips orders failing for &lt;50 venues &amp;lt;3",
+      }),
+      env,
+    );
+    const row = await env.DB.prepare("SELECT name FROM incidents WHERE id = ?").bind(declared.incidentId).first<{ name: string }>();
+    // &amp; is decoded last, so a literally typed "&lt;" stays "&lt;".
+    expect(row?.name).toBe("Fish & chips orders failing for <50 venues &lt;3");
+  });
+
   it("routes a subsequent message in the incident channel to its DO", async () => {
     const declared = await routeSlackEvent(
       callbackEvent({

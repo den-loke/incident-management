@@ -34,7 +34,7 @@ import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
-import { escapeMrkdwn } from "./escape";
+import { escapeMrkdwn, unescapeSlackText } from "./escape";
 import { isRoutingPath, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -145,7 +145,8 @@ export async function handleSlackCommand(
   switch (sub) {
     case "":
     case "declare":
-      return handleDeclare(payload, arg, env, ctx);
+      // Slack escapes &, < and > in slash text; the title is stored as typed (#359).
+      return handleDeclare(payload, unescapeSlackText(arg), env, ctx);
     case "update":
       return handleUpdate(payload, arg, env, ctx);
     case "status":
@@ -160,7 +161,7 @@ export async function handleSlackCommand(
       return handleRoute(payload, arg, env);
     case "request":
     case "suggest":
-      return handleFeatureRequest(payload, arg, env);
+      return handleFeatureRequest(payload, unescapeSlackText(arg), env);
     case "help":
       return ephemeral(USAGE);
     default:

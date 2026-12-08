@@ -21,7 +21,7 @@ import { answerMention } from "./incidents/answerer";
 import type { SlackClient } from "./clients/slack";
 import { WebApiSlackClient } from "./clients/slack";
 import { FakeSlackClient } from "./clients/fakeSlack";
-import { escapeMrkdwn } from "./slack/escape";
+import { escapeMrkdwn, unescapeSlackText } from "./slack/escape";
 
 // Slack client builder for router-initiated posts (conversational escalate +
 // intent acks). Mirrors the seam in the other services.
@@ -123,9 +123,13 @@ export interface RouteResult {
   duplicate?: boolean;
 }
 
-/** Parse a declare trigger's text into an incident name ("" when no title was given, #235). */
+/**
+ * Parse a declare trigger's text into an incident name ("" when no title was
+ * given, #235). Slack's `&amp;`, `&lt;` and `&gt;` are decoded, so "Fish & chips"
+ * is stored as typed, not as "Fish &amp; chips" (#359).
+ */
 function parseDeclare(text: string): string {
-  return text.replace(DECLARE_RE, "").trim();
+  return unescapeSlackText(text.replace(DECLARE_RE, "")).trim();
 }
 
 /** Reply for "@bot declare" with no title: a title is the minimum anyone needs to decide to join. */
