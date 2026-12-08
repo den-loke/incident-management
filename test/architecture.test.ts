@@ -27,4 +27,15 @@ describe("architecture", () => {
       .map(([path]) => path);
     expect(offenders).toEqual([]);
   });
+
+  it("web routes read request bodies only through Body (src/http/validate.ts)", () => {
+    // Webhooks read the raw bytes on purpose: signatures are over the exact body.
+    const allowed = new Set(["../src/http/routes/webhooks.ts"]);
+    const direct = /request\.(json|text|formData)\(\)|\breadJson\(/;
+    const offenders = Object.entries(sources)
+      .filter(([path]) => path.startsWith("../src/http/routes/") || path === "../src/requests/api.ts")
+      .filter(([path, text]) => !allowed.has(path) && direct.test(text))
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
 });

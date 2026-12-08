@@ -89,6 +89,11 @@ token) or `authed(...)` (Slack session; the router answers 401). A handler may
 return `null` to decline, and a request no route takes falls through to the SPA
 assets.
 
+Request bodies are read with `Body` (`src/http/validate.ts`): a field of the
+wrong type is refused with a 400 carrying the route's own error code. It is
+never dropped or coerced to a default. Only the signed webhooks read raw bodies.
+`test/architecture.test.ts` enforces both rules.
+
 **Incident numbers and duplicate declares.** A single `IncidentCounter` DO
 (`src/counter.ts`) mints `INC-n`. Human and agent declares (Slack message,
 `/incident declare`, the declare modal, web, MCP) also pass their normalized

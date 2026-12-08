@@ -2,7 +2,9 @@
 // Web incident routes: status payload, declare, and actions on one incident.
 
 import { authed, type Route } from "../router";
-import { json, collectUserIds, readJson, WEB_NAME_MAX, WEB_TEXT_MAX, given, tooLong, isIncidentStatus, incidentChannel, incidentExists } from "../respond";
+import { Body, refuse } from "../validate";
+import type { Env } from "../../env";
+import { json, collectUserIds, WEB_NAME_MAX, WEB_TEXT_MAX, isIncidentStatus, incidentChannel, incidentExists } from "../respond";
 import { isRegionId, parseRegions, setIncidentRegions } from "../../regions";
 import { parseComponentIds, refreshCardQuietly, setIncidentComponents } from "../../incidentComponents";
 import { setDeclaredFields } from "../../incidents/store";
@@ -14,6 +16,18 @@ import { createJiraForIncident, linkExistingJira } from "../../incidents/externa
 import { recordAudit } from "../../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../../status/types";
 import { resolveNames } from "../../slack/directory";
+
+const isClaimableRole = (v: unknown): v is "engineering_lead" | "customer_support_lead" =>
+  v === "engineering_lead" || v === "customer_support_lead";
+
+/** Affected components from a body: known component ids only (`invalid_components` names the bad one). */
+async function componentsOf(env: Env, b: Body): Promise<string[]> {
+  try {
+    return await parseComponentIds(env, b.raw.components, true);
+  } catch (e) {
+    return refuse("invalid_components", { message: (e as Error).message });
+  }
+}
 
 export const incidentRoutes: Route[] = [
   // --- Status JSON for the SPA, gated behind a Slack session. ---
@@ -36,34 +50,20 @@ export const incidentRoutes: Route[] = [
   // These reuse the SAME Incident DO command path as Slack (declareIncident /
   // postIncidentUpdate / resolveIncident), so web and Slack never diverge.
   authed("POST", "/api/incidents", async ({ request, env, session }) => {
-    const body = await readJson(request);
-    const name = typeof body?.name === "string" ? body.name.trim() : "";
-    if (!name) return json({ error: "name_required" }, 400);
     // Same limits and strictness as the MCP and practice routes (#312): a
     // bad value is refused, not dropped on the way to a default.
-    if (name.length > WEB_NAME_MAX) return tooLong("name", WEB_NAME_MAX);
-    if (given(body?.body) && typeof body?.body !== "string") return json({ error: "invalid_body" }, 400);
-    const note = typeof body?.body === "string" ? body.body : undefined;
-    if (note && note.trim().length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
-    if (given(body?.severity) && !isIncidentSeverity(body?.severity)) return json({ error: "invalid_severity" }, 400);
-    if (given(body?.routing_path) && !isRoutingPath(body?.routing_path)) return json({ error: "invalid_routing_path" }, 400);
-    if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
-      return json({ error: "invalid_regions" }, 400);
-    }
-    const severity = isIncidentSeverity(body?.severity) ? body.severity : undefined;
-    const routingPath = isRoutingPath(body?.routing_path) ? body.routing_path : undefined;
-    const regions = parseRegions(body?.regions);
-    let components: string[];
-    try {
-      components = await parseComponentIds(env, body?.components, true);
-    } catch (e) {
-      return json({ error: "invalid_components", message: (e as Error).message }, 400);
-    }
+    const b = await Body.from(request);
+    const name = b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX });
+    if (!name) refuse("name_required");
+    const note = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    const severity = b.oneOf("severity", isIncidentSeverity, "invalid_severity");
+    const routingPath = b.oneOf("routing_path", isRoutingPath, "invalid_routing_path");
+    const regions = parseRegions(b.list("regions", isRegionId, "invalid_regions"));
+    const components = await componentsOf(env, b);
     // {drill: true} starts a drill (#317); {page: true} with it also pages the drill on-call.
-    if (given(body?.drill) && typeof body?.drill !== "boolean") return json({ error: "invalid_drill" }, 400);
-    if (given(body?.page) && typeof body?.page !== "boolean") return json({ error: "invalid_page" }, 400);
-    const drill = body?.drill === true;
-    if (body?.page === true && !drill) return json({ error: "page_needs_drill", message: "Only a drill can page the drill on-call." }, 400);
+    const drill = b.boolean("drill", "invalid_drill") === true;
+    const page = b.boolean("page", "invalid_page") === true;
+    if (page && !drill) refuse("page_needs_drill", { message: "Only a drill can page the drill on-call." });
     const result = await declareIncident(env, name, note, severity, routingPath, {
       declaredBy: session.user_id,
       regions,
@@ -88,7 +88,7 @@ export const incidentRoutes: Route[] = [
       target_id: result.incidentId,
       detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions, components, ...(drill ? { drill: true } : {}) },
     });
-    if (drill && body?.page === true) {
+    if (drill && page) {
       const { pageDrillOnCall } = await import("../../incidents/drillPage");
       const page = await pageDrillOnCall(env, result.incidentId, `web:${session.user_id}`);
       return json({ ...result, drill_page: page.result }, 201);
@@ -107,12 +107,10 @@ export const incidentRoutes: Route[] = [
 
   // PUT /api/incidents/:id/regions {regions: ["au", …]} — [] = all regions.
   authed("PUT", /^\/api\/incidents\/([^/]+)\/regions$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    if (!Array.isArray(body?.regions) || !(body.regions as unknown[]).every((r) => isRegionId(r))) {
-      return json({ error: "invalid_regions" }, 400);
-    }
+    const listed = (await Body.from(request)).list("regions", isRegionId, "invalid_regions");
+    if (!listed) refuse("invalid_regions");
     const id = decodeURIComponent(params[1]);
-    const regions = parseRegions(body.regions);
+    const regions = parseRegions(listed);
     // Open incidents only, like severity, route and components (#312).
     const outcome = await setIncidentRegions(env, id, regions, session.user_id);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
@@ -129,13 +127,7 @@ export const incidentRoutes: Route[] = [
 
   // PUT /api/incidents/:id/components {components: ["cmp_…"]} — [] = none marked (#231). Open incidents only.
   authed("PUT", /^\/api\/incidents\/([^/]+)\/components$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    let components: string[];
-    try {
-      components = await parseComponentIds(env, body?.components, true);
-    } catch (e) {
-      return json({ error: "invalid_components", message: (e as Error).message }, 400);
-    }
+    const components = await componentsOf(env, await Body.from(request));
     const id = decodeURIComponent(params[1]);
     const outcome = await setIncidentComponents(env, id, components);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
@@ -153,9 +145,7 @@ export const incidentRoutes: Route[] = [
   // POST /api/incidents/:id/roles {role} — the signed-in person claims (or takes over) a role,
   // same as the Slack claim buttons.
   authed("POST", /^\/api\/incidents\/([^/]+)\/roles$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    const role = body?.role;
-    if (role !== "engineering_lead" && role !== "customer_support_lead") return json({ error: "invalid_role" }, 400);
+    const role = (await Body.from(request)).oneOf("role", isClaimableRole, "invalid_role") ?? refuse("invalid_role");
     const id = decodeURIComponent(params[1]);
     const chan = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ?").bind(id).first<{ channel: string }>();
     const exists = await env.DB.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").bind(id).first();
@@ -178,11 +168,10 @@ export const incidentRoutes: Route[] = [
 
   // PUT /api/incidents/:id/routing {routing_path} — switch route (#202).
   authed("PUT", /^\/api\/incidents\/([^/]+)\/routing$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    if (!isRoutingPath(body?.routing_path)) return json({ error: "invalid_routing_path" }, 400);
+    const routingPath = (await Body.from(request)).oneOf("routing_path", isRoutingPath, "invalid_routing_path") ?? refuse("invalid_routing_path");
     const id = decodeURIComponent(params[1]);
     const { setRoutingPath } = await import("../../incidents/routing");
-    const outcome = await setRoutingPath(env, id, body.routing_path, `web:${session.user_id}`);
+    const outcome = await setRoutingPath(env, id, routingPath, `web:${session.user_id}`);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
     if (outcome === "changed") {
@@ -191,18 +180,15 @@ export const incidentRoutes: Route[] = [
         action: "incident.route.set",
         target_type: "incident",
         target_id: id,
-        detail: { routing_path: body.routing_path },
+        detail: { routing_path: routingPath },
       });
     }
-    return json({ ok: true, routing_path: body.routing_path });
+    return json({ ok: true, routing_path: routingPath });
   }),
 
   authed("PUT", /^\/api\/incidents\/([^/]+)\/severity$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    if (!isIncidentSeverity(body?.severity)) {
-      return json({ error: "invalid_severity" }, 400);
-    }
-    const outcome = await setSeverity(env, decodeURIComponent(params[1]), body.severity, session.user_id);
+    const severity = (await Body.from(request)).oneOf("severity", isIncidentSeverity, "invalid_severity") ?? refuse("invalid_severity");
+    const outcome = await setSeverity(env, decodeURIComponent(params[1]), severity, session.user_id);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
     if (outcome === "changed") {
       await recordAudit(env, {
@@ -210,20 +196,18 @@ export const incidentRoutes: Route[] = [
         action: "incident.severity.set",
         target_type: "incident",
         target_id: decodeURIComponent(params[1]),
-        detail: { severity: body.severity },
+        detail: { severity },
       });
     }
     return outcome === "not_found" ? json({ error: "not_found" }, 404) : json({ ok: true });
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/updates$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    const text = typeof body?.body === "string" ? body.body.trim() : "";
-    if (!text) return json({ error: "body_required" }, 400);
-    if (text.length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
+    const b = await Body.from(request);
+    const text = b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX });
+    if (!text) refuse("body_required");
     // An unknown status is refused, not posted as a plain update (#312).
-    if (given(body?.status) && !isIncidentStatus(body?.status)) return json({ error: "invalid_status" }, 400);
-    const status = isIncidentStatus(body?.status) ? body.status : undefined;
+    const status = b.oneOf("status", isIncidentStatus, "invalid_status");
     // Resolving is a two-person sign-off (invariant 5): an update can't do it.
     if (status === "resolved") {
       return json({ error: "use_resolve_request", message: "Request resolve instead; a different person confirms it." }, 400);
@@ -251,10 +235,7 @@ export const incidentRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/resolve$/, async ({ request, env, params, session }) => {
-    const body = await readJson(request);
-    if (given(body?.body) && typeof body?.body !== "string") return json({ error: "invalid_body" }, 400);
-    const note = typeof body?.body === "string" ? body.body : undefined;
-    if (note && note.trim().length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
+    const note = (await Body.from(request)).string("body", "invalid_body", { max: WEB_TEXT_MAX });
     const incidentId = decodeURIComponent(params[1]);
     if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
     // Joint sign-off: this REQUESTS resolution; a different person confirms.
@@ -314,8 +295,7 @@ export const incidentRoutes: Route[] = [
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/jira\/link$/, async ({ request, env, params, session }) => {
     const incidentId = decodeURIComponent(params[1]);
-    const body = await readJson(request);
-    const key = typeof body?.key === "string" ? body.key : "";
+    const key = (await Body.from(request)).string("key", "invalid_key") ?? "";
     const outcome = await linkExistingJira(env, incidentId, key, `web:${session.user_id}`);
     if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
     if (outcome.result === "invalid_key") return json({ error: "invalid_key" }, 400);

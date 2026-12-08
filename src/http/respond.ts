@@ -35,27 +35,9 @@ export function collectUserIds(payload: unknown): string[] {
   return [...ids];
 }
 
-/** Parse a JSON request body, tolerating empty/invalid bodies. */
-export async function readJson(
-  request: Request,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const v = await request.json();
-    return typeof v === "object" && v !== null
-      ? (v as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Web text limits, the same as the MCP and practice routes (#312). */
 export const WEB_NAME_MAX = 200;
 export const WEB_TEXT_MAX = 10000;
-/** A field counts as sent unless it is missing, null or an empty string (the web form sends those for "not chosen"). */
-export function given(v: unknown): boolean {
-  return v !== undefined && v !== null && v !== "";
-}
 export function tooLong(field: string, max: number): Response {
   return json({ error: "too_long", field, max, message: `${field} must be ${max} characters or fewer` }, 400);
 }
@@ -65,11 +47,6 @@ export function isIncidentStatus(v: unknown): v is IncidentStatus {
     typeof v === "string" &&
     (INCIDENT_STATUSES as readonly string[]).includes(v)
   );
-}
-
-/** Coerce an unknown JSON field to a trimmed string (empty when absent). */
-export function str(v: unknown): string {
-  return typeof v === "string" ? v : "";
 }
 
 /** A post-mortem action item from a request body: a string, or {id?, description}. */

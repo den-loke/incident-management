@@ -3,7 +3,11 @@
 // the Slack buttons drive (docs/SPEC_ONCALL.md §6).
 
 import { authed, type Route } from "../router";
-import { json, collectUserIds, readJson } from "../respond";
+import { json, collectUserIds, WEB_NAME_MAX } from "../respond";
+import { Body, isString, refuse } from "../validate";
+
+/** Longest phone accepted (E.164 is at most 16 characters). */
+const PHONE_MAX = 32;
 import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
 import { getAlert } from "../../oncall/alerts";
@@ -42,9 +46,8 @@ export const oncallRoutes: Route[] = [
   // Attach an open alert to an incident that is already open (#227).
   authed("POST", /^\/api\/oncall\/alerts\/([^/]+)\/attach$/, async ({ request, env, params, session }) => {
     const alertId = decodeURIComponent(params[1]);
-    const body = (await request.json().catch(() => null)) as { incident_id?: unknown } | null;
-    const incidentId = typeof body?.incident_id === "string" ? body.incident_id.trim() : "";
-    if (!incidentId || incidentId.length > 64) return json({ error: "incident_id_required" }, 400);
+    const incidentId = (await Body.from(request)).string("incident_id", "incident_id_required", { trim: true, max: 64, longCode: "incident_id_required" });
+    if (!incidentId) refuse("incident_id_required");
     const { attachAlertToIncident, attachRefusalText } = await import("../../oncall/attach");
     const out = await attachAlertToIncident(env, alertId, incidentId, `web:${session.user_id}`);
     if (out.result === "attached") {
@@ -72,15 +75,15 @@ export const oncallRoutes: Route[] = [
   }),
 
   authed("POST", "/api/oncall/responders", async ({ request, env }) => {
-    const body = await readJson(request);
-    const id = typeof body?.id === "string" ? body.id.trim() : "";
-    if (!id) return json({ error: "id_required" }, 400);
+    const b = await Body.from(request);
+    const id = b.string("id", "id_required", { trim: true });
+    if (!id) refuse("id_required");
+    // A wrong-typed name or phone is refused; it used to be dropped (a phone of
+    // the wrong type silently became "no phone").
+    const name = b.string("name", "invalid_name", { max: WEB_NAME_MAX });
+    const phone = b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }) ?? null;
     try {
-      const r = await addResponder(env, {
-        id,
-        name: typeof body?.name === "string" ? body.name : undefined,
-        phone: typeof body?.phone === "string" ? body.phone : null,
-      });
+      const r = await addResponder(env, { id, name, phone });
       return json(r, 201);
     } catch (e) {
       return json({ error: String((e as Error).message) }, 400);
@@ -88,19 +91,21 @@ export const oncallRoutes: Route[] = [
   }),
 
   authed("POST", "/api/oncall/responders/reorder", async ({ request, env }) => {
-    const body = await readJson(request);
-    const ids = Array.isArray(body?.ids) ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string") : [];
+    // The whole rotation order: a non-string id used to be dropped, shifting
+    // everyone after it.
+    const ids = (await Body.from(request)).list("ids", isString, "invalid_ids") ?? refuse("invalid_ids");
     return json({ responders: await reorderResponders(env, ids) });
   }),
 
   authed("*", /^\/api\/oncall\/responders\/([^/]+)$/, async ({ request, env, params }) => {
     const id = decodeURIComponent(params[1]);
     if (request.method === "PATCH") {
-      const body = await readJson(request);
+      // Only the keys sent change; null clears the phone. A wrong type is refused, not ignored.
+      const b = await Body.from(request);
       const r = await updateResponder(env, id, {
-        name: typeof body?.name === "string" ? body.name : undefined,
-        phone: body?.phone === null ? null : typeof body?.phone === "string" ? body.phone : undefined,
-        active: typeof body?.active === "boolean" ? body.active : undefined,
+        name: b.string("name", "invalid_name", { max: WEB_NAME_MAX }),
+        phone: b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }),
+        active: b.boolean("active", "invalid_active"),
       });
       return r ? json(r) : json({ error: "not_found" }, 404);
     }
@@ -113,13 +118,12 @@ export const oncallRoutes: Route[] = [
   }),
 
   authed("POST", "/api/oncall/overrides", async ({ request, env }) => {
-    const body = await readJson(request);
-    const responder = typeof body?.responder === "string" ? body.responder.trim() : "";
-    const startsAt = typeof body?.starts_at === "string" ? body.starts_at : "";
-    const endsAt = typeof body?.ends_at === "string" ? body.ends_at : "";
-    if (!responder || !startsAt || !endsAt) {
-      return json({ error: "responder_starts_ends_required" }, 400);
-    }
+    const b = await Body.from(request);
+    const MISSING = "responder_starts_ends_required";
+    const responder = b.string("responder", MISSING, { trim: true }) ?? "";
+    const startsAt = b.string("starts_at", MISSING) ?? "";
+    const endsAt = b.string("ends_at", MISSING) ?? "";
+    if (!responder || !startsAt || !endsAt) refuse(MISSING);
     if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
       return json({ error: "invalid_dates" }, 400);
     }

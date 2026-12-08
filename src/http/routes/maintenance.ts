@@ -2,7 +2,8 @@
 // Scheduled maintenance windows.
 
 import { authed, type Route } from "../router";
-import { json, readJson, given, MAINT_MAX_MS, MAINT_BODY_MAX } from "../respond";
+import { Body, isString, refuse } from "../validate";
+import { json, MAINT_MAX_MS, MAINT_BODY_MAX } from "../respond";
 import { isRegionId, parseRegions } from "../../regions";
 import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
@@ -16,13 +17,12 @@ export const maintenanceRoutes: Route[] = [
   }),
 
   authed("POST", "/api/maintenance", async ({ request, env, session }) => {
-    const body = await readJson(request);
-    const title = typeof body?.title === "string" ? body.title.trim() : "";
-    const startsAt = typeof body?.starts_at === "string" ? body.starts_at : "";
-    const endsAt = typeof body?.ends_at === "string" ? body.ends_at : "";
-    if (!title || !startsAt || !endsAt) {
-      return json({ error: "title_starts_ends_required" }, 400);
-    }
+    const b = await Body.from(request);
+    const MISSING = "title_starts_ends_required";
+    const title = b.string("title", MISSING, { trim: true }) ?? "";
+    const startsAt = b.string("starts_at", MISSING) ?? "";
+    const endsAt = b.string("ends_at", MISSING) ?? "";
+    if (!title || !startsAt || !endsAt) refuse(MISSING);
     if (title.length > 200) return json({ error: "title_too_long" }, 400);
     if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
       return json({ error: "invalid_dates" }, 400);
@@ -35,14 +35,10 @@ export const maintenanceRoutes: Route[] = [
     }
     // Bounds: a window nobody can read or that outlives the plan is a mistake.
     if (Date.parse(endsAt) - Date.parse(startsAt) > MAINT_MAX_MS) return json({ error: "window_too_long" }, 400);
-    if (typeof body?.body === "string" && body.body.length > MAINT_BODY_MAX) return json({ error: "body_too_long" }, 400);
-    if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
-      return json({ error: "invalid_regions" }, 400);
-    }
-    const requested = Array.isArray(body?.components)
-      ? (body.components as unknown[]).filter((c): c is string => typeof c === "string")
-      : [];
-    const components = [...new Set(requested)];
+    // A wrong-typed body or component list is refused; both used to be dropped.
+    const note = b.string("body", "invalid_body", { max: MAINT_BODY_MAX, longCode: "body_too_long" });
+    const regions = parseRegions(b.list("regions", isRegionId, "invalid_regions"));
+    const components = [...new Set(b.list("components", isString, "invalid_components") ?? [])];
     if (components.length > 20) return json({ error: "too_many_components" }, 400);
     if (components.length > 0) {
       // Only real components: an unknown id used to be accepted and then did nothing.
@@ -51,9 +47,9 @@ export const maintenanceRoutes: Route[] = [
     }
     const w = await scheduleMaintenance(env, {
       title,
-      body: typeof body?.body === "string" ? body.body : undefined,
+      body: note,
       components,
-      regions: parseRegions(body?.regions),
+      regions,
       starts_at: startsAt,
       ends_at: endsAt,
     });

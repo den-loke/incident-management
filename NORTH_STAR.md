@@ -47,6 +47,8 @@ durability beat features.
   (the status sink excepted). See ARCHITECTURE §2.
 - New HTTP routes go in `src/http/routes/<area>.ts` as `open(...)` or
   `authed(...)`. Don't add handlers to `src/index.ts`.
+- Web routes read request bodies through `Body` (`src/http/validate.ts`): a
+  wrong-typed field is refused with a 400, never dropped or coerced.
 
 ## Current state (update as you ship)
 

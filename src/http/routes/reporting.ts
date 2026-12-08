@@ -2,7 +2,8 @@
 // Reports, insights, follow-ups, history, audit log and web Ask.
 
 import { authed, type Route } from "../router";
-import { json, readJson } from "../respond";
+import { Body } from "../validate";
+import { json } from "../respond";
 import { buildDecisionFlow } from "../../incidents/decisionFlow";
 import { listAudit } from "../../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../../status/types";
@@ -31,8 +32,7 @@ export const reportingRoutes: Route[] = [
   // --- Cmd+K "Ask" (session-gated): a question answered via the MCP read
   // tools. POST /api/ask {question} ---
   authed("POST", "/api/ask", async ({ request, env, session }) => {
-    const body = await readJson(request);
-    const question = typeof body?.question === "string" ? body.question : "";
+    const question = (await Body.from(request)).string("question", "invalid_question") ?? "";
     const { askQuestion } = await import("../../ask/service");
     const out = await askQuestion(env, question, `web:${session.user_id}`);
     if (out.ok) return json(out);

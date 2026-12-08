@@ -2,7 +2,8 @@
 // People pickers, response teams and drill teams.
 
 import { authed, type Route } from "../router";
-import { json, readJson, given } from "../respond";
+import { Body, refuse } from "../validate";
+import { json } from "../respond";
 import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
 import { resolveTeams, setTeamMember, isTeamKey } from "../../teams/service";
@@ -40,20 +41,18 @@ export const teamRoutes: Route[] = [
     const { isDrillTeamKey, isPhone, addDrillTeamMember, removeDrillTeamMember } = await import("../../teams/drill");
     const key = decodeURIComponent(params[1]);
     if (!isDrillTeamKey(key)) return json({ error: "unknown_team" }, 404);
-    const body = request.method === "POST" ? await readJson(request) : null;
-    const userId =
-      request.method === "POST"
-        ? typeof body?.user_id === "string" ? body.user_id.trim() : ""
-        : params[2] ? decodeURIComponent(params[2]) : "";
+    const b = request.method === "POST" ? await Body.from(request) : null;
+    const userId = b ? (b.string("user_id", "user_id_invalid", { trim: true }) ?? "") : params[2] ? decodeURIComponent(params[2]) : "";
     if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
     let changed: boolean;
     if (request.method === "POST") {
-      let phone: string | null | undefined;
-      if (body?.phone === null || body?.phone === "") phone = null;
-      else if (typeof body?.phone === "string") {
-        phone = body.phone.replace(/[\s()-]/g, "");
-        if (!isPhone(phone)) return json({ error: "phone_invalid", message: "Use the international format, for example +61412345678." }, 400);
-      } else if (given(body?.phone)) return json({ error: "phone_invalid" }, 400);
+      // Absent: keep the member's phone. null or "": clear it. Otherwise E.164.
+      let phone = b!.nullableString("phone", "phone_invalid");
+      if (phone === "") phone = null;
+      if (phone) {
+        phone = phone.replace(/[\s()-]/g, "");
+        if (!isPhone(phone)) refuse("phone_invalid", { message: "Use the international format, for example +61412345678." });
+      }
       changed = (await addDrillTeamMember(env, key, userId, phone)) !== "noop";
     } else {
       changed = await removeDrillTeamMember(env, key, userId);
@@ -77,13 +76,10 @@ export const teamRoutes: Route[] = [
   authed(["POST", "DELETE"], /^\/api\/teams\/([^/]+)\/members(?:\/([^/]+))?$/, async ({ request, env, params, session }) => {
     const key = decodeURIComponent(params[1]);
     if (!isTeamKey(key)) return json({ error: "unknown_team" }, 404);
-    let userId = "";
-    if (request.method === "POST") {
-      const body = await readJson(request);
-      userId = typeof body?.user_id === "string" ? body.user_id.trim() : "";
-    } else {
-      userId = params[2] ? decodeURIComponent(params[2]) : "";
-    }
+    const userId =
+      request.method === "POST"
+        ? ((await Body.from(request)).string("user_id", "user_id_invalid", { trim: true }) ?? "")
+        : params[2] ? decodeURIComponent(params[2]) : "";
     if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
     const member = request.method === "POST";
     const outcome = await setTeamMember(env, key, userId, member);

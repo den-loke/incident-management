@@ -3,7 +3,8 @@
 // see which agents can act); minting and revoking need Engineering membership.
 
 import { authed, type Route } from "../router";
-import { json, readJson, str } from "../respond";
+import { Body, refuse } from "../validate";
+import { json } from "../respond";
 import { recordAudit } from "../../audit/log";
 import { resolveNames } from "../../slack/directory";
 import { canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "../../mcp/agentTokens";
@@ -20,9 +21,9 @@ export const agentRoutes: Route[] = [
       return json({ agents, user_names, can_manage });
     }
     if (!(await canManageAgentTokens(env, session.user_id))) return json({ error: "forbidden_not_engineering" }, 403);
-    const body = await readJson(request);
-    const agentName = str(body?.agent_name).trim();
-    if (!agentName || agentName.length > 120) return json({ error: "agent_name must be between 1 and 120 characters" }, 400);
+    const NAME_RULE = "agent_name must be between 1 and 120 characters";
+    const agentName = (await Body.from(request)).string("agent_name", NAME_RULE, { trim: true }) ?? "";
+    if (!agentName || agentName.length > 120) refuse(NAME_RULE);
     const created = await createAgentToken(env, agentName, session.user_id);
     await recordAudit(env, { actor: `web:${session.user_id}`, action: "mcp_agent_token.create", target_type: "mcp_agent", target_id: created.agent.id, detail: { agent_name: agentName } });
     return json(created, 201);

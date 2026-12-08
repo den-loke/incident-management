@@ -8,11 +8,14 @@
 //  - A handler may return null ("not mine"): matching carries on with the next
 //    route, and a request nobody takes falls through to the static SPA assets.
 //    So a GET on a POST-only API path still gets the SPA, as before.
+//  - A handler may throw `BadRequest` (src/http/validate.ts); its response is
+//    returned as-is.
 
 import type { Env } from "../env";
 import { getSession } from "../auth/oidc";
 import type { Session } from "../auth/session";
 import { json } from "./respond";
+import { BadRequest } from "./validate";
 
 export interface RouteContext {
   request: Request;
@@ -78,7 +81,14 @@ export async function dispatch(
       if (!session) return json({ error: "unauthorized" }, 401);
     }
     // A public handler is typed without `session`, so it can never read one.
-    const res = await route.handler({ request, env, ctx, url, params, session: session as Session });
+    let res: Response | null;
+    try {
+      res = await route.handler({ request, env, ctx, url, params, session: session as Session });
+    } catch (e) {
+      // A field reader refused the body (src/http/validate.ts).
+      if (e instanceof BadRequest) return e.response;
+      throw e;
+    }
     if (res) return res;
   }
   return null;
