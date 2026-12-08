@@ -111,3 +111,35 @@ section { padding: 72px 0; }
 /* Closing */
 .closing pre { background: var(--band); border-radius: var(--radius); padding: 20px; overflow-x: auto; margin: 28px 0 0; line-height: 1.7; }
 .foot { padding: 32px 16px 48px; color: var(--muted); font-size: 14px; }
+
+/* Features page */
+.toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px; }
+.toc a { background: var(--band); padding: 6px 12px; border-radius: 999px; text-decoration: none; font-size: 14px; color: var(--muted); }
+.toc a:hover { color: var(--fg); }
+.feature { padding: 56px 0; }
+.fgrid { display: grid; gap: 24px; }
+@media (min-width: 860px) { .fgrid { grid-template-columns: 1fr 1.8fr; align-items: start; } .fhead { position: sticky; top: 84px; } }
+.fbody { display: grid; gap: 16px; min-width: 0; }
+.fbody .checks { gap: 12px; }
+details { background: var(--card); border-radius: var(--radius); padding: 14px 18px; }
+.band details { background: var(--card-on-band); }
+summary { cursor: pointer; font-weight: 600; }
+details[open] summary { margin-bottom: 10px; }
+details ul { margin: 0; padding-left: 20px; color: var(--muted); display: grid; gap: 6px; }
+details p { color: var(--muted); margin-top: 10px; }
+details table { width: 100%; border-collapse: collapse; font-size: 15px; }
+details th, details td { text-align: left; vertical-align: top; padding: 8px 0; }
+details th { font-weight: 600; padding-right: 16px; white-space: nowrap; }
+details td { color: var(--muted); }
+details tr + tr th, details tr + tr td { padding-top: 10px; }
+details code { background: var(--band); padding: 0.1em 0.35em; border-radius: 6px; white-space: normal; overflow-wrap: anywhere; }
+.band details code { background: var(--band); }
+@media (max-width: 560px) { details table, details tr, details th, details td { display: block; } details th { padding-bottom: 0; white-space: normal; } }
+.cols { columns: 2; display: block !important; }
+.pills { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.pills > div { background: var(--card); border-radius: var(--radius); padding: 16px 18px; }
+.pills p { color: var(--muted); }
+.fshot { margin: 8px 0 0; }
+.fshot img { border-radius: var(--radius); box-shadow: var(--shadow); aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; width: 100%; background: var(--card); }
+.more { display: inline-block; margin-top: 12px; font-size: 14px; font-weight: 550; text-decoration: none; }
+.more:hover { text-decoration: underline; }

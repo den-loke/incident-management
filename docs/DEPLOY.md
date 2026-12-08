@@ -55,7 +55,8 @@ npx wrangler d1 migrations apply incident-management-test --remote
   `update <text>`, `status <investigating|identified|monitoring> [note]`,
   `resolve [note]`, and `help`. No extra bot scopes are needed beyond those
   already granted (`chat:write`, `channels:manage`, `channels:read`,
-  `channels:history`); the modal uses `views.open`/`views.publish`, which
+  `channels:history`; `channels:manage` also covers `conversations.setTopic`, which
+  keeps the incident channel topic as a live status line); the modal uses `views.open`/`views.publish`, which
   chat:write covers.
 - Note the **Client ID**, **Client Secret**, **Signing Secret**, **Bot token**
   (`xoxb-…`), and the workspace **Team ID** (`T…`).

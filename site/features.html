@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Features · incident-management</title>
+  <meta name="description" content="Every feature of incident-management in detail: declaring, roles, the bot, updates, escalations, resolve, soaks, status page, web app, post-mortems, on-call, drills, the MCP connector and the audit log.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="index.html">incident-management</a>
+      <nav>
+        <a href="index.html#how">How it works</a>
+        <a href="index.html#features">Features</a>
+        <a href="index.html#oncall">On-call</a>
+        <a href="index.html#stack">Stack</a>
+        <a class="btn btn-sm" href="https://github.com/den-loke/incident-management">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero wrap">
+      <p class="eyebrow">Features in detail</p>
+      <h1>Everything it does, and exactly how.</h1>
+      <p class="lede">
+        The commands, phrases, buttons, timers and rules behind each part of an incident.
+        The process is fixed in code, so what you read here is what happens.
+      </p>
+      <nav class="toc" aria-label="Features">
+        <a href="#declare">Declaring</a>
+        <a href="#severity">Severities and statuses</a>
+        <a href="#roles">Roles</a>
+        <a href="#talk">Talking to the bot</a>
+        <a href="#updates">Updates and summaries</a>
+        <a href="#escalate">Escalations</a>
+        <a href="#resolve">Resolve</a>
+        <a href="#soak">Monitoring soak</a>
+        <a href="#status">Status page</a>
+        <a href="#web">Web app</a>
+        <a href="#postmortem">Post-mortems</a>
+        <a href="#oncall">On-call</a>
+        <a href="#drills">Drills</a>
+        <a href="#mcp">MCP connector</a>
+        <a href="#audit">Audit log</a>
+      </nav>
+    </section>
+
+    <!-- DECLARE -->
+    <section id="declare" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Declaring an incident</h2>
+          <p class="sub">From wherever the problem shows up first. Every door opens the same incident.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Slack:</strong> <code>/incident declare checkout is failing</code> declares straight away. <code>/incident</code> on its own, or the <em>Declare incident</em> button on the bot's Home tab, opens a form.</li>
+            <li><strong>Ask the bot:</strong> <code>@bot declare checkout is returning errors</code>. With no title it asks what's wrong instead of opening an empty incident.</li>
+            <li><strong>Web:</strong> declare from the incidents page or the command palette, with an optional first note, severity, route, regions and affected components.</li>
+            <li><strong>From an alert:</strong> the <em>Create incident</em> button on any alert, in Slack or on the web. Alerts never open incidents on their own.</li>
+            <li><strong>From an AI agent:</strong> the <code>raise_incident</code> tool on the MCP connector.</li>
+          </ul>
+          <details>
+            <summary>What you get when it opens</summary>
+            <ul>
+              <li>A numbered incident (<code>INC-1</code>, <code>INC-2</code>, …) and its own channel, <code>inc-&lt;n&gt;</code>.</li>
+              <li>A pinned dashboard card, edited in place as things change: status, severity, regions, route, affected components, the latest human update, an auto-generated current summary, the two roles with <em>Take</em> buttons, and buttons to post an update, change status, request resolve, escalate, change severity and switch to Support only.</li>
+              <li>A channel topic with one line of live status: state, severity, leads, regions and the latest update. It changes only when that line changes, never for an AI summary.</li>
+              <li>A link to the incident's page on the web.</li>
+            </ul>
+          </details>
+          <details>
+            <summary>Guard rails</summary>
+            <ul>
+              <li>Titles are 1 to 200 characters.</li>
+              <li>The same title declared twice within 10 minutes, while the first is still open, points the second person to the existing incident instead of opening another.</li>
+              <li>Declaring from inside an incident channel is refused with a pointer to where new incidents are declared.</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- SEVERITY -->
+    <section id="severity" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Severities, statuses and routes</h2>
+          <p class="sub">Three of each. No custom levels to argue about.</p>
+        </div>
+        <div class="fbody">
+          <div class="pills">
+            <div><h3>Severity</h3><p><strong>SEV1</strong> Major<br><strong>SEV2</strong> Partial (default)<br><strong>SEV3</strong> Minor</p></div>
+            <div><h3>Status</h3><p>Investigating → Identified → Monitoring → Resolved</p></div>
+            <div><h3>Route</h3><p><strong>Internal</strong>: our systems (default)<br><strong>External</strong>: an upstream partner<br><strong>Support only</strong>: no Engineering</p></div>
+          </div>
+          <ul class="checks">
+            <li><strong>Change severity</strong> from the card, the web, an agent, or by saying <code>this is sev1</code>. The channel sees who changed it and from what.</li>
+            <li><strong>Resolved is special:</strong> it can't be set like the other statuses; it always goes through the two-person resolve.</li>
+            <li><strong>Mistakes are explained:</strong> asking for <code>sev7</code> gets "There's no SEV7. Severity is SEV1, SEV2 or SEV3."</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROLES -->
+    <section id="roles" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Two roles</h2>
+          <p class="sub">An Engineering Lead owns the fix. A Customer Support Lead owns comms.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Claim with one click:</strong> <em>Take Engineering Lead</em> or <em>Take Customer Support Lead</em> on the pinned card, or from the web.</li>
+            <li><strong>Take over openly:</strong> taking a role someone holds is announced in the channel ("@new took over from @old") and recorded on the timeline.</li>
+            <li><strong>Only the roles that apply:</strong> External and Support-only incidents have just the Customer Support Lead.</li>
+            <li><strong>Never blocking:</strong> no step waits on a role nobody has claimed. Reminders and resolve fall back to whoever is there.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- TALK -->
+    <section id="talk" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Talking to the bot</h2>
+          <p class="sub">@-mention it in plain words, or use a slash command. Both do the same things.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Ask questions:</strong> a message ending in "?" or starting with what, who, when or how is answered, not acted on. The answer comes from the incident's own record, in a thread.</li>
+            <li><strong>Across incidents:</strong> "what other incidents are open?" lists them, and a question naming another <code>INC-n</code> is answered from that one. Commands for another incident point you to its channel.</li>
+            <li><strong>Gentle nudges:</strong> a plain message about resolving the incident gets a private <em>Request resolve</em> prompt.</li>
+          </ul>
+          <details>
+            <summary>Phrases the bot understands</summary>
+            <table>
+              <tr><th>Update</th><td><code>update: pool raised, monitoring</code> (posted exactly as typed)</td></tr>
+              <tr><th>Status</th><td><code>set status to identified: vendor confirmed</code>, <code>mark this as monitoring</code></td></tr>
+              <tr><th>Severity</th><td><code>this is sev1</code>, <code>set severity to sev2</code></td></tr>
+              <tr><th>Escalate</th><td><code>escalate to @sam</code>, <code>page @sam</code>, <code>pull in @sam</code></td></tr>
+              <tr><th>Route</th><td><code>support only</code>, <code>no engineering</code>, <code>needs engineering</code></td></tr>
+              <tr><th>Resolve</th><td><code>resolve</code>, <code>close the incident</code></td></tr>
+              <tr><th>Summary</th><td><code>summarize</code>, <code>what's the summary</code></td></tr>
+              <tr><th>Soak</th><td><code>monitoring until 24h: fix deployed</code></td></tr>
+            </table>
+          </details>
+          <details>
+            <summary>Slash commands</summary>
+            <table>
+              <tr><th><code>/incident declare [title]</code></th><td>Open an incident, or the form with no title</td></tr>
+              <tr><th><code>/incident update &lt;text&gt;</code></th><td>Post an update</td></tr>
+              <tr><th><code>/incident status &lt;status&gt; [note]</code></th><td>Investigating, identified or monitoring</td></tr>
+              <tr><th><code>/incident resolve [note]</code></th><td>Request resolve</td></tr>
+              <tr><th><code>/incident escalate @a @b [msg]</code></th><td>Pull in up to five people</td></tr>
+              <tr><th><code>/incident route &lt;route&gt;</code></th><td>Support, internal or external</td></tr>
+              <tr><th><code>/incident drill &lt;title&gt;</code></th><td>Start a practice incident</td></tr>
+              <tr><th><code>/incident request &lt;idea&gt;</code></th><td>Suggest a feature</td></tr>
+              <tr><th><code>/incident help</code></th><td>List all of the above</td></tr>
+            </table>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- UPDATES -->
+    <section id="updates" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Updates, summaries and catch-ups</h2>
+          <p class="sub">The bot keeps people informed so the leads can keep fixing.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Update reminders:</strong> after 15 minutes without an update on SEV1 or SEV2, or 60 minutes on SEV3. The Customer Support Lead is reminded first, then the Engineering Lead, then the channel.</li>
+            <li><strong>Backing off:</strong> each reminder waits twice as long as the last, with at most five in a quiet spell. Any update resets the clock.</li>
+            <li><strong>AI summaries:</strong> every 15 minutes, but only when the channel has moved on. <code>@bot summarize</code> writes one now. Summaries are clearly labelled as auto-generated.</li>
+            <li><strong>Late-joiner catch-up:</strong> anyone who joins five minutes or more after the declare gets a private summary of the story so far, written for them. Leaving and rejoining within 10 minutes doesn't send another.</li>
+            <li><strong>Stakeholders:</strong> people who opt in from the bot's Home tab are invited to new incident channels.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ESCALATE -->
+    <section id="escalate" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Escalations that are tracked</h2>
+          <p class="sub">Pull someone in and see whether it worked.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Three ways in:</strong> <code>/incident escalate @a @b</code>, <code>@bot escalate to @a</code>, or the Escalate form on the card. Up to five people at once.</li>
+            <li><strong>Delivery is real:</strong> the channel says someone was escalated only if the message reached them, and says so plainly when it didn't.</li>
+            <li><strong>Arrival is noticed:</strong> joining the channel, speaking in it or claiming a role within an hour counts as acknowledged, and the channel sees it.</li>
+            <li><strong>Who's next:</strong> if nobody acknowledges within 5 minutes (SEV1), 10 (SEV2) or 15 (SEV3), one note names who is on call next.</li>
+            <li><strong>No mistakes:</strong> escalating to yourself or to a bot is refused privately.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESOLVE -->
+    <section id="resolve" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Resolve together</h2>
+          <p class="sub">One person asks, a different person confirms.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Request</strong> from the card's <em>Request resolve</em> button, <code>/incident resolve</code>, <code>@bot resolve</code> or the web.</li>
+            <li><strong>Confirm</strong> on the request card, ideally by the Customer Support Lead, but anyone other than the requester can. Your Slack and web sign-ins count as the same person.</li>
+            <li><strong>Reminded, not forgotten:</strong> a waiting request nudges someone other than the requester to confirm or cancel.</li>
+            <li><strong>On resolve:</strong> a final update, the topic flips to Resolved with a link to the details, timers stop and a post-mortem draft is written.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- SOAK -->
+    <section id="soak" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Monitoring soak</h2>
+          <p class="sub">"Keep it open until we've had a day of quiet", without being nagged all day.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Set it</strong> when moving to Monitoring: <code>/incident status monitoring until 24h: fix deployed</code>, or the same words to the bot. Minutes, hours or days, from 5 minutes to 7 days.</li>
+            <li><strong>While it runs:</strong> update reminders pause, and the card and web page show when the check-back is due.</li>
+            <li><strong>When it ends:</strong> one prompt, "Soak ended. Resolve, or extend?", with <em>Request resolve</em> and <em>Extend 24h</em>. Leave it unanswered and the normal reminders come back.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- STATUS -->
+    <section id="status" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Status page with a human gate</h2>
+          <p class="sub">Internal status is automatic. Anything customers read is approved by a person first.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Internal status page:</strong> always on, the home page of the web app. Each component is operational, degraded, partial outage, major outage or under maintenance.</li>
+            <li><strong>Affected components</strong> are set per incident on the web or by an agent.</li>
+            <li><strong>Statuspage mirror</strong> (optional): a human-written update at or above the chosen severity (SEV2 by default) is proposed in the channel with <em>Publish to Statuspage</em> and <em>Skip</em>. Nothing goes out until someone presses Publish.</li>
+            <li><strong>Maintenance windows:</strong> schedule one on the Maintenance page. Its components flip to under maintenance for the window and back afterwards, and any incident overlapping it says so.</li>
+          </ul>
+          <figure class="fshot">
+            <img src="img/pages-statuspage--active-incident.png" alt="Internal status page showing an active incident." loading="lazy">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- WEB -->
+    <section id="web" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Web app</h2>
+          <p class="sub">Sign in with Slack. Every action calls the same code as Slack does.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Incidents:</strong> active, resolved and drills, filtered by severity, route or just yours.</li>
+            <li><strong>Incident page:</strong> properties, a timeline you can switch between updates and everything, actions, the post-mortem, a post-incident checklist and linked Jira issues.</li>
+            <li><strong>Command palette</strong> (⌘K or Ctrl+K): jump to any page or incident, declare, post an update, change severity, resolve, or ask a question about the data.</li>
+            <li><strong>Insights:</strong> counts by severity and route, opened and resolved by month, mean time to resolve, and the follow-up backlog.</li>
+          </ul>
+          <details>
+            <summary>All pages</summary>
+            <ul class="cols">
+              <li>Status</li><li>Incidents</li><li>On-call</li><li>Maintenance</li><li>Follow-ups</li><li>Insights</li>
+              <li>Decision guide</li><li>Teams</li><li>Audit log</li><li>MCP agents</li><li>Feature requests</li>
+            </ul>
+          </details>
+          <figure class="fshot">
+            <img src="img/pages-statuspage--command-palette-story.png" alt="The command palette open over the web app." loading="lazy">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- POSTMORTEM -->
+    <section id="postmortem" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Post-mortems and follow-ups</h2>
+          <p class="sub">Drafted for you from the incident, finished by people.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Drafted on resolve</strong> from the channel conversation and timeline. The channel is asked: <em>Publish</em>, or <em>Keep as draft</em>.</li>
+            <li><strong>Sections:</strong> summary, impact, root cause, contributing factors and action items.</li>
+            <li><strong>Action items</strong> have an owner, a due date and a done box. Owners of overdue items get a reminder every three days, at most three times.</li>
+            <li><strong>Jira</strong> (optional): open items are exported when the post-mortem is published, skipping ones already linked. An incident can also create or link a Jira issue directly.</li>
+            <li><strong>Checklist:</strong> resolved, drafted, items captured, items filed, published, shown on the incident page. The Follow-ups page lists items across every incident.</li>
+          </ul>
+          <figure class="fshot">
+            <img src="img/pages-statuspage--postmortem-editor.png" alt="Post-mortem editor with summary, impact, root cause and action items." loading="lazy">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ONCALL -->
+    <section id="oncall" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>On-call</h2>
+          <p class="sub">Rotations, alerts and paging, without a separate product.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Rotation:</strong> weekly round-robin for the Engineering roster, handing over Monday at 10:00 in your time zone, planned four weeks ahead. Overrides win. Support is always on.</li>
+            <li><strong>Alerts in:</strong> a signed webhook for any monitoring tool, with repeats merged by key and a resolved signal that closes the alert. A Zendesk receiver maps ticket priority to severity.</li>
+            <li><strong>Alert to incident:</strong> <em>Create incident</em>, or <em>Add to open incident</em> to attach it to one already running. If it fires again or recovers, that incident's channel hears about it.</li>
+            <li><strong>Partner status:</strong> upstream status pages are checked every 5 minutes. An outage tells Support without paging anyone, and clears itself on recovery.</li>
+          </ul>
+          <details>
+            <summary>The escalation ladder</summary>
+            <table>
+              <tr><th>Level 0</th><td>Primary on-call, by Slack and SMS</td></tr>
+              <tr><th>Level 1</th><td>Next responder and the manager, by Slack, SMS and a voice call</td></tr>
+              <tr><th>Level 2</th><td>The whole channel, in Slack</td></tr>
+            </table>
+            <p>Each level fires when the one before goes unacknowledged (10 minutes by default). Acknowledge with the <em>Ack</em> button in Slack or on the web, by replying <code>Y</code> to the text, or by pressing 1 on the call. SMS and voice need a Twilio account.</p>
+          </details>
+          <figure class="fshot">
+            <img src="img/pages-statuspage--escalation-timeline-story.png" alt="Timeline of an escalation, from page to acknowledgement." loading="lazy">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- DRILLS -->
+    <section id="drills" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Drills</h2>
+          <p class="sub">Practise for real, without paging the real rotation.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Start one</strong> with <code>/incident drill &lt;title&gt;</code> or from the web. It's named <code>[DRILL] …</code>, its channel ends in <code>-drill</code>, and a banner says nothing will reach Statuspage or Jira.</li>
+            <li><strong>Drill teams:</strong> Drill Engineering, Drill Support and Drill Stakeholders. People opt in, so only they are invited.</li>
+            <li><strong>Drill paging:</strong> <code>/incident drill page</code> walks the ladder for real (Slack, SMS, call) but only through Drill Engineering, taking turns in order.</li>
+            <li><strong>Kept out of the numbers:</strong> drills don't count in insights, reports, history or follow-ups.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- MCP -->
+    <section id="mcp" class="feature">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>MCP connector</h2>
+          <p class="sub">Let AI agents help, on a short leash.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Tokens:</strong> created and revoked by Engineering on the MCP agents page. Shown once, stored hashed, and switched off if the person who made it leaves Engineering.</li>
+            <li><strong>No resolve:</strong> agents can't resolve incidents. That stays with people.</li>
+            <li><strong>Every agent write is audited</strong> under the agent's own name.</li>
+          </ul>
+          <details>
+            <summary>Tools</summary>
+            <table>
+              <tr><th>Act</th><td><code>raise_incident</code>, <code>post_update</code>, <code>set_status</code>, <code>set_severity</code>, <code>set_regions</code>, <code>set_components</code></td></tr>
+              <tr><th>Read</th><td><code>list_incidents</code>, <code>get_incident</code>, <code>get_incident_timeline</code>, <code>get_report</code>, <code>get_insights</code>, <code>list_follow_ups</code>, <code>get_draft_report_data</code></td></tr>
+            </table>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- AUDIT -->
+    <section id="audit" class="feature band">
+      <div class="wrap fgrid">
+        <div class="fhead">
+          <h2>Audit log</h2>
+          <p class="sub">Who did what, from where.</p>
+        </div>
+        <div class="fbody">
+          <ul class="checks">
+            <li><strong>Append-only:</strong> declares, updates, severity and route changes, escalations, summaries, resolve requests and confirmations, and reminders.</li>
+            <li><strong>Every source:</strong> Slack (with a tag when it came from an @mention), web, MCP agents, and the system's own timers.</li>
+            <li><strong>On the web:</strong> the Audit log page shows it all.</li>
+          </ul>
+          <figure class="fshot">
+            <img src="img/pages-statuspage--audit-log.png" alt="Audit log of incident actions from Slack, web and agents." loading="lazy">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap closing">
+      <h2>Run your own</h2>
+      <p class="sub">It deploys to your own Cloudflare account and Slack workspace.</p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/den-loke/incident-management/blob/main/docs/DEPLOY.md">Deploy guide</a>
+        <a class="btn btn-ghost" href="index.html">Back to overview</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Not a commercial product. Built in the open on GitHub.</p>
+  </footer>
+</body>
+</html>

@@ -81,6 +81,7 @@ export async function keepDrills(env: Env, ids: string[], days = 7): Promise<Kee
 const CHILD_TABLES = [
   "incident_updates",
   "incident_messages",
+  "incident_catch_ups",
   "incident_roles",
   "incident_resolution_requests",
   "incident_suggestions",
