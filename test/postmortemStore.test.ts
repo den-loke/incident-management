@@ -57,6 +57,42 @@ describe("PostmortemStore", () => {
     expect(pm.action_items[0].description).toBe("Only one now");
   });
 
+  it("concurrent saves are last-writer-wins on the whole draft, never a mixed list (#334)", async () => {
+    await store.saveDraft("inc_pm", draft({ action_items: ["old one"] }));
+    for (let trial = 0; trial < 5; trial++) {
+      const writers = ["E", "S", "M"].map((w) =>
+        draft({ summary: `${w}${trial} summary`, action_items: [`${w}${trial} one`, `${w}${trial} two`, `${w}${trial} three`] }),
+      );
+      await Promise.all(writers.map((d) => store.saveDraft("inc_pm", d)));
+      const pm = (await store.get("inc_pm"))!;
+      const winner = pm.summary.slice(0, pm.summary.indexOf(" "));
+      expect(pm.action_items.map((a) => a.description).sort()).toEqual(
+        [`${winner} one`, `${winner} three`, `${winner} two`],
+      );
+    }
+  });
+
+  it("concurrent first saves create one post-mortem without failing (#334)", async () => {
+    const results = await Promise.all([
+      store.saveDraft("inc_pm", draft({ summary: "A", action_items: ["A1"] })),
+      store.saveDraft("inc_pm", draft({ summary: "B", action_items: ["B1"] })),
+    ]);
+    expect(results.every((r) => r.incident_id === "inc_pm")).toBe(true);
+    const pm = (await store.get("inc_pm"))!;
+    expect(pm.action_items.map((a) => a.description)).toEqual([`${pm.summary}1`]);
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM postmortems WHERE incident_id = ?").bind("inc_pm").first<{ n: number }>();
+    expect(n?.n).toBe(1);
+  });
+
+  it("a save never touches a published post-mortem's items", async () => {
+    await store.saveDraft("inc_pm", draft({ action_items: ["keep me"] }));
+    await store.publish("inc_pm");
+    await store.saveDraft("inc_pm", draft({ summary: "changed", action_items: ["new"] }));
+    const pm = (await store.get("inc_pm"))!;
+    expect(pm.summary).toContain("Checkout was down");
+    expect(pm.action_items.map((a) => a.description)).toEqual(["keep me"]);
+  });
+
   it("skips blank action-item descriptions", async () => {
     const pm = await store.saveDraft(
       "inc_pm",
