@@ -331,9 +331,45 @@ describe("monitoring soak: end to end (#280)", () => {
     expect(fake.ephemeral.some((e) => e.user === "U_CARA" && e.text.includes("no soak to extend"))).toBe(true);
   });
 
+  it("several clicks on one prompt extend once and the prompt loses its buttons (#333)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak triple click");
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { soakMs: H });
+    await env.DB.prepare("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = ? WHERE id = ?")
+      .bind(new Date(Date.now() - 60_000).toISOString(), new Date().toISOString(), incidentId).run();
+    fake.posted.length = 0;
+    fake.updated.length = 0;
+
+    await Promise.all(["U_CARA", "U_DAN", "U_EVE"].map((u) => click(channelId, u, SOAK_EXTEND_ACTION)));
+    expect(fake.posted.filter((p) => p.channel === channelId && p.text.includes("extended the soak"))).toHaveLength(1);
+    const rewritten = fake.updated.filter((u) => u.channel === channelId && u.ts === "1.1");
+    expect(rewritten).toHaveLength(1);
+    expect(JSON.stringify(rewritten[0].blocks)).not.toContain(SOAK_EXTEND_ACTION);
+    expect(JSON.stringify(rewritten[0].blocks)).toContain("Extended by");
+    expect(fake.ephemeral.filter((e) => e.text.includes("already extended"))).toHaveLength(2);
+  });
+
+  it("an old prompt's Extend does not start a soak nobody set (#333)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak stale prompt");
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { soakMs: H });
+    await postIncidentUpdate(env as any, incidentId, "errors are back", "investigating");
+    await postIncidentUpdate(env as any, incidentId, "fix again", "monitoring");
+    expect((await soakRow(incidentId))?.monitoring_until).toBeNull();
+    fake.posted.length = 0;
+
+    await click(channelId, "U_CARA", SOAK_EXTEND_ACTION);
+    await click(channelId, "U_DAN", SOAK_EXTEND_ACTION);
+    expect((await soakRow(incidentId))?.monitoring_until).toBeNull();
+    expect(fake.posted.some((p) => p.text.includes("extended the soak"))).toBe(false);
+    expect(fake.ephemeral.filter((e) => e.text.includes("no soak to extend"))).toHaveLength(2);
+    // And not during a running soak either: only an ended, prompted one.
+    await postIncidentUpdate(env as any, incidentId, "watching", "monitoring", { soakMs: H });
+    expect(await extendSoak(env as any, incidentId)).toMatchObject({ ok: false, reason: "no_ended_soak" });
+  });
+
   it("an extension can never reach past the longest soak", async () => {
     const { incidentId } = await declareIncident(env as any, "Soak cap");
     await postIncidentUpdate(env as any, incidentId, "x", "monitoring", { soakMs: SOAK_MAX_MS });
+    await env.DB.prepare("UPDATE incidents SET soak_prompted_at = ? WHERE id = ?").bind(new Date().toISOString(), incidentId).run();
     const now = new Date();
     const out = await extendSoak(env as any, incidentId, now);
     expect(out.ok && Date.parse(out.until)).toBe(now.getTime() + SOAK_MAX_MS);
