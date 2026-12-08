@@ -150,32 +150,57 @@ export async function applySoakOnStatus(
   return undefined;
 }
 
-export type ExtendOutcome = { ok: true; until: string } | { ok: false; reason: "not_monitoring" | "not_found" };
+/** The soak-ended prompt once someone extended it: no buttons left (#333). */
+export function soakExtendedBlocks(userId: string, until: string): unknown[] {
+  return [
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: `:eyes: Soak ended. Extended by <@${userId}> until ${soakSlackDate(until)}.` },
+    },
+  ];
+}
+
+export type ExtendOutcome =
+  | { ok: true; until: string }
+  | { ok: false; reason: "not_monitoring" | "not_found" | "no_ended_soak"; until?: string | null };
 
 /**
  * "Extend 24h": watch for another 24 hours from now (or from the current
  * check-back time, if that is still ahead). Only while the incident is at
- * Monitoring; the check and the write are one statement, so a resolve landing
- * at the same moment can't be extended.
+ * Monitoring with a soak that has ended and been prompted (`soak_prompted_at`
+ * set); the check and the write are one statement, so a resolve landing at the
+ * same moment can't be extended, and of several clicks on the same prompt only
+ * the first extends (#333). A button on an old prompt, after the incident went
+ * back to Monitoring without a check-back time, starts nothing.
  */
 export async function extendSoak(env: Env, incidentId: string, now: Date = new Date()): Promise<ExtendOutcome> {
   const db = new D1Db(env.DB);
-  const inc = await db.get<{ status: IncidentStatus; monitoring_until: string | null }>(
-    "SELECT status, monitoring_until FROM incidents WHERE id = ?",
+  const inc = await db.get<{ status: IncidentStatus; monitoring_until: string | null; soak_prompted_at: string | null }>(
+    "SELECT status, monitoring_until, soak_prompted_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return { ok: false, reason: "not_found" };
   if (inc.status !== "monitoring") return { ok: false, reason: "not_monitoring" };
+  if (!inc.soak_prompted_at) return { ok: false, reason: "no_ended_soak", until: inc.monitoring_until };
   const from = Math.max(now.getTime(), inc.monitoring_until ? Date.parse(inc.monitoring_until) || 0 : 0);
   // Never further out than the longest soak, however many times it is pressed.
   const until = new Date(
     Math.min(from + scaledDurationMs(env, SOAK_EXTEND_MS), now.getTime() + scaledDurationMs(env, SOAK_MAX_MS)),
   ).toISOString();
   const res = await env.DB.prepare(
-    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ? AND status = 'monitoring'",
+    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ? AND status = 'monitoring' AND soak_prompted_at = ?",
   )
-    .bind(until, incidentId)
+    .bind(until, incidentId, inc.soak_prompted_at)
     .run();
-  if (!res.meta?.changes) return { ok: false, reason: "not_monitoring" };
+  if (!res.meta?.changes) {
+    // Someone else answered the same prompt a moment earlier, or the status moved.
+    const now2 = await db.get<{ status: IncidentStatus; monitoring_until: string | null }>(
+      "SELECT status, monitoring_until FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    return now2?.status === "monitoring"
+      ? { ok: false, reason: "no_ended_soak", until: now2.monitoring_until }
+      : { ok: false, reason: "not_monitoring" };
+  }
   return { ok: true, until };
 }

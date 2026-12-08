@@ -47,7 +47,7 @@ import {
 import { PM_KEEP_DRAFT_ACTION, PM_PUBLISH_ACTION } from "../postmortem/suggest";
 import { applySuggestionButton } from "../incidents/suggestions";
 import { SP_PUBLISH_ACTION, SP_SKIP_ACTION } from "../status/statuspageGate";
-import { SOAK_EXTEND_ACTION, extendSoak, soakSlackDate } from "../incidents/soak";
+import { SOAK_EXTEND_ACTION, extendSoak, soakExtendedBlocks, soakSlackDate } from "../incidents/soak";
 
 interface BlockActionsPayload {
   type?: string;
@@ -324,7 +324,14 @@ async function applyBlockActions(
       until: outcome.ok ? outcome.until : null,
     });
     const slack = await buildDeclareSlack(env);
+    const promptTs = payload.container?.message_ts ?? payload.message?.ts;
     if (outcome.ok) {
+      // Answered: rewrite the prompt without its buttons, as the resolve cards are (#333).
+      if (promptTs) {
+        await slack
+          .updateMessage(channelId, promptTs, `Soak extended by <@${userId}>`, soakExtendedBlocks(userId, outcome.until))
+          .catch(() => {});
+      }
       await slack
         .postMessage(
           channelId,
@@ -334,9 +341,13 @@ async function applyBlockActions(
       const { refreshDashboard } = await import("../incidents/dashboard");
       await refreshDashboard(env, row.incident_id);
     } else {
-      await slack
-        .postEphemeral(channelId, userId, `${row.incident_id} isn't at Monitoring any more, so there is no soak to extend.`)
-        .catch(() => {});
+      const msg =
+        outcome.reason === "no_ended_soak"
+          ? outcome.until && Date.parse(outcome.until) > Date.now()
+            ? `The soak on ${row.incident_id} is already extended: monitoring until ${soakSlackDate(outcome.until)}.`
+            : `${row.incident_id} has no ended soak, so there is no soak to extend.`
+          : `${row.incident_id} isn't at Monitoring any more, so there is no soak to extend.`;
+      await slack.postEphemeral(channelId, userId, msg).catch(() => {});
     }
     return;
   }
