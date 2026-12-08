@@ -9,7 +9,7 @@
 // endpoint — no SDK dependency (single-tenant, opinionated). Agents authenticate
 // with individual, revocable tokens; no resolve or close action is exposed.
 
-import { REGIONS, isRegionId, parseRegions, regionsLabel, type RegionId } from "../regions";
+import { REGIONS, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
@@ -18,7 +18,8 @@ import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
-import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
+import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
+import { setSeverity } from "../incidents/severity";
 import { recordAudit } from "../audit/log";
 import { agentLabel, neutralizeBroadcasts } from "../slack/escape";
 
@@ -271,7 +272,7 @@ export const MCP_TOOLS: ToolDef[] = [
         throw new Error("severity must be one of sev1, sev2, sev3");
       }
       const id = await requireOpenIncident(env, args);
-      const outcome = await setSeverityIfOpen(env, id, severity, agentName);
+      const outcome = await setSeverity(env, id, severity, undefined, { agent: agentName });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordAudit(env, {
@@ -296,7 +297,7 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, agentName) => {
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
-      const outcome = await setRegionsIfOpen(env, id, regions, agentName);
+      const outcome = await setIncidentRegions(env, id, regions, undefined, { agent: agentName });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordAudit(env, {

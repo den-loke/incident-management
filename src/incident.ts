@@ -14,6 +14,7 @@ import type { IncidentStatus } from "./status/types";
 import type { IncidentSeverity, RoutingPath } from "./status/types";
 import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
+import { recordCurrentSummary } from "./incidents/store";
 import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
 import { neutralizeBroadcasts } from "./slack/escape";
@@ -90,19 +91,6 @@ interface PostUpdateCommand {
   /** What to post in the channel instead of the raw body (e.g. a status-change notice). */
   announce?: string;
 }
-/** Severity change that must not land on a resolved incident (agent path). */
-interface SetSeverityIfOpenCommand {
-  cmd: "setSeverityIfOpen";
-  severity: IncidentSeverity;
-  /** Name of the agent making the change (#304). */
-  agent?: string;
-}
-interface SetRegionsIfOpenCommand {
-  cmd: "setRegionsIfOpen";
-  regions: string[];
-  /** Name of the agent making the change (#304). */
-  agent?: string;
-}
 interface ResolveCommand {
   cmd: "resolve";
   body?: string;
@@ -119,8 +107,6 @@ type Command =
   | DeclareCommand
   | PostUpdateCommand
   | ResolveCommand
-  | SetSeverityIfOpenCommand
-  | SetRegionsIfOpenCommand
   | MessageCommand
   | SummarizeCommand;
 
@@ -194,10 +180,7 @@ export class Incident implements DurableObject {
     const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
     try {
-      await new D1Db(this.env.DB).run(
-        "UPDATE incidents SET current_summary = ?, current_summary_at = ? WHERE id = ?",
-        [text, new Date().toISOString(), incidentId],
-      );
+      await recordCurrentSummary(this.env, incidentId, text);
       await refreshDashboard(this.env, incidentId);
     } catch {
       /* non-fatal: the card is a mirror; the summary is already posted */
@@ -264,31 +247,6 @@ export class Incident implements DurableObject {
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             return this.postUpdate(body, status, announce);
-          }),
-        );
-      }
-      case "setSeverityIfOpen": {
-        const { severity, agent } = command;
-        return json(
-          await this.exclusive(async () => {
-            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            const incidentId = await this.requireIncidentId();
-            const { setSeverity } = await import("./incidents/severity");
-            const outcome = await setSeverity(this.env, incidentId, severity, undefined, { agent });
-            if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
-            return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
-          }),
-        );
-      }
-      case "setRegionsIfOpen": {
-        const { regions, agent } = command;
-        return json(
-          await this.exclusive(async () => {
-            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            const incidentId = await this.requireIncidentId();
-            const { setIncidentRegions, parseRegions } = await import("./regions");
-            const found = await setIncidentRegions(this.env, incidentId, parseRegions(regions), undefined, { agent });
-            return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
           }),
         );
       }

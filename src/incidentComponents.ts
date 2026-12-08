@@ -9,6 +9,7 @@
 import type { Env } from "./env";
 import { agentLabel, agentPlainLabel, escapeMrkdwn } from "./slack/escape";
 import { D1Db } from "./status/d1";
+import { changeIncidentField, type FieldOutcome } from "./incidents/store";
 import type { Component } from "./status/types";
 
 /** Component ids as stored: JSON array of strings; anything else reads as none. */
@@ -38,7 +39,9 @@ export async function parseComponentIds(env: Env, v: unknown, strict = false): P
 
 /**
  * Set an open incident's affected components and note it on the timeline.
- * Returns "resolved" for a resolved incident, "not_found" for an unknown one.
+ * The write is a compare-and-swap in the incident store: a resolve or another
+ * change landing in between is never overwritten or logged as if it applied.
+ * "changed"/"unchanged" succeed; "resolved"/"not_found" are refused.
  */
 export async function setIncidentComponents(
   env: Env,
@@ -50,30 +53,22 @@ export async function setIncidentComponents(
    * it; a person's change from the web keeps the quiet card refresh.
    */
   agent?: string,
-): Promise<"ok" | "resolved" | "not_found"> {
-  const db = new D1Db(env.DB);
-  const inc = await db.get<{ status: string; components: string }>(
-    "SELECT status, components FROM incidents WHERE id = ?",
-    [incidentId],
-  );
-  if (!inc) return "not_found";
-  if (inc.status === "resolved") return "resolved";
-  const before = readComponentIds(inc.components);
-  if (before.join(",") === componentIds.join(",")) return "ok";
-
-  // Guarded in SQL so a resolve that lands in between can't be reopened by this write.
-  await db.run("UPDATE incidents SET components = ? WHERE id = ? AND status != 'resolved'", [
-    JSON.stringify(componentIds),
-    incidentId,
-  ]);
-  const names = await db.all<{ id: string; name: string }>("SELECT id, name FROM components ORDER BY name");
+): Promise<FieldOutcome> {
+  const names = await new D1Db(env.DB).all<{ id: string; name: string }>("SELECT id, name FROM components ORDER BY name");
   const labelOf = (ids: string[]) =>
     ids.length ? ids.map((id) => names.find((n) => n.id === id)?.name ?? id).join(", ") : "none";
   const label = labelOf(componentIds);
-  await db.run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [`iu_${crypto.randomUUID()}`, incidentId, `Affected components set to ${label}${agent ? ` by ${agentPlainLabel(agent)}` : ""}.`, inc.status, new Date().toISOString()],
+  const change = await changeIncidentField(
+    env,
+    incidentId,
+    "components",
+    JSON.stringify(componentIds),
+    () => `Affected components set to ${label}${agent ? ` by ${agentPlainLabel(agent)}` : ""}.`,
+    (stored) => readComponentIds(stored).join(",") === componentIds.join(","),
   );
+  if (change.outcome !== "changed") return change.outcome;
+  const before = readComponentIds(change.before);
+
   await refreshCardQuietly(env, incidentId);
   if (agent) {
     try {
@@ -87,7 +82,7 @@ export async function setIncidentComponents(
       /* non-fatal */
     }
   }
-  return "ok";
+  return "changed";
 }
 
 export interface ComponentWithIncident extends Component {

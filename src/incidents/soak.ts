@@ -12,6 +12,7 @@
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { D1Db } from "../status/d1";
+import { clearSoak, extendSoakIfPrompted, startSoak } from "./store";
 import type { IncidentStatus } from "../status/types";
 import { CONTROL_RESOLVE_ACTION } from "./controls";
 export { soakDurationLabel } from "./soakFormat";
@@ -136,17 +137,13 @@ export async function applySoakOnStatus(
   status: IncidentStatus,
   nominalMs?: number,
 ): Promise<string | undefined> {
-  const db = new D1Db(env.DB);
   if (status === "monitoring") {
     if (!nominalMs) return undefined;
     const until = soakUntil(env, nominalMs);
-    await db.run("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ?", [until, incidentId]);
+    await startSoak(env, incidentId, until);
     return until;
   }
-  await db.run(
-    "UPDATE incidents SET monitoring_until = NULL, soak_prompted_at = NULL WHERE id = ? AND monitoring_until IS NOT NULL",
-    [incidentId],
-  );
+  await clearSoak(env, incidentId);
   return undefined;
 }
 
@@ -187,12 +184,7 @@ export async function extendSoak(env: Env, incidentId: string, now: Date = new D
   const until = new Date(
     Math.min(from + scaledDurationMs(env, SOAK_EXTEND_MS), now.getTime() + scaledDurationMs(env, SOAK_MAX_MS)),
   ).toISOString();
-  const res = await env.DB.prepare(
-    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ? AND status = 'monitoring' AND soak_prompted_at = ?",
-  )
-    .bind(until, incidentId, inc.soak_prompted_at)
-    .run();
-  if (!res.meta?.changes) {
+  if (!(await extendSoakIfPrompted(env, incidentId, until, inc.soak_prompted_at))) {
     // Someone else answered the same prompt a moment earlier, or the status moved.
     const now2 = await db.get<{ status: IncidentStatus; monitoring_until: string | null }>(
       "SELECT status, monitoring_until FROM incidents WHERE id = ?",

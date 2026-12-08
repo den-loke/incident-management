@@ -6,6 +6,7 @@
 import { parseRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
+import { recordLatestUpdate, setDeclaredFields } from "./store";
 import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
@@ -131,7 +132,7 @@ export async function declareIncident(
   // Affected regions, before the dashboard is posted so the card shows them.
   const regions = parseRegions(origin.regions);
   if (regions.length > 0) {
-    await new D1Db(env.DB).run("UPDATE incidents SET regions = ? WHERE id = ?", [JSON.stringify(regions), incidentId]);
+    await setDeclaredFields(env, incidentId, { regions });
   }
   // "[E2E] …" / "[DRILL] …" names are practice runs: keep them out of analytics.
   if (isDrillName(name)) await markDrill(env, incidentId);
@@ -312,11 +313,8 @@ export async function postIncidentUpdate(
   if (latest.text) {
     // The pinned card shows the latest human update, who wrote it and when (#224).
     try {
-      await new D1Db(env.DB).run(
-        "UPDATE incidents SET latest_update = ?, latest_update_by = ?, latest_update_at = ? WHERE id = ?",
-        // Defused like the channel post: the card is user text too.
-        [neutralizeBroadcasts(latest.text), latest.by ?? null, new Date().toISOString(), incidentId],
-      );
+      // Defused like the channel post: the card is user text too.
+      await recordLatestUpdate(env, incidentId, neutralizeBroadcasts(latest.text), latest.by ?? null);
     } catch {
       /* non-fatal: the update itself is recorded */
     }
@@ -397,36 +395,8 @@ function statusLabel(status: IncidentStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-/** Agent path: change severity only if the incident is still open (serialized with resolve). */
 /** Alias kept for the agent (MCP) path. */
 export const postIncidentUpdateIfOpen = postIncidentUpdate;
-
-export async function setSeverityIfOpen(
-  env: Env,
-  incidentId: string,
-  severity: IncidentSeverity,
-  /** Name of the agent making the change, named in the channel notice and timeline. */
-  agent?: string,
-): Promise<"ok" | "resolved" | "not_found"> {
-  const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity, agent }));
-  const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
-  return out.ok ? "ok" : (out.reason ?? "not_found");
-}
-
-/** Set affected regions only while the incident is open, serialized with resolve in its DO. */
-export async function setRegionsIfOpen(
-  env: Env,
-  incidentId: string,
-  regions: RegionId[],
-  /** Name of the agent making the change, named in the channel notice and timeline. */
-  agent?: string,
-): Promise<"ok" | "resolved" | "not_found"> {
-  const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "setRegionsIfOpen", regions, agent }));
-  const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
-  return out.ok ? "ok" : (out.reason ?? "not_found");
-}
 
 /** Trigger an on-demand summary (conversational "@bot update please" / "summarize"). */
 export async function summarizeIncidentNow(

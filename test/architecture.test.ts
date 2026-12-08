@@ -1,0 +1,30 @@
+/// <reference types="vite/client" />
+// Architecture rules that are cheap to break by accident and expensive to find
+// later. See docs/ARCHITECTURE.md §2 ("How incident writes are serialized").
+import { describe, expect, it } from "vitest";
+
+// Every source file's text, bundled at transform time (tests run inside
+// workerd, which has no filesystem).
+const sources = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<
+  string,
+  string
+>;
+
+describe("architecture", () => {
+  it("can see the source tree", () => {
+    expect(Object.keys(sources).length).toBeGreaterThan(50);
+    expect(Object.keys(sources)).toContain("../src/incidents/store.ts");
+  });
+
+  it("only the incident store (and the status sink) writes the incidents table", () => {
+    // The status sink is the status owner: it inserts the row at declare and
+    // moves status/resolved_at through the lifecycle. Everything else goes
+    // through src/incidents/store.ts, where each racing write is a guarded swap.
+    const allowed = new Set(["../src/incidents/store.ts", "../src/status/internalSink.ts"]);
+    const write = /\b(UPDATE|INSERT\s+(OR\s+\w+\s+)?INTO|DELETE\s+FROM|REPLACE\s+INTO)\s+incidents\b/i;
+    const offenders = Object.entries(sources)
+      .filter(([path, text]) => !allowed.has(path) && write.test(text))
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+});

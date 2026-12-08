@@ -6,19 +6,8 @@
 
 import type { Env } from "../env";
 import { agentLabel, agentPlainLabel } from "../slack/escape";
-import { D1Db } from "../status/d1";
-import {
-  SEVERITY_LABEL,
-  type IncidentSeverity,
-  type IncidentStatus,
-} from "../status/types";
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
-function uid(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID()}`;
-}
+import { changeIncidentField, swapIncidentField } from "./store";
+import { SEVERITY_LABEL, type IncidentSeverity } from "../status/types";
 
 /**
  * Write `to` only if the incident is open and its severity is still `from`.
@@ -31,12 +20,7 @@ export async function swapSeverity(
   from: IncidentSeverity | null,
   to: IncidentSeverity,
 ): Promise<boolean> {
-  const r = await env.DB.prepare(
-    "UPDATE incidents SET severity = ? WHERE id = ? AND status != 'resolved' AND severity IS ?",
-  )
-    .bind(to, incidentId, from)
-    .run();
-  return r.meta.changes === 1;
+  return swapIncidentField(env, incidentId, "severity", from, to);
 }
 
 /** changed/unchanged: applied (or already that). resolved/not_found: refused. */
@@ -51,43 +35,24 @@ export async function setSeverity(
   /** `agent`: name of the MCP agent that changed it, named in the notice and the timeline (#304). */
   opts: { agent?: string } = {},
 ): Promise<SeverityOutcome> {
-  const db = new D1Db(env.DB);
-  // Compare-and-swap: the write only lands if severity is still what we read,
-  // so two people changing it at once can't both announce "from X" while one
-  // silently overwrites the other. On a lost race, re-read and try again.
-  let inc: { status: IncidentStatus; severity: IncidentSeverity | null } | null = null;
-  for (let attempt = 0; ; attempt++) {
-    inc = await db.get<{ status: IncidentStatus; severity: IncidentSeverity | null }>(
-      "SELECT status, severity FROM incidents WHERE id = ?",
-      [incidentId],
-    );
-    if (!inc) return "not_found";
-    // A resolved incident's severity is part of its record; don't rewrite it.
-    if (inc.status === "resolved") return "resolved";
-    // Same severity again: nothing changes, so no timeline entry or notice.
-    if (inc.severity === severity) return "unchanged";
-    if (await swapSeverity(env, incidentId, inc.severity, severity)) break;
-    if (attempt >= 4) return "unchanged";
-  }
-
-  // Record the change on the timeline at the incident's current status.
-  await db.run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [
-      uid("iu"),
-      incidentId,
-      `Severity set to ${SEVERITY_LABEL[severity]}${opts.agent ? ` by ${agentPlainLabel(opts.agent)}` : ""}.`,
-      inc.status,
-      nowIso(),
-    ],
+  // Compare-and-swap in the incident store: two people changing it at once
+  // can't both announce "from X" while one silently overwrites the other.
+  const change = await changeIncidentField(
+    env,
+    incidentId,
+    "severity",
+    severity,
+    () => `Severity set to ${SEVERITY_LABEL[severity]}${opts.agent ? ` by ${agentPlainLabel(opts.agent)}` : ""}.`,
   );
+  if (change.outcome !== "changed") return change.outcome;
+  const before = change.before as IncidentSeverity | null;
 
   // Refresh the pinned dashboard so the card shows the new severity in place,
   // and say so in the channel: the pinned card alone is easy to miss.
   try {
     const { refreshDashboard, announceInChannel } = await import("./dashboard");
     await refreshDashboard(env, incidentId);
-    const from = inc.severity ? ` from ${SEVERITY_LABEL[inc.severity]}` : "";
+    const from = before ? ` from ${SEVERITY_LABEL[before]}` : "";
     const user = actor?.replace(/^web:/, "");
     const by = opts.agent
       ? ` by ${agentLabel(opts.agent)}`

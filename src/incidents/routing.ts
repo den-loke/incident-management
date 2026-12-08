@@ -2,12 +2,12 @@
 // Change an open incident's route after declare (#202): e.g. a minor issue
 // declared from Slack (internal by default) that turns out to need no
 // Engineering becomes Support only, or back again if Engineering is needed.
-// Same shape as severity.ts: D1 write, timeline entry, dashboard refresh and a
+// Same shape as severity.ts: guarded write via the incident store, timeline entry, dashboard refresh and a
 // channel notice.
 
 import type { Env } from "../env";
-import { D1Db } from "../status/d1";
-import { ROUTING_PATH_LABEL, type IncidentStatus, type RoutingPath } from "../status/types";
+import { ROUTING_PATH_LABEL, type RoutingPath } from "../status/types";
+import { changeIncidentField } from "./store";
 
 export type RouteOutcome = "changed" | "unchanged" | "resolved" | "not_found";
 
@@ -28,27 +28,18 @@ export async function setRoutingPath(
   /** Slack user id (or `web:<id>`) of whoever changed it. */
   actor?: string,
 ): Promise<RouteOutcome> {
-  const db = new D1Db(env.DB);
-  const inc = await db.get<{ status: IncidentStatus; routing_path: RoutingPath | null }>(
-    "SELECT status, routing_path FROM incidents WHERE id = ?",
-    [incidentId],
+  // Compare-and-swap in the incident store, so two people switching at once
+  // don't both announce. A stored NULL reads as internal (the default route).
+  const change = await changeIncidentField(
+    env,
+    incidentId,
+    "routing_path",
+    to,
+    () => `Route set to ${ROUTING_PATH_LABEL[to]}.`,
+    (before) => (before ?? "internal") === to,
   );
-  if (!inc) return "not_found";
-  if (inc.status === "resolved") return "resolved";
-  const from = inc.routing_path ?? "internal";
-  if (from === to) return "unchanged";
-  // Compare-and-swap so two people switching at once don't both announce.
-  const res = await env.DB.prepare(
-    "UPDATE incidents SET routing_path = ? WHERE id = ? AND routing_path = ? AND status != 'resolved'",
-  )
-    .bind(to, incidentId, from)
-    .run();
-  if (!res.meta.changes) return "unchanged";
-
-  await db.run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [`iu_${crypto.randomUUID()}`, incidentId, `Route set to ${ROUTING_PATH_LABEL[to]}.`, inc.status, new Date().toISOString()],
-  );
+  if (change.outcome !== "changed") return change.outcome;
+  const from = (change.before ?? "internal") as RoutingPath;
 
   try {
     const { refreshDashboard, announceInChannel } = await import("./dashboard");
