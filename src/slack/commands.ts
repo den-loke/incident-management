@@ -27,7 +27,7 @@ import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
-import { parseSoakNote } from "../incidents/soak";
+import { isUnreadableSoak, parseSoakNote } from "../incidents/soak";
 import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
 import { requestResolve } from "../incidents/jointResolve";
@@ -318,6 +318,11 @@ async function handleStatus(
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
+  if (status === "monitoring" && isUnreadableSoak(note)) {
+    return ephemeral(
+      "I couldn't read that as a check-back time. Try `until 24h: note` or `until 2d: note` (5 minutes to 7 days). The status was not changed.",
+    );
+  }
   const soak = status === "monitoring" ? parseSoakNote(note) : undefined;
   const body = (soak ? soak.rest : note) || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
