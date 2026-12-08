@@ -44,6 +44,12 @@ export interface SlackClient {
   /** Whether a user id is a bot or app user (users.info), e.g. to refuse
    * escalating to the incident app itself (#335). Optional; throws on failure. */
   isBot?(userId: string): Promise<boolean>;
+  /** The channel's current topic (conversations.info), so an unchanged topic
+   * isn't set again. Optional. */
+  channelTopic?(channel: string): Promise<string>;
+  /** Set the channel topic (conversations.setTopic): the one-line live status in
+   * the channel header. Optional. */
+  setTopic?(channel: string, topic: string): Promise<void>;
 }
 
 const SLACK_API = "https://slack.com/api";
@@ -164,6 +170,25 @@ export class WebApiSlackClient implements SlackClient {
 
   async viewsOpen(triggerId: string, view: unknown): Promise<void> {
     await this.call("views.open", { trigger_id: triggerId, view });
+  }
+
+  async channelTopic(channel: string): Promise<string> {
+    // conversations.info takes form-encoded args, like users.info.
+    const res = await fetch(`${SLACK_API}/conversations.info`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.botToken}`,
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      },
+      body: new URLSearchParams({ channel }).toString(),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; channel?: { topic?: { value?: string } } };
+    if (!data.ok) throw new Error(`slack conversations.info failed: ${data.error}`);
+    return data.channel?.topic?.value ?? "";
+  }
+
+  async setTopic(channel: string, topic: string): Promise<void> {
+    await this.call("conversations.setTopic", { channel, topic });
   }
 
   async isBot(userId: string): Promise<boolean> {

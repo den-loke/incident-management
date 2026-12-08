@@ -106,6 +106,11 @@ shape". Rough value order:
   "monitoring until 24h" sets a check-back time; update reminders pause until then,
   then one "Soak ended. Resolve, or extend?" prompt (Request resolve / Extend 24h).
   Shown on the pinned card and the web incident page.
+- **Channel topic as live status** (#353) — **✅ DONE** (`topicText` in
+  `src/incidents/dashboard.ts`): the incident channel's topic is one line of status,
+  severity, leads, regions and the latest human update, set alongside the pinned card
+  only when that line changes (never on the AI summary, since each topic change posts a
+  line in the channel). Resolved links to the incident page.
 - **Insights dashboards** — **✅ DONE** (`GET /api/insights` + `InsightsSection`:
   volume by severity/path, monthly opened/resolved trend, MTTR per bucket + overall,
   action-item backlog; monochrome bar charts, period selector).

@@ -20,6 +20,9 @@ export class FakeSlackClient implements SlackClient {
   invited: { channel: string; userIds: string[] }[] = [];
   /** User ids isBot() reports as bots/apps (#335). */
   bots = new Set<string>(["USLACKBOT"]);
+  /** Current topic per channel, and every setTopic call in order. */
+  topics = new Map<string, string>();
+  topicSets: { channel: string; topic: string }[] = [];
   private seq = 0;
 
   constructor(private readonly log = false) {}
@@ -31,6 +34,16 @@ export class FakeSlackClient implements SlackClient {
 
   async isBot(userId: string): Promise<boolean> {
     return this.bots.has(userId);
+  }
+
+  async channelTopic(channel: string): Promise<string> {
+    return this.topics.get(channel) ?? "";
+  }
+
+  async setTopic(channel: string, topic: string): Promise<void> {
+    this.topics.set(channel, topic);
+    this.topicSets.push({ channel, topic });
+    if (this.log) console.log(`[fake-slack] setTopic(${channel}): ${topic}`);
   }
 
   async archiveChannel(channel: string): Promise<void> {

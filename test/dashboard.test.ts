@@ -13,6 +13,8 @@ import { claimRole } from "../src/roles/service";
 import {
   __setDashboardSlackClient,
   dashboardBlocks,
+  topicText,
+  TOPIC_MAX,
   type DashboardState,
 } from "../src/incidents/dashboard";
 import {
@@ -266,6 +268,96 @@ describe("sticky incident dashboard", () => {
       .filter((b) => b.type === "actions")
       .find((b) => b.block_id === "inc_dash_roles");
     expect(rolesBlock.elements.length).toBe(1);
+  });
+});
+
+describe("channel topic: live status in the channel header", () => {
+  let fake: FakeSlackClient;
+  beforeEach(() => {
+    fake = new FakeSlackClient(false);
+    wire(fake);
+  });
+  afterEach(async () => {
+    unwire();
+    // Only this block's incidents (all titled "Topic: …").
+    const ids = "SELECT id FROM incidents WHERE name LIKE 'Topic: %'";
+    for (const t of ["incident_resolution_requests", "incident_updates", "incident_roles", "incident_channels"]) {
+      await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id IN (${ids})`).run();
+    }
+    await env.DB.prepare(`DELETE FROM incidents WHERE id IN (${ids})`).run();
+  });
+
+  it("is set on declare and follows status, severity, a lead and the latest update", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: points expiry early");
+    expect(fake.topics.get(channelId)).toMatch(/^:mag: Investigating · SEV\d · Eng: unassigned · Support: unassigned/);
+
+    await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_TOPIC_ENG");
+    expect(fake.topics.get(channelId)).toContain("Eng: <@U_TOPIC_ENG>");
+
+    await setSeverity(env as any, incidentId, "sev1");
+    await postIncidentUpdate(env as any, incidentId, "Rolled back the expiry cron", "identified");
+    const topic = fake.topics.get(channelId)!;
+    expect(topic).toMatch(/^:wrench: Identified · SEV1 · /);
+    expect(topic).toContain("Latest: Rolled back the expiry cron");
+    expect(topic.length).toBeLessThanOrEqual(TOPIC_MAX);
+
+    await resolveIncident(env as any, incidentId, "All good");
+    expect(fake.topics.get(channelId)).toMatch(/^:white_check_mark: Resolved · SEV1/);
+  });
+
+  it("is not set again when nothing in it changed (each change posts a line in the channel)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: unchanged");
+    const before = fake.topicSets.filter((t) => t.channel === channelId).length;
+    // Components don't appear in the topic: the card refreshes, the topic stays.
+    const { refreshDashboard } = await import("../src/incidents/dashboard");
+    await refreshDashboard(env as any, incidentId);
+    await refreshDashboard(env as any, incidentId);
+    expect(fake.topicSets.filter((t) => t.channel === channelId).length).toBe(before);
+  });
+
+  it("a topic failure never breaks the card", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: failing");
+    fake.setTopic = async () => {
+      throw new Error("slack conversations.setTopic failed: missing_scope");
+    };
+    fake.updated.length = 0;
+    await setSeverity(env as any, incidentId, "sev1");
+    const ts = await dashTs(incidentId);
+    expect(fake.updated.find((u) => u.channel === channelId && u.ts === ts)?.text).toContain("SEV1");
+  });
+});
+
+describe("topicText", () => {
+  const base: DashboardState = {
+    incidentId: "INC-7",
+    name: "Points missing",
+    status: "identified",
+    severity: "sev2",
+    routingPath: "internal",
+    holders: { engineering_lead: "U1" },
+    regions: [],
+  };
+  it("fits Slack's 250-character limit and never cuts a mention in half", () => {
+    const text = `${"word ".repeat(40)}<@U_LONG_MENTION> and more ${"x".repeat(100)}`;
+    for (let n = 0; n < 60; n++) {
+      const t = topicText({ ...base, latestUpdate: { text: "a".repeat(n) + " " + text } });
+      expect(t.length).toBeLessThanOrEqual(TOPIC_MAX);
+      expect(t).not.toMatch(/<[^>]*$/);
+    }
+  });
+  it("puts a multi-line update on one line and defuses @channel", () => {
+    const t = topicText({ ...base, latestUpdate: { text: "Line one\n\nLine two <!channel>" } });
+    expect(t).toContain("Latest: Line one Line two");
+    expect(t).not.toContain("<!channel>");
+  });
+  it("support-only incidents show only the Support lead", () => {
+    const t = topicText({ ...base, routingPath: "external", holders: {} });
+    expect(t).not.toContain("Eng:");
+    expect(t).toContain("Support: unassigned");
+  });
+  it("resolved links to the incident page when the app URL is known", () => {
+    const t = topicText({ ...base, status: "resolved", appBaseUrl: "https://example.test/" });
+    expect(t).toBe(":white_check_mark: Resolved · SEV2 · Details and post-mortem: https://example.test/incidents/INC-7");
   });
 });
 
