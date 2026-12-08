@@ -18,6 +18,8 @@ export class FakeSlackClient implements SlackClient {
   publishedViews: { userId: string; blocks: unknown[] }[] = [];
   openedViews: { triggerId: string; view: unknown }[] = [];
   invited: { channel: string; userIds: string[] }[] = [];
+  /** User ids isBot() reports as bots/apps (#335). */
+  bots = new Set<string>(["USLACKBOT"]);
   private seq = 0;
 
   constructor(private readonly log = false) {}
@@ -25,6 +27,10 @@ export class FakeSlackClient implements SlackClient {
   private nextTs(): string {
     this.seq += 1;
     return `${1700000000 + this.seq}.000000`;
+  }
+
+  async isBot(userId: string): Promise<boolean> {
+    return this.bots.has(userId);
   }
 
   async archiveChannel(channel: string): Promise<void> {

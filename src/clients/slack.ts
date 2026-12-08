@@ -41,6 +41,9 @@ export interface SlackClient {
   viewsOpen(triggerId: string, view: unknown): Promise<void>;
   /** Invite users to a channel (used to add stakeholders to incident channels). */
   inviteToChannel(channel: string, userIds: string[]): Promise<void>;
+  /** Whether a user id is a bot or app user (users.info), e.g. to refuse
+   * escalating to the incident app itself (#335). Optional; throws on failure. */
+  isBot?(userId: string): Promise<boolean>;
 }
 
 const SLACK_API = "https://slack.com/api";
@@ -161,6 +164,22 @@ export class WebApiSlackClient implements SlackClient {
 
   async viewsOpen(triggerId: string, view: unknown): Promise<void> {
     await this.call("views.open", { trigger_id: triggerId, view });
+  }
+
+  async isBot(userId: string): Promise<boolean> {
+    if (userId === "USLACKBOT") return true;
+    // users.info takes form-encoded args, not JSON (same as users.list in people.ts).
+    const res = await fetch(`${SLACK_API}/users.info`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.botToken}`,
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      },
+      body: new URLSearchParams({ user: userId }).toString(),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; user?: { is_bot?: boolean; is_app_user?: boolean } };
+    if (!data.ok) throw new Error(`slack users.info failed: ${data.error}`);
+    return !!(data.user?.is_bot || data.user?.is_app_user);
   }
 
   async inviteToChannel(channel: string, userIds: string[]): Promise<void> {

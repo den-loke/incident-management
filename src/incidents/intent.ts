@@ -284,7 +284,9 @@ export type IntentOutcome =
   | { applied: "update" | "status" | "severity" | "escalate" | "summarize" | "resolve" | "route" }
   | { applied: "unknown" }
   /** Refused: the incident is resolved, and the asker was told so (ephemeral). */
-  | { applied: "refused_resolved" };
+  | { applied: "refused_resolved" }
+  /** Refused: an escalation to yourself or an app; the asker was told why (#335). */
+  | { applied: "refused_escalate" };
 
 /**
  * Dispatch a classified intent through the SHARED command functions — the same
@@ -342,7 +344,13 @@ export async function applyIntent(
       const { buildRouterSlack } = await import("../router");
       const slack = buildRouterSlack(env);
       const reason = intent.text ? `: “${intent.text}”` : ".";
-      const { escalateToUser } = await import("./escalate");
+      const { escalateToUser, escalateRefusal } = await import("./escalate");
+      // Yourself or the incident app: say why, privately, instead of paging (#335).
+      const why = await escalateRefusal(slack, userId, intent.target);
+      if (why) {
+        await slack.postEphemeral(channelId, userId, why).catch(() => {});
+        return { applied: "refused_escalate" };
+      }
       await escalateToUser(env, slack, { incidentId, channelId, from: userId, target: intent.target, reason, via: "mention" });
       return { applied: "escalate" };
     }
