@@ -84,6 +84,9 @@ describe("unanswered escalations (#279)", () => {
     expect(told.some((t) => t.includes("is an app, not a person"))).toBe(true);
     expect(told.some((t) => t.includes("is you"))).toBe(true);
     expect((await sweepEscalationNudges(env as any, slack, new Date(Date.now() + 30 * MIN))).nudged).toBe(0);
+    // No escalation recorded for a refused one.
+    const logged = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id = ? AND action = 'incident.escalate'").bind(incidentId).first<{ n: number }>();
+    expect(logged!.n).toBe(0);
   });
 
   it("names the responder after the one who is not answering", async () => {

@@ -410,14 +410,12 @@ async function handleEscalate(
   const slack = buildSlack(env);
   const lines: string[] = [];
   const targets: string[] = [];
-  for (const t of parsed.targets) {
-    if (targets.length >= ESCALATE_MAX_TARGETS) {
-      lines.push(`Not paged <@${t}>: at most ${ESCALATE_MAX_TARGETS} people per escalate.`);
-      continue;
-    }
-    const why = await escalateRefusal(slack, payload.user_id, t);
-    if (why) lines.push(why);
-    else targets.push(t);
+  // Checked in parallel: Slack needs the reply within 3 seconds.
+  const checked = parsed.targets.slice(0, ESCALATE_MAX_TARGETS);
+  const refusals = await Promise.all(checked.map((t) => escalateRefusal(slack, payload.user_id, t)));
+  checked.forEach((t, i) => (refusals[i] ? lines.push(refusals[i]!) : targets.push(t)));
+  for (const t of parsed.targets.slice(ESCALATE_MAX_TARGETS)) {
+    lines.push(`Not paged <@${t}>: at most ${ESCALATE_MAX_TARGETS} people per escalate.`);
   }
   if (targets.length === 0) return ephemeral(lines.join("\n"));
 
