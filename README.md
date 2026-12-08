@@ -1,7 +1,7 @@
 # incident-management
 
 Slack-first incident management tool. Cloudflare-native (Workers, Durable
-Objects, D1, Workflows). Mirrors status to statuspage.io; incident operations
+Objects, D1, cron triggers). Mirrors status to statuspage.io; incident operations
 run through Slack. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 **Start here:** [`NORTH_STAR.md`](NORTH_STAR.md) — the goal, hard invariants,

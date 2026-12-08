@@ -6,7 +6,9 @@ Modeled loosely on incident.io, but deliberately narrow: we do **not** build our
 own status-page product (we mirror to statuspage.io), and we ship only the
 integrations we need, starting with the essentials.
 
-**Status:** architecture decided (2026-09-02). Not yet implemented.
+**Status:** decided 2026-09-02, shipped and live since. Last reviewed 2026-12-08
+(`docs/architecture-reviews/`), when the incident write path and the HTTP router were
+consolidated (§2).
 
 ---
 
@@ -40,10 +42,10 @@ more vendors, weaker guarantees).
 | Inbound webhooks (Slack / Statuspage / Recall) | **Worker** (HTTP) | Verify signature, ack `200` in < 3s, hand off. Public HTTPS endpoint, no socket to hold. |
 | Per-incident state + logic | **Durable Object** (one per incident) | Single-threaded actor ⇒ serialized writes; holds incident state; owns the timers. Hibernates when idle. |
 | "Every 15 min" progress update | **DO Alarms** | Per-incident timer, survives restarts, at-least-once, fires unattended. |
-| Retry-heavy multi-step flows | **Workflows** | Durable steps w/ built-in retry + sleep. Recall `507`×10, Statuspage `429` backoff, incident close-out. |
+| Retry-heavy multi-step flows | **Workflows** — *not in use* | Planned for Recall `507`×10 and similar. Today retries ride the DO alarm and the 1-minute cron; nothing is bound in `wrangler.jsonc`. |
 | Incident data / audit log / internal status | **D1** (SQLite) | Incidents, updates, components, transcripts, event log. |
 | Agentic summarization | **OpenAI** via `fetch` | Called from DO/Workflow to derive updates from Slack context. |
-| Transcript-event buffering | **Queues** (optional) | Absorb Recall real-time bursts, feed the DO. |
+| Transcript-event buffering | **Queues** — *not in use* | Only needed with Recall.ai (deferred, §8). |
 | Dashboard auth | **Sign in with Slack (OIDC)** | See §7. |
 
 **Mental model: one Durable Object *is* one incident.** The front Worker routes
@@ -51,6 +53,41 @@ Slack messages, reactions, and transcript chunks to the incident's DO. The DO
 owns a 15-min alarm; on each tick it pulls recent Slack context, calls OpenAI to
 draft an update, and writes status through the StatusSink (§6). On resolution the
 DO cancels its alarm and goes idle.
+
+### How incident writes are serialized
+
+The DO serializes what is genuinely its own: the alarm loop, `postUpdate` and
+`resolve` (its `exclusive()` sections). It does **not** front every write to
+the incident: severity, route, regions, components, roles and the soak are
+changed straight from the Worker by Slack buttons, slash commands, @-mentions,
+the web UI and MCP agents, without a DO round trip on Slack's 3-second ack path.
+
+Those writes are serialized by **D1**, and they all live in one module,
+`src/incidents/store.ts`:
+
+- A field people change on an open incident (severity, route, regions,
+  components) goes through `changeIncidentField`. It is a compare-and-swap on
+  the value that was read, guarded by `status != 'resolved'`, retried on a lost
+  race. A timeline entry or channel notice is written only when the swap
+  landed, so two concurrent changes can't both announce "from X", and a change
+  can't land on (or be logged against) an incident that was just resolved.
+- Other incident writes (soak, reminders, drill flags, the card's latest update
+  and summary) are named functions in the same file. The ones that can race
+  are guarded statements too.
+- `src/status/internalSink.ts` is the one other writer. It is the status owner:
+  it inserts the row and moves `status` / `resolved_at`.
+
+`test/architecture.test.ts` fails if any other file writes `incidents`. If you
+need a new incident write, add it to the store.
+
+### HTTP surface
+
+`src/index.ts` is only the entry point. Requests go through the ordered route
+table in `src/http/router.ts`, with one file per area in `src/http/routes/`.
+Routes are declared `open(...)` (webhooks, which verify their own signature or
+token) or `authed(...)` (Slack session; the router answers 401). A handler may
+return `null` to decline, and a request no route takes falls through to the SPA
+assets.
 
 **Incident numbers and duplicate declares.** A single `IncidentCounter` DO
 (`src/counter.ts`) mints `INC-n`. Human and agent declares (Slack message,
@@ -279,7 +316,8 @@ policy durations; elapsed ages and stored timestamps remain real wall-clock time
 ## 11. Decided vs open
 
 **Decided (2026-09-02):**
-- Platform: Cloudflare-native (Workers, DO + Alarms, Workflows, D1, Queues).
+- Platform: Cloudflare-native (Workers, DO + Alarms, D1, cron triggers; Workflows/Queues reserved for Recall.ai).
+- Incident writes: one owner (`src/incidents/store.ts`), serialized by guarded D1 statements (§2, 2026-12-08).
 - Single Slack workspace per installation.
 - Slack HTTP Events API in (HMAC/Web Crypto), Web API out, `cloudflared` tunnel for local dev.
 - One Durable Object per incident, owns the 15-min alarm.

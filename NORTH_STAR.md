@@ -36,6 +36,18 @@ durability beat features.
    durable_objects/assets/migrations/triggers/vars per env. Non-secret config is a
    `var`; only real credentials are secrets.
 
+**Recorded exceptions** (deliberate, don't treat as precedent):
+- **Drill teams are app-managed** (#317), unlike the response teams, which are
+  linked Slack groups and read-only. Being on a drill team means agreeing to be
+  paged for practice, possibly at night, so it's opt-in in the app, with its own
+  phone numbers. No other team gets CRUD.
+
+**Structural rules** (from the 2026-12-08 architecture review; enforced by tests):
+- Every write to the `incidents` row goes through `src/incidents/store.ts`
+  (the status sink excepted). See ARCHITECTURE §2.
+- New HTTP routes go in `src/http/routes/<area>.ts` as `open(...)` or
+  `authed(...)`. Don't add handlers to `src/index.ts`.
+
 ## Current state (update as you ship)
 
 - **Deployed test env** live on LOKE Cloudflare:
