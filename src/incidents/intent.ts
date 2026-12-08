@@ -10,6 +10,7 @@
 // Injectable (like the Summarizer): the real impl uses OpenAI JSON-mode; the
 // fake is deterministic keyword rules so tests never touch the network.
 
+import { aiFaked } from "../clients/deps";
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
@@ -275,7 +276,7 @@ export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | unde
 }
 export function buildIntentClassifier(env: Env): IntentClassifier {
   if (classifierOverride) return classifierOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIntentClassifier();
+  if (aiFaked(env)) return new FakeIntentClassifier();
   return new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
 }
 

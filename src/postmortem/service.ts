@@ -3,6 +3,7 @@
 // summarizer for a structured draft, and persists it via PostmortemStore.
 // Shared by the resolve auto-draft hook and the "regenerate" API route.
 
+import { integrationsFaked } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
@@ -24,7 +25,7 @@ export function __setPostmortemSummarizer(f: ((env: Env) => Summarizer) | undefi
 
 export function buildPostmortemSummarizer(env: Env): Summarizer {
   if (summarizerOverride) return summarizerOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSummarizer();
+  if (integrationsFaked(env)) return new FakeSummarizer();
   return new OpenAiSummarizer(env.OPENAI_API_KEY, smartModel(env));
 }
 

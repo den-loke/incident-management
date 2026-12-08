@@ -1,9 +1,9 @@
 /// <reference types="@cloudflare/workers-types" />
+import { integrationsFaked, slackClient } from "./clients/deps";
 import type { Env } from "./env";
 import { auditSystem } from "./audit/log";
 import type { SlackClient, SlackMessage } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
-import { WebApiSlackClient } from "./clients/slack";
 import { OpenAiSummarizer } from "./clients/openai";
 import { recordAiCall } from "./ai/usage";
 import { smartModel } from "./ai/models";
@@ -25,15 +25,12 @@ import { isDrillName } from "./incidents/drills";
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
 
 /**
- * Local no-Slack dev: when AUTH_MODE=bypass the DO uses process-wide fake
+ * Local no-Slack dev: when integrations are faked (src/clients/deps.ts) the DO uses process-wide fake
  * Slack/OpenAI clients (singletons, so channel state persists across the DO's
  * requests within the isolate) instead of calling out. The status sink stays
  * REAL so the internal status page is written to the local D1.
  * See docs/ARCHITECTURE.md §4 (local dev) and the scripts/fake-incident harness.
  */
-function isBypass(env: Env): boolean {
-  return env.AUTH_MODE === "bypass";
-}
 let devSlack: FakeSlackClient | undefined;
 let devSummarizer: FakeSummarizer | undefined;
 function getDevSlack(): FakeSlackClient {
@@ -127,12 +124,12 @@ export class Incident implements DurableObject {
   // --- injectable seams (overridden in tests via __setIncidentClientOverrides) ---
   protected buildSlack(): SlackClient {
     if (overrides.slack) return overrides.slack(this.env);
-    if (isBypass(this.env)) return getDevSlack();
-    return new WebApiSlackClient(this.env.SLACK_BOT_TOKEN);
+    if (integrationsFaked(this.env)) return getDevSlack();
+    return slackClient(this.env, "incident");
   }
   protected buildSummarizer(): Summarizer {
     if (overrides.summarizer) return overrides.summarizer(this.env);
-    if (isBypass(this.env)) return getDevSummarizer();
+    if (integrationsFaked(this.env)) return getDevSummarizer();
     return new OpenAiSummarizer(this.env.OPENAI_API_KEY, smartModel(this.env));
   }
   protected buildSink(): StatusSink {
@@ -502,7 +499,7 @@ export class Incident implements DurableObject {
     const fresh = await this.freshMessages(messages);
     if (fresh.length > 0) {
       // Counted for usage reporting only (#176); never skips a tick.
-      if (!overrides.summarizer && !isBypass(this.env)) await recordAiCall(this.env);
+      if (!overrides.summarizer && !integrationsFaked(this.env)) await recordAiCall(this.env);
       const summarizer = this.buildSummarizer();
       let body: string | null = null;
       try {

@@ -2,11 +2,10 @@
 // Incident roles service: posts the claim-buttons panel to the incident channel
 // and applies a claim from a Slack button press. See ROADMAP.md.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "./store";
 import { INCIDENT_ROLES, ROLE_LABEL, type IncidentRole } from "./types";
 import type { RoutingPath } from "../status/types";
@@ -20,14 +19,11 @@ export function rolesForPath(path: RoutingPath): readonly IncidentRole[] {
 }
 
 // Test/bypass seam mirroring the DO's client injection.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRolesSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("roles", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "roles");
 }
 
 // action_id encodes the role to claim: "claim_role:<role>".

@@ -5,11 +5,10 @@
 // See ROADMAP.md. The actual resolve reuses resolveIncident (final update,
 // status=resolved, alarm off, post-mortem auto-draft).
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
 import { neutralizeBroadcasts } from "../slack/escape";
@@ -28,14 +27,11 @@ export const CONFIRM_RESOLVE_ACTION = "confirm_resolve";
 /** Cancel the pending request from its card (replaces the old ❌ reaction). */
 export const CANCEL_RESOLVE_ACTION = "cancel_resolve";
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setJointResolveSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("jointResolve", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "jointResolve");
 }
 
 export async function getResolutionRequest(

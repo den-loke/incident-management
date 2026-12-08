@@ -3,24 +3,20 @@
 // past its due date. Backs off (every 3 days, at most 3 nudges); changing the
 // due date or owner re-arms it. Piggybacks the 1-minute sweep.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { auditSystem } from "../audit/log";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 
 export const NUDGE_GAP_MS = 3 * 24 * 60 * 60 * 1000;
 export const MAX_NUDGES = 3;
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setNudgeSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("nudges", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "nudges");
 }
 
 interface Row {

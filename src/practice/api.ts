@@ -16,6 +16,7 @@
 // (declareIncident / postIncidentUpdate / requestResolve / confirmResolve), so a
 // practice run exercises the real engine rather than a parallel copy.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { isIncidentSeverity, isRoutingPath } from "../status/types";
@@ -28,8 +29,6 @@ import { recordAudit } from "../audit/log";
 import { keepDrills, markDrill, purgeDrills } from "../incidents/drills";
 import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 
 /** The fixed, documented persona set. Derived from who acts in an incident. */
 export const PRACTICE_PERSONAS = [
@@ -55,15 +54,12 @@ const MAX_TEXT = 10_000;
 // purpose: resolution must go through the two-person request/confirm flow.
 const UPDATE_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 /** Test hook: inject a fake Slack client for practice channel messages. */
 export function __setPracticeSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("practice", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "practice");
 }
 
 function json(body: unknown, status = 200): Response {

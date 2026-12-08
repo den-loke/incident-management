@@ -12,13 +12,12 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import { REGIONS, parseRegions, readRegions, regionsLabel } from "../regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { StakeholderStore } from "./store";
 import {
   SEVERITY_LABEL,
@@ -35,16 +34,11 @@ import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
 
 // Test/bypass seam mirroring the roles service.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
-export function __setStakeholderSlackClient(
-  f: ((env: Env) => SlackClient) | undefined,
-): void {
-  slackOverride = f;
+export function __setStakeholderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
+  setSlackOverride("stakeholders", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "stakeholders");
 }
 
 // Home-tab button that flips the caller's stakeholder subscription.

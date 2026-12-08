@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { setSlackOverride, slackClient } from "./clients/deps";
 import type { Env } from "./env";
 import { auditSlack } from "./audit/log";
 import { D1Db } from "./status/d1";
@@ -19,20 +20,15 @@ import {
 } from "./incidents/intent";
 import { answerMention } from "./incidents/answerer";
 import type { SlackClient } from "./clients/slack";
-import { WebApiSlackClient } from "./clients/slack";
-import { FakeSlackClient } from "./clients/fakeSlack";
 import { escapeMrkdwn, unescapeSlackText } from "./slack/escape";
 
 // Slack client builder for router-initiated posts (conversational escalate +
 // intent acks). Mirrors the seam in the other services.
-let routerSlackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRouterSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  routerSlackOverride = f;
+  setSlackOverride("router", f);
 }
 export function buildRouterSlack(env: Env): SlackClient {
-  if (routerSlackOverride) return routerSlackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "router");
 }
 
 /**

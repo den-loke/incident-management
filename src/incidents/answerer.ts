@@ -12,6 +12,7 @@
 // help string. Injectable like the Summarizer/Classifier so tests are offline
 // and deterministic.
 
+import { aiFaked } from "../clients/deps";
 import { isDrillIncident } from "./drills";
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
@@ -400,7 +401,7 @@ export function __setIncidentAnswerer(f: ((env: Env) => IncidentAnswerer) | unde
 }
 export function buildIncidentAnswerer(env: Env): IncidentAnswerer {
   if (answererOverride) return answererOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIncidentAnswerer();
+  if (aiFaked(env)) return new FakeIncidentAnswerer();
   return new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
 }
 

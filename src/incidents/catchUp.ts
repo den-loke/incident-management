@@ -7,6 +7,7 @@
 // per person per incident within CATCH_UP_COOLDOWN_MS (#336), so leaving and
 // rejoining does not run up model calls.
 
+import { aiFaked } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
@@ -204,7 +205,7 @@ export function __setCatchUpWriter(f: ((env: Env) => CatchUpWriter) | undefined)
 }
 function buildCatchUpWriter(env: Env): CatchUpWriter {
   if (writerOverride) return writerOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeCatchUpWriter();
+  if (aiFaked(env)) return new FakeCatchUpWriter();
   return new OpenAiCatchUpWriter(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
 }
 

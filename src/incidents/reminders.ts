@@ -11,26 +11,22 @@
 // re-nudging every minute once overdue, we stamp last_reminded_at (migration 0018)
 // and require a full threshold window since the last nudge too.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { claimSoakPrompt, recordReminderSent, releaseSoakPrompt, resetReminderCount } from "./store";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import type { IncidentSeverity, IncidentStatus } from "../status/types";
 import { soakActive, soakEndedBlocks, soakEndedText } from "./soak";
 
 // Test seam (same pattern as the notifier / postmortem service).
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setReminderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("reminders", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "reminders");
 }
 
 /** Nudges per quiet spell before we stop; each gap doubles (1x, 2x, 4x, 8x threshold). #267 */

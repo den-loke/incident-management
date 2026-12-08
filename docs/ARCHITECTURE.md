@@ -297,7 +297,8 @@ test, not the backbone.
 | MCP agent tokens | Managed on the web **MCP agents** page. Only Engineering team members can create or revoke them. Individual credentials are SHA-256 hashed in D1, shown only on creation, and immediately revocable. A token only works while its creator is still on the Engineering team. `POST /mcp` is disabled until a token exists. Replaces the old shared `MCP_TOKEN` secret. | ✅ managed in app |
 | `DEPLOYMENT_ENV` | Deployment marker var: `test` or `production` (set per env in `wrangler.jsonc`). Only exact `test` permits the practice API and time compression; unset = both disabled | ✅ var |
 | `PRACTICE_API_TOKEN` | Bearer token for the practice API at `/api/practice/*`. Set as a secret on the **test** env only, never production; unset = practice API disabled | ⬜ test env only |
-| `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod | ⬜ (E2E only) |
+| `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod. Sign-in only (stub session). | ⬜ (E2E only) |
+| `FAKE_INTEGRATIONS` | `1` runs Slack/OpenAI as in-process fakes (local no-Slack dev, test runner); `0` forces real. Unset follows `AUTH_MODE=bypass`. Ignored when `DEPLOYMENT_ENV=production`. Decided in `src/clients/deps.ts`, the only place a real Slack client is built. | ⬜ (dev only) |
 | `TIME_SCALE` | Test-only response-timer divisor, default 1; configured as `60` in `env.test` only | ⬜ (test only) |
 
 **Test time compression:** `src/timeScale.ts` divides the incident DO update-alarm

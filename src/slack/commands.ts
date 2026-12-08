@@ -23,6 +23,7 @@
 // entry points share one modal and one view_submission handler on
 // /slack/interactivity. See docs/ARCHITECTURE.md §4.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
@@ -37,22 +38,17 @@ import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests
 import { escapeMrkdwn, unescapeSlackText } from "./escape";
 import { isRoutingPath, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import {
   INCIDENT_STATUSES,
   type IncidentStatus,
 } from "../status/types";
 
 // --- Test/bypass seam, mirroring the other Slack-touching services. ---
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setCommandsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("commands", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "commands");
 }
 
 // Slack requires a status the human types; only the three PRE-resolved

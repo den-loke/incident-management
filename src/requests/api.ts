@@ -11,6 +11,7 @@
 // deletes their own request while it's still open. Engineering changes status
 // and can edit or delete anything (moderation).
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import { Body } from "../http/validate";
 import type { Env } from "../env";
 import { getSession } from "../auth/oidc";
@@ -18,8 +19,6 @@ import { recordAudit } from "../audit/log";
 import { resolveNames } from "../slack/directory";
 import { escapeMrkdwn } from "../slack/escape";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import {
   STATUS_LABEL,
   boardUrl,
@@ -35,14 +34,11 @@ import {
   type RequestStatus,
 } from "./service";
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRequestsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("requests", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "requests");
 }
 
 function json(body: unknown, status = 200): Response {

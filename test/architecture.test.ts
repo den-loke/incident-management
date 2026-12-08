@@ -38,4 +38,15 @@ describe("architecture", () => {
       .map(([path]) => path);
     expect(offenders).toEqual([]);
   });
+
+  it("only src/clients/deps.ts builds a real Slack client or decides on fakes", () => {
+    const build = /new WebApiSlackClient\(/;
+    // AUTH_MODE is about sign-in; whether Slack/OpenAI are faked is decided in deps.ts.
+    const authMode = /\.AUTH_MODE\b/;
+    const offenders = Object.entries(sources)
+      .filter(([path]) => path !== "../src/clients/deps.ts")
+      .filter(([path, text]) => build.test(text) || (authMode.test(text) && !path.startsWith("../src/auth/")))
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
 });

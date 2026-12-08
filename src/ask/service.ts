@@ -10,6 +10,7 @@
 // model or callable from here. raise_incident and any future write tools are
 // never reachable through Ask.
 
+import { integrationsFaked } from "../clients/deps";
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
 import { recordAiCall } from "../ai/usage";
@@ -112,7 +113,7 @@ export function __setAskModel(f: ((env: Env) => AskModel) | undefined): void {
 }
 function buildModel(env: Env): AskModel | null {
   if (modelOverride) return modelOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeAskModel();
+  if (integrationsFaked(env)) return new FakeAskModel();
   if (!env.OPENAI_API_KEY) return null;
   return new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env));
 }

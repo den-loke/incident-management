@@ -49,6 +49,9 @@ durability beat features.
   `authed(...)`. Don't add handlers to `src/index.ts`.
 - Web routes read request bodies through `Body` (`src/http/validate.ts`): a
   wrong-typed field is refused with a 400, never dropped or coerced.
+- Slack clients are built only by `src/clients/deps.ts` (`slackClient(env, scope)`),
+  which is also the only code that decides whether integrations are faked.
+  `AUTH_MODE` is about sign-in only.
 
 ## Current state (update as you ship)
 

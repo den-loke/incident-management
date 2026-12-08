@@ -12,13 +12,12 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
+import { setSlackOverride, slackClient } from "../clients/deps";
 import { readRegions, regionsLabel, type RegionId } from "../regions";
 import { readComponentIds } from "../incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { rolesForPath } from "../roles/service";
@@ -46,14 +45,11 @@ import {
 } from "./controls";
 
 // Test/bypass seam mirroring the other services.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setDashboardSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setSlackOverride("dashboard", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClient(env, "dashboard");
 }
 
 const STATUS_LABEL: Record<IncidentStatus, string> = {
