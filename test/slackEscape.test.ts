@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { escapeMrkdwn, neutralizeBroadcasts } from "../src/slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts, unescapeSlackText } from "../src/slack/escape";
 import { dashboardText } from "../src/incidents/dashboard";
 import { confirmResolveBlocks } from "../src/incidents/jointResolve";
 
@@ -68,5 +68,16 @@ describe("incident channel posts", () => {
     expect(res.ok).toBe(true);
     const everything = JSON.stringify([slack.posted, slack.postedBlocks]);
     expect(everything).not.toMatch(/<!(channel|here|everyone)/);
+  });
+});
+
+describe("unescapeSlackText (#359)", () => {
+  it("decodes Slack's three entities, &amp; last", () => {
+    expect(unescapeSlackText("Ember &amp; Oak")).toBe("Ember & Oak");
+    expect(unescapeSlackText("a &lt;b&gt; c")).toBe("a <b> c");
+    expect(unescapeSlackText("typed &amp;lt; literally")).toBe("typed &lt; literally");
+  });
+  it("round-trips with escapeMrkdwn", () => {
+    for (const t of ["Fish & chips", "<!channel> & co", "a &lt; b"]) expect(unescapeSlackText(escapeMrkdwn(t))).toBe(t);
   });
 });

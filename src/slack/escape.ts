@@ -18,6 +18,16 @@ export function escapeMrkdwn(s: string): string {
 }
 
 /**
+ * Undo Slack's escaping of `&`, `<` and `>` in text it sends us (event and
+ * slash-command text), for a TITLE taken from it (#359). `&amp;` goes last, so
+ * a typed "&lt;" (sent as "&amp;lt;") comes back as "&lt;", not "<". Only for
+ * titles: they are escaped again (escapeMrkdwn) everywhere they reach mrkdwn.
+ */
+export function unescapeSlackText(s: string): string {
+  return s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+/**
  * Attribution for anything an agent (MCP) does in an incident channel, so a
  * change nobody in the channel asked for says who made it (#304).
  */

@@ -135,6 +135,16 @@ describe("/incident declare", () => {
     const rows = await new D1Db(env.DB).all("SELECT id FROM incidents");
     expect(rows.length).toBe(1);
   });
+
+  it("stores a slash-declared title as typed, not with Slack's &amp; escaping (#359)", async () => {
+    await runCommand({
+      text: "declare Fish &amp; chips orders failing",
+      user_id: "U_ALICE",
+      channel_id: "C_GENERAL",
+    });
+    const rows = await new D1Db(env.DB).all<{ name: string }>("SELECT name FROM incidents WHERE name LIKE 'Fish%'");
+    expect(rows.map((r) => r.name)).toEqual(["Fish & chips orders failing"]);
+  });
 });
 
 describe("channel-scoped commands", () => {
