@@ -94,6 +94,21 @@ wrong type is refused with a 400 carrying the route's own error code. It is
 never dropped or coerced to a default. Only the signed webhooks read raw bodies.
 `test/architecture.test.ts` enforces both rules.
 
+### Drills and the outside world
+
+A drill (#317) must never publish, file or page in the real world. Every such
+decision goes through `src/incidents/drillPolicy.ts`:
+- `mayReach(env, kind, "statuspage" | "jira")` decides whether an incident may
+  reach an outside system.
+- `onCallFor(env, incidentId)` gives the drill on-call for a drill and the real
+  rotation otherwise.
+
+Unknown (the row can't be read) is the safe answer: it reaches nothing and names
+nobody. `is_drill = 0` filters in reporting SQL stay where they are, because they
+decide what is shown, not what is sent. `test/architecture.test.ts` checks that
+the real rotation and the Jira/Statuspage clients are only reached through the
+policy.
+
 **Incident numbers and duplicate declares.** A single `IncidentCounter` DO
 (`src/counter.ts`) mints `INC-n`. Human and agent declares (Slack message,
 `/incident declare`, the declare modal, web, MCP) also pass their normalized

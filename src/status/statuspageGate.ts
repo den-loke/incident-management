@@ -19,6 +19,7 @@
 // Anyone may approve: invariant 5 says never hard-require an unclaimed role, so
 // the Support Lead is prompted but isn't the only possible approver.
 
+import { incidentKind, mayReach } from "../incidents/drillPolicy";
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
 import { D1Db } from "./d1";
@@ -90,7 +91,7 @@ export async function proposeStatuspageUpdate(
   if (!inc) return { posted: false, reason: "no_incident" };
   // A drill never reaches the real Statuspage (#317). It may still exercise the
   // prompt against a stand-in, which is what STATUSPAGE_API_BASE points at.
-  if (inc.is_drill === 1 && !env.STATUSPAGE_API_BASE) return { posted: false, reason: "drill" };
+  if (!mayReach(env, inc.is_drill === 1 ? "drill" : "real", "statuspage")) return { posted: false, reason: "drill" };
   const sev = isIncidentSeverity(inc.severity) ? inc.severity : null;
   if (!sev || SEVERITY_RANK[sev] < SEVERITY_RANK[minSeverity(env)]) {
     return { posted: false, reason: "below_threshold" };
@@ -205,9 +206,10 @@ export async function publishStatuspageUpdate(
   where?: { channel: string; ts: string },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!statuspageConfigured(env)) return { ok: false, error: "Statuspage is not configured" };
-  if (!env.STATUSPAGE_API_BASE) {
-    const { isDrillIncident } = await import("../incidents/drills");
-    if (await isDrillIncident(env, incidentId)) return { ok: false, error: "Drills are never published to Statuspage" };
+  // Checked again at publish time: the 👍 may come long after the proposal.
+  const kind = await incidentKind(env, incidentId);
+  if (!mayReach(env, kind, "statuspage")) {
+    return { ok: false, error: kind === "drill" ? "Drills are never published to Statuspage" : "Incident not found" };
   }
   try {
     await buildStatuspageSink(env).appendIncidentUpdate(incidentId, payload.body, payload.status, undefined, `slack:${approvedBy}`);

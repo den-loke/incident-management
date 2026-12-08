@@ -52,6 +52,10 @@ durability beat features.
 - Slack clients are built only by `src/clients/deps.ts` (`slackClient(env, scope)`),
   which is also the only code that decides whether integrations are faked.
   `AUTH_MODE` is about sign-in only.
+- Drill vs real for anything that leaves the incident (Statuspage, Jira, who is
+  on call) is asked of `src/incidents/drillPolicy.ts` (`mayReach`, `onCallFor`).
+  An incident that can't be read counts as neither: it reaches nothing and
+  names nobody.
 
 ## Current state (update as you ship)
 

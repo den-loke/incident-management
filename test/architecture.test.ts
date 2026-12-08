@@ -49,4 +49,22 @@ describe("architecture", () => {
       .map(([path]) => path);
     expect(offenders).toEqual([]);
   });
+
+  it("drill vs real for outside systems and real people is asked of the drill policy", () => {
+    // Reading the real rotation for an incident must go through onCallFor, so a
+    // drill (or an unreadable incident) can never name a real engineer.
+    const rotation = /\b(whoIsOnCall|nextResponder)\(/;
+    const rotationOk = (path: string) => path.startsWith("../src/oncall/") || path === "../src/incidents/drillPolicy.ts";
+    // Anything that builds the Jira or Statuspage client must check mayReach.
+    const outside = /\b(buildIssueTracker|buildStatuspageSink)\(/;
+    const definesOutside = new Set(["../src/clients/jira.ts"]);
+    const offenders = Object.entries(sources)
+      .filter(
+        ([path, text]) =>
+          (rotation.test(text) && !rotationOk(path)) ||
+          (outside.test(text) && !definesOutside.has(path) && !/\bmayReach\(/.test(text)),
+      )
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
 });
