@@ -217,6 +217,51 @@ describe("Incident DO lifecycle", () => {
     expect(await count()).toBe(base + 1);
   });
 
+  it("alarm survives a Slack history error and keeps the loop armed (#346)", async () => {
+    const incidentId = "inc_test_alarm_slack_err";
+    const stub = stubFor(incidentId);
+    const { channelId } = (await (
+      await stub.fetch(command({ cmd: "declare", name: "Slack 429", id: incidentId }))
+    ).json()) as { channelId: string };
+    slack.seedMessage(channelId, "U_ONCALL", "Still digging");
+    const count = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?").bind(incidentId).first<{ n: number }>())!.n;
+    const base = await count();
+
+    vi.spyOn(slack, "history").mockRejectedValueOnce(new Error("slack conversations.history failed: ratelimited"));
+    await runInDurableObject(stub, async (instance, state) => {
+      await state.storage.deleteAlarm();
+      await instance.alarm?.();
+      expect(await state.storage.getAlarm()).not.toBeNull();
+    });
+    expect(await count()).toBe(base);
+
+    // The next tick summarizes as usual.
+    await runInDurableObject(stub, async (instance) => {
+      await instance.alarm?.();
+    });
+    expect(await count()).toBe(base + 1);
+  });
+
+  it("alarm stops for good once the incident row is gone, e.g. a purged drill (#346)", async () => {
+    const incidentId = "inc_test_alarm_purged";
+    const stub = stubFor(incidentId);
+    const { channelId } = (await (
+      await stub.fetch(command({ cmd: "declare", name: "[E2E] purged", id: incidentId }))
+    ).json()) as { channelId: string };
+    slack.seedMessage(channelId, "U_ONCALL", "chatter");
+    await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = ?").bind(incidentId).run();
+    await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(incidentId).run();
+
+    const history = vi.spyOn(slack, "history");
+    await runInDurableObject(stub, async (instance, state) => {
+      await state.storage.deleteAlarm();
+      await instance.alarm?.();
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+    expect(history).not.toHaveBeenCalled();
+  });
+
   it("a message addressed to the bot doesn't set off an auto-summary under the bot's answer", async () => {
     const incidentId = "inc_test_alarm_mention";
     const stub = stubFor(incidentId);

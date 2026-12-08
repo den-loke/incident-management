@@ -510,14 +510,33 @@ export class Incident implements DurableObject {
     }
 
     // D1 is the source of truth: an incident resolved outside this DO stops the loop too.
-    const current = await this.currentStatus(incidentId);
-    if (current === "resolved") {
+    const row = await new D1Db(this.env.DB).get<{ status: IncidentStatus }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    if (!row) {
+      // The incident is gone from D1 (a purged drill): nothing left to update,
+      // so the loop ends here instead of polling an archived channel forever (#346).
+      console.log("alarm: incident row gone, stopping loop", incidentId);
+      return;
+    }
+    if (row.status === "resolved") {
       await this.state.storage.put(KEY.status, "resolved");
       return;
     }
 
     const slack = this.buildSlack();
-    const messages = await slack.history(channelId);
+    let messages: SlackMessage[];
+    try {
+      messages = await slack.history(channelId);
+    } catch (e) {
+      // A Slack error (e.g. `ratelimited`) must not kill the loop: a throwing
+      // alarm is retried a few times, then dropped for good (#346). Skip this
+      // tick and try again on the next one.
+      console.error("alarm: channel history failed", incidentId, e instanceof Error ? e.message : e);
+      await this.rearm();
+      return;
+    }
 
     // Only summarize/post when there is genuinely new activity (not our own
     // posts), but always keep the loop alive so a quiet channel resumes
@@ -568,6 +587,11 @@ export class Incident implements DurableObject {
     }
 
     // Reschedule while the incident remains open.
+    await this.rearm();
+  }
+
+  /** Arm the next tick of the progress-update loop. */
+  private async rearm(): Promise<void> {
     await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
   }
 
