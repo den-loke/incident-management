@@ -19,6 +19,7 @@ import {
   declareIncident,
   postIncidentUpdate,
 } from "./incidents/commands";
+import { isBareDrillTag } from "./incidents/drills";
 import { requestResolve, confirmResolve } from "./incidents/jointResolve";
 import { setSeverity } from "./incidents/severity";
 import { buildDecisionFlow } from "./incidents/decisionFlow";
@@ -758,7 +759,8 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const body = await readJson(request);
       const name = typeof body?.name === "string" ? body.name.trim() : "";
-      if (!name) return json({ error: "name_required" }, 400);
+      // A name that is only a drill tag ("[E2E]") is no name at all (#347).
+      if (!name || isBareDrillTag(name)) return json({ error: "name_required" }, 400);
       // Same limits and strictness as the MCP and practice routes (#312): a
       // bad value is refused, not dropped on the way to a default.
       if (name.length > WEB_NAME_MAX) return tooLong("name", WEB_NAME_MAX);

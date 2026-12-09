@@ -4,7 +4,7 @@ import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "..
 import { __setPracticeSlackClient } from "../src/practice/api";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { isDrillName, markDrill, purgeDrills } from "../src/incidents/drills";
+import { isBareDrillTag, isDrillName, markDrill, purgeDrills } from "../src/incidents/drills";
 import { declareIncident } from "../src/incidents/commands";
 import { buildReport } from "../src/reporting/service";
 import { buildInsights } from "../src/reporting/insights";
@@ -45,6 +45,11 @@ afterEach(() => {
 afterAll(async () => cleanup([REAL, DRILL, ...declared]));
 
 describe("drill tagging", () => {
+  it("treats a title that is only drill tags as no title (#347)", () => {
+    for (const t of ["[E2E]", " [DRILL] ", "[drill][test]", "[E2E] [DRILL]"]) expect(isBareDrillTag(t)).toBe(true);
+    for (const t of ["[E2E] checkout down", "Real outage", "", "[DRILL]x"]) expect(isBareDrillTag(t)).toBe(false);
+  });
+
   it("recognises [E2E] and [DRILL] prefixes only", () => {
     expect(isDrillName("[E2E] checkout down")).toBe(true);
     expect(isDrillName("  [drill] db failover")).toBe(true);

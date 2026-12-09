@@ -30,6 +30,7 @@ import { D1Db } from "../status/d1";
 import { isUnreadableSoak, parseSoakNote } from "../incidents/soak";
 import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
+import { isBareDrillTag } from "../incidents/drills";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
@@ -201,7 +202,7 @@ async function handleDrill(
     const { alreadyInIncidentText } = await import("../router");
     return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
   }
-  if (!arg) {
+  if (!arg || isBareDrillTag(arg)) {
     return ephemeral(
       "Usage: `/incident drill <title>` starts a drill. It runs like a real incident but only invites and pages the drill teams, and nothing goes to Statuspage or Jira.",
     );
@@ -223,6 +224,10 @@ async function handleDrill(
   );
   return ephemeral(`Starting drill *${arg}*… I'll spin up its channel now.`);
 }
+
+/** Reply for a slash declare whose title is only a drill tag (#347). */
+const DECLARE_TAG_ONLY =
+  "What's wrong? Add a short title after the tag, for example `/incident declare [DRILL] checkout is returning errors`. Nothing was declared.";
 
 /**
  * `/incident declare` — bare opens the modal; with a title declares immediately
@@ -248,6 +253,8 @@ async function handleDeclare(
     ctx.waitUntil(openDeclareModal(env, payload.trigger_id).catch(() => {}));
     return new Response(null, { status: 200 });
   }
+  // Only a drill tag ("[E2E]", "[DRILL]") is no title at all (#347).
+  if (isBareDrillTag(title)) return ephemeral(DECLARE_TAG_ONLY);
   ctx.waitUntil(
     (async () => {
       const { incidentId, channelId, duplicate } = await declareIncident(env, title, undefined, undefined, undefined, {
