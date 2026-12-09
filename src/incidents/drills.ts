@@ -111,6 +111,7 @@ const CHILD_TABLES = [
   "incident_roles",
   "incident_resolution_requests",
   "incident_suggestions",
+  "incident_suggestion_hints",
   "incident_external_links",
   "incident_channels",
 ] as const;

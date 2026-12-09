@@ -5,8 +5,9 @@
 // records the message via recordSuggestion(). A reaction_added ✅/❌ on that exact
 // (channel, ts) is resolved here and dispatched to the matching action. The
 // prompts posted with buttons (confirm-resolve, post-mortem publish, Statuspage;
-// payload ui = "buttons") ignore reactions; only prompts from before the buttons
-// still take ✅/❌. Reactions
+// payload ui = "buttons") ignore reactions, but tell the reactor privately (once)
+// which button to click; only prompts from before the buttons still take ✅/❌.
+// Reactions
 // on any message NOT tracked in incident_suggestions are ignored — this is
 // deliberately not "pin/act on any message".
 
@@ -117,9 +118,25 @@ export async function applyReaction(
 
   const db = new D1Db(env.DB);
   const sug = await findPending(db, channel, ts);
-  if (!sug) return { result: "ignored", reason: "not_a_suggestion" };
-  // Button prompts (post-mortem publish) ignore stray ✅/❌ reactions.
-  if (isButtonPrompt(sug)) return { result: "ignored", reason: "buttons_only" };
+  if (!sug) {
+    // A button prompt that was already decided (or superseded): say so once,
+    // rather than leaving the reactor thinking their ✅ did something.
+    const done = await db.get<Suggestion>(
+      "SELECT * FROM incident_suggestions WHERE channel = ? AND ts = ? AND status != 'pending'",
+      [channel, ts],
+    );
+    if (done && isButtonPrompt(done)) {
+      await sendReactionHint(env, done, userId, ALREADY_HANDLED_HINT);
+      return { result: "ignored", reason: "already_decided" };
+    }
+    return { result: "ignored", reason: "not_a_suggestion" };
+  }
+  // Button prompts ignore ✅/❌ reactions (#350): nothing is decided, but the
+  // reactor is told, privately and once per prompt, which button to click.
+  if (isButtonPrompt(sug)) {
+    await sendReactionHint(env, sug, userId, buttonHint(sug, userId));
+    return { result: "ignored", reason: "buttons_only" };
+  }
 
   // The requester's own ✅ on a confirm-resolve must not consume the
   // suggestion: confirmResolve would refuse it (two-person rule), and the
@@ -134,6 +151,41 @@ export async function applyReaction(
   }
 
   return decide(env, sug, accept, userId, "reaction");
+}
+
+export const ALREADY_HANDLED_HINT =
+  "That prompt has already been handled, so reactions on it don't do anything.";
+
+/** The private line for someone who reacted ✅/❌ to a button-only prompt. */
+export function buttonHint(sug: Pick<Suggestion, "kind" | "payload">, userId: string): string {
+  switch (sug.kind) {
+    case "confirm_resolve": {
+      const requestedBy = parsePayload(sug.payload)?.requestedBy;
+      if (requestedBy && requestedBy.replace(/^web:/, "") === userId) {
+        return "A different person has to confirm your resolve request. Ask someone to click *Confirm resolve*.";
+      }
+      return "Reactions don't confirm anything. Click *Confirm resolve* (or *Cancel*) on the request.";
+    }
+    case "publish_postmortem":
+      return "Reactions don't publish anything. Click *Publish* (or *Keep as draft*) on the post-mortem prompt.";
+    case "statuspage_update":
+      return "Reactions don't publish anything. Click *Publish to Statuspage* (or *Skip*) on the prompt.";
+  }
+}
+
+/**
+ * Post `text` to `userId` only (chat.postEphemeral), at most once per person per
+ * prompt message. The row is claimed before posting, so toggling a reaction on
+ * and off (or a retried event) sends one hint. Best-effort: a Slack failure is
+ * swallowed and not retried.
+ */
+async function sendReactionHint(env: Env, sug: Suggestion, userId: string, text: string): Promise<void> {
+  const claimed = await env.DB.prepare(
+    "INSERT OR IGNORE INTO incident_suggestion_hints (incident_id, channel, ts, slack_user_id, sent_at) VALUES (?, ?, ?, ?, ?)",
+  ).bind(sug.incident_id, sug.channel, sug.ts, userId, nowIso()).run();
+  if (!claimed.meta.changes) return;
+  const { postReactionHint } = await import("./jointResolve");
+  await postReactionHint(env, sug.channel, userId, text);
 }
 
 /** Claim a pending suggestion for one decision and dispatch it. First wins. */

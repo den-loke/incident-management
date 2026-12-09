@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { recordSuggestion, applyReaction } from "../src/incidents/suggestions";
+import { recordSuggestion, applyReaction, buttonHint, ALREADY_HANDLED_HINT } from "../src/incidents/suggestions";
 import {
   __setIncidentClientOverrides,
   __resetIncidentClientOverrides,
@@ -33,6 +33,7 @@ async function clean() {
   const ids = [INC, ...created];
   for (const id of ids) {
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+    await env.DB.prepare("DELETE FROM incident_suggestion_hints WHERE incident_id = ?").bind(id).run();
     await env.DB.prepare("DELETE FROM incident_resolution_requests WHERE incident_id = ?").bind(id).run();
     await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(id).run();
     await env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id).run();
@@ -175,5 +176,78 @@ describe("emoji accept/reject on suggestions", () => {
       expect(await applyReaction(env as any, channel, sug!.ts, emoji, "U_other")).toEqual({ result: "ignored", reason: "buttons_only" });
     }
     expect(await getResolutionRequest(env as any, incidentId)).not.toBeNull();
+  });
+
+  describe("reaction hints on button-only prompts (#350)", () => {
+    let hints: FakeSlackClient;
+    beforeEach(() => {
+      hints = new FakeSlackClient(false);
+      __setJointResolveSlackClient(() => hints);
+    });
+
+    async function cardFor(name: string) {
+      const { incidentId } = await declareIncident(env as any, name);
+      created.push(incidentId);
+      const channel = await channelOf(incidentId);
+      await requestResolve(env as any, incidentId, channel, "U_requester");
+      const sug = await env.DB.prepare(
+        "SELECT ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'",
+      ).bind(incidentId).first<{ ts: string }>();
+      return { incidentId, channel, ts: sug!.ts };
+    }
+
+    it("tells a would-be confirmer to click the button, once per card, and changes nothing", async () => {
+      const { incidentId, channel, ts } = await cardFor("Hint the confirmer");
+      hints.ephemeral.length = 0;
+      for (const emoji of ["white_check_mark", "white_check_mark", "x"]) {
+        expect(await applyReaction(env as any, channel, ts, emoji, "U_manager")).toEqual({ result: "ignored", reason: "buttons_only" });
+      }
+      expect(hints.ephemeral).toEqual([
+        { channel, user: "U_manager", text: "Reactions don't confirm anything. Click *Confirm resolve* (or *Cancel*) on the request." },
+      ]);
+      expect(await getResolutionRequest(env as any, incidentId)).not.toBeNull();
+      const row = await env.DB.prepare("SELECT status FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve'")
+        .bind(incidentId).first<{ status: string }>();
+      expect(row?.status).toBe("pending");
+    });
+
+    it("tells the requester someone else has to confirm", async () => {
+      const { channel, ts } = await cardFor("Hint the requester");
+      hints.ephemeral.length = 0;
+      await applyReaction(env as any, channel, ts, "white_check_mark", "U_requester");
+      await applyReaction(env as any, channel, ts, "white_check_mark", "U_requester");
+      expect(hints.ephemeral.map((e) => [e.user, e.text])).toEqual([
+        ["U_requester", "A different person has to confirm your resolve request. Ask someone to click *Confirm resolve*."],
+      ]);
+    });
+
+    it("each person gets their own hint", async () => {
+      const { channel, ts } = await cardFor("Hint two people");
+      hints.ephemeral.length = 0;
+      await applyReaction(env as any, channel, ts, "+1", "U_a");
+      await applyReaction(env as any, channel, ts, "+1", "U_b");
+      expect(hints.ephemeral.map((e) => e.user)).toEqual(["U_a", "U_b"]);
+    });
+
+    it("an unrelated emoji sends no hint", async () => {
+      const { channel, ts } = await cardFor("No hint for eyes");
+      hints.ephemeral.length = 0;
+      expect(await applyReaction(env as any, channel, ts, "eyes", "U_a")).toEqual({ result: "ignored", reason: "unknown_emoji" });
+      expect(hints.ephemeral).toEqual([]);
+    });
+
+    it("a decided button prompt says it has already been handled", async () => {
+      await recordSuggestion(env as any, { incidentId: INC, channel: CH, ts: "7777.0001", kind: "publish_postmortem", payload: { ui: "buttons" } });
+      await env.DB.prepare("UPDATE incident_suggestions SET status = 'accepted', decided_by = 'U_x' WHERE channel = ? AND ts = ?")
+        .bind(CH, "7777.0001").run();
+      expect(await applyReaction(env as any, CH, "7777.0001", "white_check_mark", "U_late")).toEqual({ result: "ignored", reason: "already_decided" });
+      expect(hints.ephemeral).toEqual([{ channel: CH, user: "U_late", text: ALREADY_HANDLED_HINT }]);
+    });
+
+    it("names each prompt's own buttons", () => {
+      expect(buttonHint({ kind: "publish_postmortem", payload: null }, "U")).toContain("*Publish* (or *Keep as draft*)");
+      expect(buttonHint({ kind: "statuspage_update", payload: null }, "U")).toContain("*Publish to Statuspage* (or *Skip*)");
+      expect(buttonHint({ kind: "confirm_resolve", payload: '{"requestedBy":"web:U_req","ui":"buttons"}' }, "U_req")).toContain("A different person");
+    });
   });
 });

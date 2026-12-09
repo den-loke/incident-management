@@ -471,8 +471,9 @@ Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
     buttons (confirmer ≠ requester still enforced). Moved off ✅/❌ reactions; cards from
     before the change still take them. *Exists today.*
   - **Post-mortem publish** — auto-draft ready → **Publish** / **Keep as draft** buttons
-    (moved off ✅/❌ reactions: the buttons vanish once decided, stray reactions are
-    ignored; prompts posted before the change still take ✅/❌). **✅ Wired**
+    (moved off ✅/❌ reactions: the buttons vanish once decided, stray reactions
+    decide nothing but get the reactor a private, once-per-prompt hint naming the
+    buttons (#350); prompts posted before the change still take ✅/❌). **✅ Wired**
     (`src/postmortem/suggest.ts`: posted once after resolve; a web publish closes it).
   - **Status-page mirror (≥ severity)** — "post this update to the status page?" →
     **Publish to Statuspage** / **Skip** buttons (moved off 👍/❌; superseded proposals
