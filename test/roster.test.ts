@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { addResponder, updateResponder, removeResponder, reorderResponders, listResponders } from "../src/oncall/roster";
 import { __setDirectoryFetch } from "../src/slack/directory";
 import type { Env } from "../src/env";
+import { __setDeps } from "../src/clients/deps";
 
 const E = env as unknown as Env;
 
@@ -74,8 +75,7 @@ describe("on-call roster management", () => {
   });
 
   it("syncs the roster from the Engineering usergroup, appending missing members", async () => {
-    const { __setUsergroupClient } = await import("../src/teams/service");
-    __setUsergroupClient({ listUsers: async () => ["UROSTER001", "UROSTER002"], setUsers: async () => {} });
+    __setDeps({ usergroups: () => ({ listUsers: async () => ["UROSTER001", "UROSTER002"], setUsers: async () => {} }) });
     __setDirectoryFetch(async () => ({ UROSTER001: "Ada", UROSTER002: "Grace" }));
     // one already present → sync adds only the other
     await addResponder(E, { id: "UROSTER001", name: "Ada" });
@@ -84,7 +84,7 @@ describe("on-call roster management", () => {
     expect(res.added).toEqual(["UROSTER002"]);
     const ids = res.responders.filter((r) => r.id.startsWith("UROSTER")).map((r) => r.id).sort();
     expect(ids).toEqual(["UROSTER001", "UROSTER002"]);
-    __setUsergroupClient(null);
+    __setDeps({ usergroups: undefined });
   });
 
   it("sync reports engineering_group_unconfigured when the group is unset", async () => {

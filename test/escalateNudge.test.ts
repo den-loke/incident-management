@@ -1,14 +1,12 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { routeSlackEvent } from "../src/router";
+import { FakeIntentClassifier } from "../src/incidents/intent";
 import { declareIncident } from "../src/incidents/commands";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { sweepEscalationNudges } from "../src/incidents/escalate";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const MIN = 60_000;
 
@@ -33,11 +31,7 @@ describe("unanswered escalations (#279)", () => {
 
   beforeEach(async () => {
     slack = new FakeSlackClient();
-    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
-    __setRouterSlackClient(() => slack);
-    __setRolesSlackClient(() => slack);
-    __setDashboardSlackClient(() => slack);
-    __setIntentClassifier(() => new FakeIntentClassifier());
+    __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer(), intentClassifier: () => new FakeIntentClassifier() });
     ({ incidentId, channelId } = await declareIncident(env as any, "Escalation nudge"));
     await env.DB.prepare("UPDATE incidents SET severity = 'sev1' WHERE id = ?").bind(incidentId).run();
     await env.DB.prepare("INSERT OR IGNORE INTO oncall_responders (id, name, phone, active, sort_order) VALUES ('U_ONCALL279', 'Olive On-call', NULL, 1, 0)").run();
@@ -46,11 +40,7 @@ describe("unanswered escalations (#279)", () => {
       .run();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRouterSlackClient(undefined);
-    __setRolesSlackClient(undefined);
-    __setDashboardSlackClient(undefined);
-    __setIntentClassifier(undefined);
+    __resetDeps();
     await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(incidentId).run();
     await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_279'").run();
     await env.DB.prepare("DELETE FROM oncall_responders WHERE id = 'U_ONCALL279'").run();

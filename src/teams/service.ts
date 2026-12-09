@@ -15,6 +15,7 @@
 // stakeholders. A readable linked group always wins; the app list is never
 // used to paper over a transient Slack error.
 
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 
@@ -40,7 +41,7 @@ export interface UsergroupClient {
 
 const SLACK_API = "https://slack.com/api";
 
-class WebApiUsergroupClient implements UsergroupClient {
+export class WebApiUsergroupClient implements UsergroupClient {
   constructor(private readonly botToken: string) {}
   // Slack's usergroups.* methods reject a JSON body (→ invalid_arguments); they
   // require application/x-www-form-urlencoded params. (Unlike chat.postMessage,
@@ -69,14 +70,6 @@ class WebApiUsergroupClient implements UsergroupClient {
   }
 }
 
-// Test seam: override the usergroup client (mirrors the other __set*Client seams).
-let clientOverride: UsergroupClient | null = null;
-export function __setUsergroupClient(client: UsergroupClient | null): void {
-  clientOverride = client;
-}
-function clientFor(env: Env): UsergroupClient {
-  return clientOverride ?? new WebApiUsergroupClient(env.SLACK_BOT_TOKEN);
-}
 
 const TEAM_LABELS: Record<TeamKey, string> = {
   engineering: "Engineering",
@@ -125,7 +118,7 @@ export async function resolveTeam(env: Env, key: TeamKey): Promise<Team> {
   const base: Team = { key, label: TEAM_LABELS[key], usergroup_id, members: [], configured: usergroup_id !== null, source: "slack" };
   if (usergroup_id) {
     try {
-      base.members = await clientFor(env).listUsers(usergroup_id);
+      base.members = await deps(env).usergroups.listUsers(usergroup_id);
       return base;
     } catch (e) {
       // best-effort: leave members empty on failure, but surface why in logs.
@@ -211,7 +204,7 @@ export async function setStakeholderMembership(
 ): Promise<StakeholderWriteOutcome> {
   const usergroup = stakeholdersUsergroupId(env);
   if (!usergroup) return "unconfigured";
-  const client = clientFor(env);
+  const client = deps(env).usergroups;
   const current = await client.listUsers(usergroup);
   const has = current.includes(userId);
   if (member === has) return "noop";

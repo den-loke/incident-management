@@ -1,18 +1,14 @@
 /// <reference types="@cloudflare/workers-types" />
-import { integrationsFaked, slackClient } from "./clients/deps";
+import { incidentDeps } from "./clients/deps";
 import type { Env } from "./env";
 import { auditSystem } from "./audit/log";
 import type { SlackClient, SlackMessage } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
 import { OpenAiSummarizer } from "./clients/openai";
 import { recordAiCall } from "./ai/usage";
-import { smartModel } from "./ai/models";
-import { FakeSlackClient } from "./clients/fakeSlack";
-import { FakeSummarizer } from "./clients/fakeOpenai";
 import type { StatusSink } from "./status/sink";
 import type { IncidentStatus } from "./status/types";
 import type { IncidentSeverity, RoutingPath } from "./status/types";
-import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordCurrentSummary } from "./incidents/store";
 import { recordIncidentMessage } from "./incidents/messages";
@@ -24,40 +20,6 @@ import { isDrillName } from "./incidents/drills";
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
 
-/**
- * Local no-Slack dev: when integrations are faked (src/clients/deps.ts) the DO uses process-wide fake
- * Slack/OpenAI clients (singletons, so channel state persists across the DO's
- * requests within the isolate) instead of calling out. The status sink stays
- * REAL so the internal status page is written to the local D1.
- * See docs/ARCHITECTURE.md §4 (local dev) and the scripts/fake-incident harness.
- */
-let devSlack: FakeSlackClient | undefined;
-let devSummarizer: FakeSummarizer | undefined;
-function getDevSlack(): FakeSlackClient {
-  return (devSlack ??= new FakeSlackClient(true));
-}
-function getDevSummarizer(): FakeSummarizer {
-  return (devSummarizer ??= new FakeSummarizer(true));
-}
-
-/**
- * Test-only injection seam. In production this stays empty and the DO builds
- * real clients from env. Tests (which run in the same workerd isolate under
- * vitest-pool-workers) register fakes here before driving the DO, so no live
- * Slack / OpenAI / D1 network is touched. See docs/ARCHITECTURE.md §9.
- */
-export interface IncidentClientOverrides {
-  slack?: (env: Env) => SlackClient;
-  summarizer?: (env: Env) => Summarizer;
-  sink?: (env: Env) => StatusSink;
-}
-let overrides: IncidentClientOverrides = {};
-export function __setIncidentClientOverrides(o: IncidentClientOverrides): void {
-  overrides = o;
-}
-export function __resetIncidentClientOverrides(): void {
-  overrides = {};
-}
 
 /** Persisted DO storage keys. */
 const KEY = {
@@ -121,20 +83,15 @@ export class Incident implements DurableObject {
     protected readonly env: Env,
   ) {}
 
-  // --- injectable seams (overridden in tests via __setIncidentClientOverrides) ---
+  // --- clients: src/clients/deps.ts (tests override them with __setDeps) ---
   protected buildSlack(): SlackClient {
-    if (overrides.slack) return overrides.slack(this.env);
-    if (integrationsFaked(this.env)) return getDevSlack();
-    return slackClient(this.env, "incident");
+    return incidentDeps(this.env).slack;
   }
   protected buildSummarizer(): Summarizer {
-    if (overrides.summarizer) return overrides.summarizer(this.env);
-    if (integrationsFaked(this.env)) return getDevSummarizer();
-    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, smartModel(this.env));
+    return incidentDeps(this.env).summarizer;
   }
   protected buildSink(): StatusSink {
-    if (overrides.sink) return overrides.sink(this.env);
-    return buildStatusSink(new D1Db(this.env.DB), this.env);
+    return incidentDeps(this.env).statusSink;
   }
 
   /** D1 handle for the conversation transcript (migration 0020). */
@@ -499,8 +456,9 @@ export class Incident implements DurableObject {
     const fresh = await this.freshMessages(messages);
     if (fresh.length > 0) {
       // Counted for usage reporting only (#176); never skips a tick.
-      if (!overrides.summarizer && !integrationsFaked(this.env)) await recordAiCall(this.env);
       const summarizer = this.buildSummarizer();
+      // Only a real OpenAI call counts (not a fake or a test override).
+      if (summarizer instanceof OpenAiSummarizer) await recordAiCall(this.env);
       let body: string | null = null;
       try {
         body = await summarizer.summarize(incidentName, messages);

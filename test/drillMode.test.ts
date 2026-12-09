@@ -1,19 +1,18 @@
 import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { declareIncident, __setDeclareSlackClient } from "../src/incidents/commands";
+import { declareIncident } from "../src/incidents/commands";
 import { pageDrillOnCall } from "../src/incidents/drillPage";
-import { __setNotifierSlackClient, __setNotifierTwilioClient } from "../src/oncall/notifier";
 import { sweepEscalations } from "../src/oncall/escalation";
 import { addDrillTeamMember, drillOnCall, removeDrillTeamMember, resolveDrillTeams } from "../src/teams/drill";
 import { proposeStatuspageUpdate } from "../src/status/statuspageGate";
 import { createJiraForIncident } from "../src/incidents/externalLinks";
 import type { TwilioClient } from "../src/clients/twilio";
-import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
+import { handleSlackCommand } from "../src/slack/commands";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import type { Env } from "../src/env";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // Drill mode (#317): a drill only ever involves the drill teams.
 const E = env as unknown as Env;
@@ -59,11 +58,7 @@ beforeEach(async () => {
   slack = new FakeSlackClient();
   sms = [];
   calls = [];
-  __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer(true) });
-  __setDeclareSlackClient(() => slack);
-  __setNotifierSlackClient(() => slack);
-  __setNotifierTwilioClient(() => twilio);
-  __setCommandsSlackClient(() => slack);
+  __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer(true), twilio: () => twilio });
   await clearDrillState();
   await addDrillTeamMember(E, "engineering", ENG_A, "+61411111111");
   await addDrillTeamMember(E, "engineering", ENG_B);
@@ -79,11 +74,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  __resetIncidentClientOverrides();
-  __setDeclareSlackClient(undefined);
-  __setNotifierSlackClient(undefined);
-  __setNotifierTwilioClient(undefined);
-  __setCommandsSlackClient(undefined);
+  __resetDeps();
 });
 
 afterAll(async () => {

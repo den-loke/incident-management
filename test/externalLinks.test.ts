@@ -7,7 +7,8 @@ import {
   listIncidentLinks,
   isJiraKey,
 } from "../src/incidents/externalLinks";
-import { __setIssueTracker, FakeIssueTracker } from "../src/clients/jira";
+import { FakeIssueTracker } from "../src/clients/jira";
+import { __setDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -26,7 +27,7 @@ describe("incident external links (Jira)", () => {
     for (const t of ["incident_external_links", "incidents"]) await env.DB.prepare(`DELETE FROM ${t}`).run();
   });
   afterEach(async () => {
-    __setIssueTracker(undefined);
+    __setDeps({ issueTracker: undefined });
     for (const t of ["incident_external_links", "incidents"]) await env.DB.prepare(`DELETE FROM ${t}`).run();
   });
 
@@ -39,7 +40,7 @@ describe("incident external links (Jira)", () => {
   });
 
   it("createJiraForIncident creates an issue + stores the link", async () => {
-    __setIssueTracker(() => new FakeIssueTracker());
+    __setDeps({ issueTracker: () => new FakeIssueTracker() });
     await seedIncident("INC-1");
     const out = await createJiraForIncident(env as any, "INC-1", "web:U1");
     expect(out.result).toBe("created");
@@ -50,13 +51,13 @@ describe("incident external links (Jira)", () => {
   });
 
   it("createJiraForIncident is unconfigured when Jira env is unset", async () => {
-    __setIssueTracker(() => null);
+    __setDeps({ issueTracker: () => null });
     await seedIncident("INC-2");
     expect((await createJiraForIncident(env as any, "INC-2", "web:U1")).result).toBe("unconfigured");
   });
 
   it("createJiraForIncident returns not_found for an unknown incident", async () => {
-    __setIssueTracker(() => new FakeIssueTracker());
+    __setDeps({ issueTracker: () => new FakeIssueTracker() });
     expect((await createJiraForIncident(env as any, "INC-nope", "web:U1")).result).toBe("not_found");
   });
 
@@ -96,7 +97,7 @@ describe("incident external links (Jira)", () => {
   });
 
   it("POST /api/incidents/:id/jira 409s when Jira is unconfigured", async () => {
-    __setIssueTracker(() => null);
+    __setDeps({ issueTracker: () => null });
     await seedIncident("INC-6");
     const c = await cookie();
     const res = await SELF.fetch("https://x/api/incidents/INC-6/jira", {

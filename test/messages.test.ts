@@ -1,13 +1,10 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  __resetIncidentClientOverrides,
-  __setIncidentClientOverrides,
-} from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
 import { recordIncidentMessage, listIncidentMessages } from "../src/incidents/messages";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 function command(body: unknown): Request {
   return new Request("https://do/command", {
@@ -27,11 +24,11 @@ async function wipe() {
 
 describe("incident conversation transcript", () => {
   beforeEach(async () => {
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(), summarizer: () => new FakeSummarizer() });
+    __setDeps({ slack: () => new FakeSlackClient(), summarizer: () => new FakeSummarizer() });
     await wipe();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
+    __resetDeps();
     await wipe();
   });
 

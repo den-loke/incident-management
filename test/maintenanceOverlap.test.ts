@@ -5,17 +5,14 @@ import {
   loadIncidentMaintenance,
   type MaintenanceWindowRow,
 } from "../src/maintenance/overlap";
-import { dashboardBlocks, maintenanceLines, __setDashboardSlackClient } from "../src/incidents/dashboard";
+import { dashboardBlocks, maintenanceLines } from "../src/incidents/dashboard";
 import { buildIncidentContext, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
-import { generatePostmortemDraft, __setPostmortemSummarizer } from "../src/postmortem/service";
+import { generatePostmortemDraft } from "../src/postmortem/service";
 import { loadIncidentView } from "../src/ui/statusPage";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setControlsSlackClient } from "../src/incidents/controls";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const NOW = new Date("2026-12-04T12:00:00.000Z");
 const at = (mins: number) => new Date(NOW.getTime() + mins * 60_000).toISOString();
@@ -122,20 +119,10 @@ describe("maintenance context end to end (#286)", () => {
   beforeEach(() => {
     fake = new FakeSlackClient(false);
     summarizer = new FakeSummarizer();
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => summarizer });
-    __setDashboardSlackClient(() => fake);
-    __setRolesSlackClient(() => fake);
-    __setControlsSlackClient(() => fake);
-    __setStakeholderSlackClient(() => fake);
-    __setPostmortemSummarizer(() => summarizer);
+    __setDeps({ slack: () => fake, summarizer: () => summarizer });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setDashboardSlackClient(undefined);
-    __setRolesSlackClient(undefined);
-    __setControlsSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
-    __setPostmortemSummarizer(undefined);
+    __resetDeps();
     await env.DB.prepare("DELETE FROM maintenance_windows WHERE id LIKE 'mw_286_%'").run();
     for (const id of created.splice(0)) {
       await env.DB.prepare(

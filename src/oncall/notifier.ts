@@ -5,41 +5,12 @@
 // HOW they're reached. Slack is always on; Twilio (SMS/voice) is added in slice 4
 // behind this same interface, config-gated so it never breaks the Slack path.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
-import type { SlackClient } from "../clients/slack";
-import type { TwilioClient } from "../clients/twilio";
-import { RestTwilioClient } from "../clients/twilio";
 import { alertDescription, type AlertRow } from "./alerts";
 import type { Responder } from "./rotation";
 import { escapeMrkdwn } from "../slack/escape";
 
-// Test seam (same pattern as the other on-call/Slack modules).
-export function __setNotifierSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("notifier", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "notifier");
-}
-
-// Twilio test seam. Distinct from the "is Twilio configured" check below: an
-// override forces the Twilio path on in tests even without real env credentials.
-let twilioOverride: ((env: Env) => TwilioClient) | undefined;
-export function __setNotifierTwilioClient(f: ((env: Env) => TwilioClient) | undefined): void {
-  twilioOverride = f;
-}
-/**
- * Build a Twilio client, or null when Twilio is not configured. Mirrors the
- * StatuspageSink gating: unset ONCALL_TWILIO_* → null → Slack-only, no error.
- * A test override always wins (so tests exercise the path without real creds).
- */
-function buildTwilio(env: Env): TwilioClient | null {
-  if (twilioOverride) return twilioOverride(env);
-  if (env.ONCALL_TWILIO_ACCOUNT_SID && env.ONCALL_TWILIO_AUTH_TOKEN && env.ONCALL_TWILIO_FROM) {
-    return new RestTwilioClient(env.ONCALL_TWILIO_ACCOUNT_SID, env.ONCALL_TWILIO_AUTH_TOKEN);
-  }
-  return null;
-}
 
 export const ACK_ACTION_PREFIX = "oncall_ack:";
 export const CREATE_INCIDENT_ACTION_PREFIX = "oncall_create_incident:";
@@ -162,7 +133,7 @@ export async function pageViaSlack(
   level: number,
   target: Responder | null,
 ): Promise<PageResult> {
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   const mention =
     level >= 2 ? "<!channel>" : target ? `<@${target.id}>` : "";
   // The on-call manager is a real person: never copied on a drill page (#317).
@@ -226,7 +197,8 @@ export async function pageViaTwilio(
   level: number,
   target: Responder | null,
 ): Promise<PageResult[]> {
-  const twilio = buildTwilio(env);
+  // null when ONCALL_TWILIO_* is unset: Slack-only, no error.
+  const twilio = deps(env).twilio;
   if (!twilio) return []; // unconfigured → Slack-only
   if (!target || !target.phone) return []; // no specific person / no number
   const from = env.ONCALL_TWILIO_FROM;
@@ -280,7 +252,7 @@ export async function pageAlert(
 export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void> {
   const channel = env.ONCALL_FALLBACK_CHANNEL;
   if (!channel) return; // nowhere to post; no-op (never errors).
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
   const blocks = [
     {
@@ -323,7 +295,7 @@ export async function notifyPromotion(
   incidentChannel: string,
   incidentId: string,
 ): Promise<void> {
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const dash = base ? ` (<${base}/incidents/${incidentId}|dashboard>)` : "";
   try {
@@ -413,7 +385,7 @@ async function rewriteAlertMessages(env: Env, alertId: string, text: string, blo
     return;
   }
   if (rows.length === 0) return;
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   for (const r of rows) {
     try {
       await slack.updateMessage(r.channel, r.ts, text, blocks);
@@ -526,7 +498,7 @@ export async function refreshAlertMessages(
 /** One plain line into an incident channel about its originating alert. Best-effort. */
 export async function notifyIncidentOfAlert(env: Env, channel: string, text: string): Promise<void> {
   try {
-    await buildSlack(env).postMessage(channel, text);
+    await deps(env).slack.postMessage(channel, text);
   } catch {
     /* non-fatal */
   }
@@ -535,7 +507,7 @@ export async function notifyIncidentOfAlert(env: Env, channel: string, text: str
 /** Ephemeral reply to a late Create incident click on an alert that already recovered. */
 export async function explainRecoveredAlert(env: Env, channel: string, user: string): Promise<void> {
   try {
-    await buildSlack(env).postEphemeral(
+    await deps(env).slack.postEphemeral(
       channel,
       user,
       "This alert already recovered. Declare an incident if it's still a problem.",
@@ -548,7 +520,7 @@ export async function explainRecoveredAlert(env: Env, channel: string, user: str
 /** Ephemeral one-liner to whoever clicked a button on an alert page. Best-effort. */
 export async function tellAlertClicker(env: Env, channel: string, user: string, text: string): Promise<void> {
   try {
-    await buildSlack(env).postEphemeral(channel, user, text);
+    await deps(env).slack.postEphemeral(channel, user, text);
   } catch {
     /* non-fatal */
   }
@@ -589,7 +561,7 @@ export async function postAttachPicker(
     },
   ];
   try {
-    await buildSlack(env).postEphemeralBlocks(channel, user, "Pick the open incident to add this alert to.", blocks);
+    await deps(env).slack.postEphemeralBlocks(channel, user, "Pick the open incident to add this alert to.", blocks);
   } catch {
     /* non-fatal */
   }

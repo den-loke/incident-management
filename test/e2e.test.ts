@@ -19,13 +19,10 @@ import {
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent } from "../src/router";
-import {
-  __resetIncidentClientOverrides,
-  __setIncidentClientOverrides,
-} from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { TimelineRecorder } from "./timelineRecorder";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SIGNING_SECRET = "e2e-signing-secret"; // matches vitest.config.ts binding
 const TEAM_ID = "T_E2E";
@@ -37,13 +34,13 @@ let summarizer: FakeSummarizer;
 beforeEach(() => {
   slack = new FakeSlackClient();
   summarizer = new FakeSummarizer();
-  __setIncidentClientOverrides({
+  __setDeps({
     slack: () => slack,
     summarizer: () => summarizer,
     // sink defaults to the real InternalStatusSink over the test D1.
   });
 });
-afterEach(() => __resetIncidentClientOverrides());
+afterEach(() => __resetDeps());
 
 async function sign(rawBody: string, timestamp: string): Promise<string> {
   const key = await crypto.subtle.importKey(

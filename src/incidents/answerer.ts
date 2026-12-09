@@ -12,10 +12,9 @@
 // help string. Injectable like the Summarizer/Classifier so tests are offline
 // and deterministic.
 
-import { aiFaked } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
-import { recordAiCall } from "../ai/usage";
-import { fastModel, noReasoning } from "../ai/models";
+import { noReasoning } from "../ai/models";
 import { D1Db } from "../status/d1";
 import { getIncidentDetail } from "./read";
 import { RoleStore } from "../roles/store";
@@ -387,16 +386,6 @@ export class FakeIncidentAnswerer implements IncidentAnswerer {
   }
 }
 
-// --- Injection seam (mirrors the classifier seam in intent.ts). ---
-let answererOverride: ((env: Env) => IncidentAnswerer) | undefined;
-export function __setIncidentAnswerer(f: ((env: Env) => IncidentAnswerer) | undefined): void {
-  answererOverride = f;
-}
-export function buildIncidentAnswerer(env: Env): IncidentAnswerer {
-  if (answererOverride) return answererOverride(env);
-  if (aiFaked(env)) return new FakeIncidentAnswerer();
-  return new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
-}
 
 /**
  * Answer an @-mention question in a mapped incident channel. Returns the reply
@@ -431,5 +420,5 @@ export async function answerMention(
       };
     }
   }
-  return buildIncidentAnswerer(env).answer(question, ctx);
+  return deps(env).incidentAnswerer.answer(question, ctx);
 }

@@ -3,11 +3,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { D1Db } from "../src/status/d1";
 import { resolveIncident } from "../src/incidents/commands";
 import { createAgentToken, revokeAgentToken } from "../src/mcp/agentTokens";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { __setUsergroupClient } from "../src/teams/service";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // Unique ids for this file (shared D1, isolatedStorage:false).
 const CREATOR = "U_MCPLIVE_CREATOR";
@@ -17,7 +15,7 @@ let slack: FakeSlackClient;
 const raised: string[] = [];
 
 function engineeringMember() {
-  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+  __setDeps({ usergroups: () => ({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} }) });
 }
 
 type ToolResult = { isError: boolean; content: { text: string }[] };
@@ -73,16 +71,16 @@ beforeAll(async () => {
 beforeEach(() => {
   engineeringMember();
   slack = new FakeSlackClient(true);
-  __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer(true) });
+  __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer(true) });
 });
 afterEach(() => {
-  __resetIncidentClientOverrides();
-  __setDashboardSlackClient(undefined);
+  __resetDeps();
 });
 afterAll(async () => {
-  __setUsergroupClient(null);
+  __setDeps({ usergroups: undefined });
   for (const id of raised) {
-    for (const t of ["incident_updates", "incident_channels", "incident_messages"]) {
+    await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(id).run();
+    for (const t of ["incident_resolution_requests", "postmortems", "incident_suggestions", "incident_updates", "incident_channels", "incident_messages"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
     }
     await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
@@ -205,7 +203,7 @@ describe("MCP live-response tools", () => {
     raised.push(id);
     const cmp = (await env.DB.prepare("SELECT id, name FROM components ORDER BY name LIMIT 1").first<{ id: string; name: string }>())!;
     // Change notices go out through the dashboard's Slack client.
-    __setDashboardSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const label = `:robot_face: _${AGENT} (agent)_`;
     const lastUpdate = async () =>
       (await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY rowid DESC").bind(id)
@@ -315,10 +313,10 @@ describe("MCP live-response tools", () => {
         token = created.token;
       }
       if (mode === "offboarded") {
-        __setUsergroupClient({ listUsers: async () => [], setUsers: async () => {} });
+        __setDeps({ usergroups: () => ({ listUsers: async () => [], setUsers: async () => {} }) });
       }
       if (mode === "membership-unavailable") {
-        __setUsergroupClient({ listUsers: async () => { throw new Error("Slack unavailable"); }, setUsers: async () => {} });
+        __setDeps({ usergroups: () => ({ listUsers: async () => { throw new Error("Slack unavailable"); }, setUsers: async () => {} }) });
       }
       for (const { name, args } of mutations) {
         expect((await request(name, { incident_id: id, ...args }, token)).status).toBe(401);

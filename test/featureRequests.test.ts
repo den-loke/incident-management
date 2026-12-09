@@ -4,10 +4,9 @@
 import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import { __setUsergroupClient } from "../src/teams/service";
-import { __setRequestsSlackClient } from "../src/requests/api";
-import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
+import { handleSlackCommand } from "../src/slack/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -51,14 +50,13 @@ async function clean() {
 beforeEach(async () => {
   await clean();
   fake = new FakeSlackClient();
-  __setRequestsSlackClient(() => fake);
-  __setCommandsSlackClient(() => fake);
-  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [ENG] : []), setUsers: async () => {} });
+  __setDeps({
+    slack: () => fake,
+    usergroups: () => ({ listUsers: async (id) => (id === "S_ENG_E2E" ? [ENG] : []), setUsers: async () => {} }),
+  });
 });
 afterEach(() => {
-  __setRequestsSlackClient(undefined);
-  __setCommandsSlackClient(undefined);
-  __setUsergroupClient(null);
+  __resetDeps();
 });
 afterAll(async () => {
   await clean();

@@ -2,8 +2,9 @@ import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
 import { PostmortemStore } from "../src/postmortem/store";
-import { exportActionItemsToJira, __setIssueTracker } from "../src/postmortem/jiraExport";
+import { exportActionItemsToJira } from "../src/postmortem/jiraExport";
 import { FakeIssueTracker, type IssueTracker } from "../src/clients/jira";
+import { __setDeps } from "../src/clients/deps";
 
 const INC = "inc_jira";
 
@@ -24,7 +25,7 @@ async function seedResolvedWithPostmortem() {
 
 describe("Jira export", () => {
   afterEach(async () => {
-    __setIssueTracker(undefined);
+    __setDeps({ issueTracker: undefined });
     await env.DB.prepare(
       "DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)",
     ).bind(INC).run();
@@ -33,7 +34,7 @@ describe("Jira export", () => {
   });
 
   it("is a no-op (not an error) when Jira is unconfigured", async () => {
-    __setIssueTracker(() => null);
+    __setDeps({ issueTracker: () => null });
     await seedResolvedWithPostmortem();
     const res = await exportActionItemsToJira(env as any, INC);
     expect(res).toEqual({ configured: false, exported: 0 });
@@ -43,7 +44,7 @@ describe("Jira export", () => {
 
   it("creates an issue per action item and persists the key", async () => {
     const fake = new FakeIssueTracker();
-    __setIssueTracker(() => fake);
+    __setDeps({ issueTracker: () => fake });
     await seedResolvedWithPostmortem();
 
     const res = await exportActionItemsToJira(env as any, INC);
@@ -57,7 +58,7 @@ describe("Jira export", () => {
 
   it("is idempotent — a second run exports nothing new", async () => {
     const fake = new FakeIssueTracker();
-    __setIssueTracker(() => fake);
+    __setDeps({ issueTracker: () => fake });
     await seedResolvedWithPostmortem();
 
     await exportActionItemsToJira(env as any, INC);
@@ -75,7 +76,7 @@ describe("Jira export", () => {
         return { key: `INC-${n}`, url: `https://jira.example/browse/INC-${n}` };
       },
     };
-    __setIssueTracker(() => flaky);
+    __setDeps({ issueTracker: () => flaky });
     await seedResolvedWithPostmortem();
 
     const res = await exportActionItemsToJira(env as any, INC);

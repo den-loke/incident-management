@@ -3,31 +3,15 @@
 // summarizer for a structured draft, and persists it via PostmortemStore.
 // Shared by the resolve auto-draft hook and the "regenerate" API route.
 
-import { integrationsFaked } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
 import { PostmortemStore } from "./store";
 import type { PostmortemDraft, PostmortemWithItems } from "./types";
-import type { Summarizer, TimelineEntry } from "../clients/openai";
-import { OpenAiSummarizer } from "../clients/openai";
-import { smartModel } from "../ai/models";
-import { FakeSummarizer } from "../clients/fakeOpenai";
+import type { TimelineEntry } from "../clients/openai";
 import { listIncidentMessages } from "../incidents/messages";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
-
-// Test seam mirroring the DO's: tests register a fake summarizer here so the
-// service never calls OpenAI. Bypass mode also uses a fake.
-let summarizerOverride: ((env: Env) => Summarizer) | undefined;
-export function __setPostmortemSummarizer(f: ((env: Env) => Summarizer) | undefined): void {
-  summarizerOverride = f;
-}
-
-export function buildPostmortemSummarizer(env: Env): Summarizer {
-  if (summarizerOverride) return summarizerOverride(env);
-  if (integrationsFaked(env)) return new FakeSummarizer();
-  return new OpenAiSummarizer(env.OPENAI_API_KEY, smartModel(env));
-}
 
 /**
  * (Re)generate the post-mortem draft for an incident from its timeline.
@@ -82,7 +66,7 @@ export async function generatePostmortemDraft(
     })),
   ].sort((a, b) => a.created_at.localeCompare(b.created_at));
 
-  const fields = await buildPostmortemSummarizer(env).draftPostmortem(
+  const fields = await deps(env).summarizer.draftPostmortem(
     incident.name,
     timeline,
   );

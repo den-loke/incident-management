@@ -6,12 +6,13 @@
 // See ROADMAP → "Jira/Zendesk create-from-incident + link-existing".
 //
 // Distinct from postmortem/jiraExport.ts, which exports ACTION ITEMS on publish.
-// This links the INCIDENT itself. Both share the JIRA_* config via buildIssueTracker.
+// This links the INCIDENT itself. Both use deps(env).issueTracker (the JIRA_* config).
 
 import { mayReach } from "./drillPolicy";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
-import { buildIssueTracker, jiraBrowseUrl } from "../clients/jira";
+import { jiraBrowseUrl } from "../clients/jira";
+import { deps } from "../clients/deps";
 import type { Incident } from "../status/types";
 
 export type LinkProvider = "jira";
@@ -60,7 +61,7 @@ export async function createJiraForIncident(
   // Drills never create Jira issues (#317).
   if (!mayReach(env, (incident as { is_drill?: number | null }).is_drill === 1 ? "drill" : "real", "jira")) return { result: "drill" };
 
-  const tracker = buildIssueTracker(env);
+  const tracker = deps(env).issueTracker;
   if (!tracker) return { result: "unconfigured" };
 
   const summary = `[${incident.id}] ${incident.name}`;

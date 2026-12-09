@@ -11,38 +11,20 @@ import {
 import { setSeverity } from "../src/incidents/severity";
 import { claimRole } from "../src/roles/service";
 import {
-  __setDashboardSlackClient,
   dashboardBlocks,
   topicText,
   TOPIC_MAX,
   type DashboardState,
 } from "../src/incidents/dashboard";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setControlsSlackClient } from "../src/incidents/controls";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 function wire(fake: FakeSlackClient) {
-  __setDashboardSlackClient(() => fake);
-  __setControlsSlackClient(() => fake);
-  __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-  __setRolesSlackClient(() => fake);
-  __setStakeholderSlackClient(() => fake);
-  __setJointResolveSlackClient(() => fake);
+  __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
 }
 function unwire() {
-  __setDashboardSlackClient(undefined);
-  __setControlsSlackClient(undefined);
-  __resetIncidentClientOverrides();
-  __setRolesSlackClient(undefined);
-  __setStakeholderSlackClient(undefined);
-  __setJointResolveSlackClient(undefined);
+  __resetDeps();
 }
 
 async function dashTs(incidentId: string): Promise<string | null> {
@@ -63,6 +45,10 @@ describe("sticky incident dashboard", () => {
     unwire();
     for (const t of [
       "incident_resolution_requests",
+      "postmortem_action_items",
+      "postmortems",
+      "incident_suggestions",
+      "incident_messages",
       "incident_updates",
       "incident_roles",
       "incidents",
@@ -281,7 +267,8 @@ describe("channel topic: live status in the channel header", () => {
     unwire();
     // Only this block's incidents (all titled "Topic: …").
     const ids = "SELECT id FROM incidents WHERE name LIKE 'Topic: %'";
-    for (const t of ["incident_resolution_requests", "incident_updates", "incident_roles", "incident_channels"]) {
+    await env.DB.prepare(`DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id IN (${ids}))`).run();
+    for (const t of ["incident_resolution_requests", "postmortems", "incident_suggestions", "incident_messages", "incident_updates", "incident_roles", "incident_channels"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id IN (${ids})`).run();
     }
     await env.DB.prepare(`DELETE FROM incidents WHERE id IN (${ids})`).run();

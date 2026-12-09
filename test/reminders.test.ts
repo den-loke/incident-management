@@ -1,8 +1,9 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sweepStakeholderReminders, thresholdLabel, elapsedLabel, resolveNudgeTarget, __setReminderSlackClient } from "../src/incidents/reminders";
+import { sweepStakeholderReminders, thresholdLabel, elapsedLabel, resolveNudgeTarget } from "../src/incidents/reminders";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import type { Env } from "../src/env";
+import { __setDeps } from "../src/clients/deps";
 
 function iso(minsAgo: number, from = Date.now()): string {
   return new Date(from - minsAgo * 60_000).toISOString();
@@ -65,11 +66,11 @@ describe("stakeholder-waiting reminders", () => {
   };
   beforeEach(async () => {
     fake = new FakeSlackClient(false);
-    __setReminderSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     await wipe();
   });
   afterEach(async () => {
-    __setReminderSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await wipe();
   });
 

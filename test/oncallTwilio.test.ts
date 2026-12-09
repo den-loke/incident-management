@@ -2,13 +2,10 @@ import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
 import { escalateNew, sweepEscalations } from "../src/oncall/escalation";
-import {
-  __setNotifierSlackClient,
-  __setNotifierTwilioClient,
-} from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeTwilioClient } from "../src/clients/twilio";
 import { verifyTwilioSignature } from "../src/oncall/twilioVerify";
+import { __setDeps } from "../src/clients/deps";
 
 // Scoped, unique to this file so cleanup only touches its own rows.
 const KEY = "test_twilio_alert";
@@ -77,14 +74,13 @@ describe("on-call Twilio notifier (slice 4)", () => {
     (env as any).ONCALL_MANAGER = "U_manager";
     (env as any).ONCALL_TWILIO_FROM = TWILIO_FROM;
     (env as any).ONCALL_TWILIO_AUTH_TOKEN = TWILIO_TOKEN;
-    __setNotifierSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false) });
     fakeTwilio = new FakeTwilioClient(false);
-    __setNotifierTwilioClient(() => fakeTwilio);
+    __setDeps({ twilio: () => fakeTwilio });
   });
 
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
-    __setNotifierTwilioClient(undefined);
+    __setDeps({ slack: undefined, twilio: undefined });
     delete (env as any).ONCALL_TWILIO_FROM;
     delete (env as any).ONCALL_TWILIO_AUTH_TOKEN;
     delete (env as any).ONCALL_CHANNEL_POLICY;
@@ -92,7 +88,7 @@ describe("on-call Twilio notifier (slice 4)", () => {
   });
 
   it("no-ops (Slack-only) when Twilio is unconfigured", async () => {
-    __setNotifierTwilioClient(undefined); // force the real gate
+    __setDeps({ twilio: undefined }); // force the real gate
     delete (env as any).ONCALL_TWILIO_FROM;
     const alert = await newAlert();
     await escalateNew(env as any, alert);
@@ -163,14 +159,13 @@ describe("Twilio inbound ack webhooks", () => {
     (env as any).ONCALL_ACK_TIMEOUT_MIN = "10";
     (env as any).ONCALL_TWILIO_FROM = TWILIO_FROM;
     (env as any).ONCALL_TWILIO_AUTH_TOKEN = TWILIO_TOKEN;
-    __setNotifierSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false) });
     fakeTwilio = new FakeTwilioClient(false);
-    __setNotifierTwilioClient(() => fakeTwilio);
+    __setDeps({ twilio: () => fakeTwilio });
   });
 
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
-    __setNotifierTwilioClient(undefined);
+    __setDeps({ slack: undefined, twilio: undefined });
     delete (env as any).ONCALL_TWILIO_FROM;
     delete (env as any).ONCALL_TWILIO_AUTH_TOKEN;
     await clean();

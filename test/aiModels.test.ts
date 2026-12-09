@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildPostmortemSummarizer } from "../src/postmortem/service";
-import { buildIntentClassifier } from "../src/incidents/intent";
+import { deps } from "../src/clients/deps";
 import { fastModel, noReasoning, smartModel } from "../src/ai/models";
 
 describe("model selection", () => {
@@ -37,13 +36,13 @@ describe("model wiring at call sites", () => {
 
   it("post-mortem drafts use OPENAI_MODEL_SMART", async () => {
     const sent = captureModel("{}");
-    await buildPostmortemSummarizer(env).draftPostmortem("I", []);
+    await deps(env).summarizer.draftPostmortem("I", []);
     expect(sent).toEqual(["smart-model"]);
   });
 
   it("the Slack intent classifier uses OPENAI_MODEL_FAST", async () => {
     const sent = captureModel(JSON.stringify({ action: "unknown" }));
-    await buildIntentClassifier({ ...env, DB: { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) } }).classify("<@UBOT> hi");
+    await deps({ ...env, DB: { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) } }).intentClassifier.classify("<@UBOT> hi");
     expect(sent).toEqual(["fast-model"]);
   });
 });

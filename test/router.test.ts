@@ -1,32 +1,19 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent } from "../src/router";
 import {
-  __resetIncidentClientOverrides,
-  __setIncidentClientOverrides,
-} from "../src/incident";
-import {
-  __setJointResolveSlackClient,
   confirmResolve,
   getResolutionRequest,
 } from "../src/incidents/jointResolve";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
-import { __setDeclareSlackClient } from "../src/incidents/commands";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 let slack: FakeSlackClient;
 
 beforeEach(() => {
   slack = new FakeSlackClient();
-  __setIncidentClientOverrides({
-    slack: () => slack,
-    summarizer: () => new FakeSummarizer(),
-  });
-  __setJointResolveSlackClient(() => slack);
-  __setStakeholderSlackClient(() => slack);
-  __setDeclareSlackClient(() => slack);
-  __setRouterSlackClient(() => slack);
+  __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
 });
 afterEach(async () => {
   // Clear child rows so later files can delete their own incidents (FKs).
@@ -34,11 +21,7 @@ afterEach(async () => {
   for (const t of ["incident_resolution_requests", "incident_roles", "incident_messages", "incident_suggestions"]) {
     await env.DB.prepare(`DELETE FROM ${t}`).run();
   }
-  __resetIncidentClientOverrides();
-  __setJointResolveSlackClient(undefined);
-  __setStakeholderSlackClient(undefined);
-  __setDeclareSlackClient(undefined);
-  __setRouterSlackClient(undefined);
+  __resetDeps();
 });
 
 /** Click the "Request resolve" button on the plain-"resolve" prompt (#200). */
@@ -216,10 +199,12 @@ describe("routeSlackEvent", () => {
     expect(pending?.note).toContain("root cause was a bad deploy");
 
     // A DIFFERENT person confirms -> actually resolves (final note posted).
+    const before = slack.posted.length;
     const outcome = await confirmResolve(env, declared.incidentId!, "U3");
     expect(outcome.ok).toBe(true);
-    const finalPost = slack.posted.at(-1);
-    expect(finalPost?.text).toContain("root cause was a bad deploy");
+    // (the post-mortem publish prompt follows it in the same channel)
+    const afterConfirm = slack.posted.slice(before).map((p) => p.text);
+    expect(afterConfirm.some((t) => t.includes("root cause was a bad deploy"))).toBe(true);
   });
 
   it("refuses confirm by the same person who requested", async () => {

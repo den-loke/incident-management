@@ -12,12 +12,11 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import { REGIONS, parseRegions, readRegions, regionsLabel } from "../regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
-import type { SlackClient } from "../clients/slack";
 import { StakeholderStore } from "./store";
 import {
   SEVERITY_LABEL,
@@ -32,14 +31,6 @@ import {
 import { declareIncident } from "../incidents/commands";
 import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
-
-// Test/bypass seam mirroring the roles service.
-export function __setStakeholderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("stakeholders", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "stakeholders");
-}
 
 // Home-tab button that flips the caller's stakeholder subscription.
 export const STAKEHOLDER_TOGGLE_ACTION = "stakeholder_toggle";
@@ -240,7 +231,7 @@ export async function publishHomeView(env: Env, userId: string, notice?: string)
     isStakeholderNow(env, userId),
   ]);
   const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice);
-  await buildSlack(env).viewsPublish(userId, blocks);
+  await deps(env).slack.viewsPublish(userId, blocks);
 }
 
 /**
@@ -306,7 +297,7 @@ export async function inviteStakeholdersToChannel(
   }
   const users = Array.from(new Set([...optIn, ...groupMembers]));
   if (users.length === 0) return;
-  await buildSlack(env).inviteToChannel(channelId, users);
+  await deps(env).slack.inviteToChannel(channelId, users);
 }
 
 /** Build the "Declare incident" modal view (name input + severity select). */
@@ -405,7 +396,7 @@ export async function openDeclareModal(
   env: Env,
   triggerId: string,
 ): Promise<void> {
-  await buildSlack(env).viewsOpen(triggerId, declareModalView());
+  await deps(env).slack.viewsOpen(triggerId, declareModalView());
 }
 
 // Shape of the parts of a view_submission payload we read.

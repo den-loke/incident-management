@@ -4,11 +4,11 @@ import {
   resolveTeam,
   resolveTeams,
   isTeamMember,
-  __setUsergroupClient,
   type UsergroupClient,
 } from "../src/teams/service";
 import type { Env } from "../src/env";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
+import { __setDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -25,11 +25,12 @@ function baseEnv(overrides: Partial<Env> = {}): Env {
   return { ...(env as unknown as Env), ...overrides };
 }
 
-afterEach(() => __setUsergroupClient(null));
+afterEach(() => __setDeps({ usergroups: undefined }));
 
 describe("linked Slack-group teams (service)", () => {
   it("resolves a configured team to its usergroup members", async () => {
-    __setUsergroupClient(fakeClient({ S_ENG: ["U1", "U2"] }));
+    const ug = fakeClient({ S_ENG: ["U1", "U2"] });
+    __setDeps({ usergroups: () => ug });
     const t = await resolveTeam(baseEnv({ TEAM_ENGINEERING_USERGROUP: "S_ENG" }), "engineering");
     expect(t.configured).toBe(true);
     expect(t.usergroup_id).toBe("S_ENG");
@@ -39,7 +40,7 @@ describe("linked Slack-group teams (service)", () => {
 
   it("an unconfigured team resolves to an empty roster, configured:false, no lookup", async () => {
     let called = false;
-    __setUsergroupClient({ listUsers: async () => { called = true; return []; }, setUsers: async () => {} });
+    __setDeps({ usergroups: () => ({ listUsers: async () => { called = true; return []; }, setUsers: async () => {} }) });
     const t = await resolveTeam(baseEnv({ TEAM_SUPPORT_USERGROUP: undefined }), "support");
     expect(t.configured).toBe(false);
     expect(t.members).toEqual([]);
@@ -47,7 +48,7 @@ describe("linked Slack-group teams (service)", () => {
   });
 
   it("swallows a Slack lookup failure to an empty roster (best-effort)", async () => {
-    __setUsergroupClient({ listUsers: async () => { throw new Error("slack usergroups.users.list failed: fatal"); }, setUsers: async () => {} });
+    __setDeps({ usergroups: () => ({ listUsers: async () => { throw new Error("slack usergroups.users.list failed: fatal"); }, setUsers: async () => {} }) });
     const t = await resolveTeam(baseEnv({ TEAM_ENGINEERING_USERGROUP: "S_ENG" }), "engineering");
     expect(t.configured).toBe(true);
     expect(t.members).toEqual([]); // failure → empty, not thrown
@@ -56,7 +57,7 @@ describe("linked Slack-group teams (service)", () => {
   it("setStakeholderMembership adds/removes on the group, no-ops, and guards empty", async () => {
     const { setStakeholderMembership, stakeholdersUsergroupId } = await import("../src/teams/service");
     const map: Record<string, string[]> = { S_STK: ["U1", "U2"] };
-    __setUsergroupClient({ listUsers: async (id) => map[id] ?? [], setUsers: async (id, u) => { map[id] = u; } });
+    __setDeps({ usergroups: () => ({ listUsers: async (id) => map[id] ?? [], setUsers: async (id, u) => { map[id] = u; } }) });
     const e = baseEnv({ TEAM_STAKEHOLDERS_USERGROUP: "S_STK" });
     expect(stakeholdersUsergroupId(e)).toBe("S_STK");
 
@@ -76,12 +77,13 @@ describe("linked Slack-group teams (service)", () => {
 
   it("setStakeholderMembership is unconfigured when the group is unset", async () => {
     const { setStakeholderMembership } = await import("../src/teams/service");
-    __setUsergroupClient({ listUsers: async () => [], setUsers: async () => {} });
+    __setDeps({ usergroups: () => ({ listUsers: async () => [], setUsers: async () => {} }) });
     expect(await setStakeholderMembership(baseEnv({ TEAM_STAKEHOLDERS_USERGROUP: undefined }), "U1", true)).toBe("unconfigured");
   });
 
   it("resolveTeams returns all three fixed teams; isTeamMember checks membership", async () => {
-    __setUsergroupClient(fakeClient({ S_ENG: ["U1"], S_SUP: ["U9"], S_STK: ["U5"] }));
+    const ug = fakeClient({ S_ENG: ["U1"], S_SUP: ["U9"], S_STK: ["U5"] });
+    __setDeps({ usergroups: () => ug });
     const e = baseEnv({ TEAM_ENGINEERING_USERGROUP: "S_ENG", TEAM_SUPPORT_USERGROUP: "S_SUP", TEAM_STAKEHOLDERS_USERGROUP: "S_STK" });
     const teams = await resolveTeams(e);
     expect(teams.map((t) => t.key)).toEqual(["engineering", "support", "stakeholders"]);
@@ -94,7 +96,8 @@ describe("linked Slack-group teams (service)", () => {
 
 describe("GET /api/teams route", () => {
   it("requires a session, then returns the teams array", async () => {
-    __setUsergroupClient(fakeClient({ S_ENG_E2E: ["U_A", "U_B"] }));
+    const ug = fakeClient({ S_ENG_E2E: ["U_A", "U_B"] });
+    __setDeps({ usergroups: () => ug });
     expect((await SELF.fetch("https://x/api/teams")).status).toBe(401);
     const cookie = `${SESSION_COOKIE}=${await signSession(makeSession({ user_id: "U1", team_id: TEAM, name: "Den" }), SECRET)}`;
     const res = await SELF.fetch("https://x/api/teams", { headers: { Cookie: cookie } });
@@ -122,7 +125,7 @@ describe("app-managed fallback when the Slack group is unusable", () => {
 
   it("a deactivated group (no_such_subteam) falls back to the app list, which can be edited", async () => {
     const { setTeamMember } = await import("../src/teams/service");
-    __setUsergroupClient(gone);
+    __setDeps({ usergroups: () => gone });
     const e = baseEnv({ TEAM_SUPPORT_USERGROUP: "S_SUP_GONE" });
     let t = await resolveTeam(e, "support");
     expect(t.source).toBe("app");
@@ -153,7 +156,7 @@ describe("app-managed fallback when the Slack group is unusable", () => {
     const { setTeamMember } = await import("../src/teams/service");
     const { StakeholderStore } = await import("../src/stakeholders/store");
     const { D1Db } = await import("../src/status/d1");
-    __setUsergroupClient(gone);
+    __setDeps({ usergroups: () => gone });
     const e = baseEnv({ TEAM_STAKEHOLDERS_USERGROUP: "S_STK_GONE" });
     await setTeamMember(e, "stakeholders", "U_STK_APP", true);
     expect(await new StakeholderStore(new D1Db(e.DB)).isSubscribed("U_STK_APP")).toBe(true);
@@ -164,24 +167,25 @@ describe("app-managed fallback when the Slack group is unusable", () => {
   it("a transient Slack error does NOT swap in the app list", async () => {
     const { setTeamMember } = await import("../src/teams/service");
     await setTeamMember(baseEnv({ TEAM_ENGINEERING_USERGROUP: undefined }), "engineering", "U_STALE", true);
-    __setUsergroupClient({ listUsers: async () => { throw new Error("slack usergroups.users.list failed: ratelimited"); }, setUsers: async () => {} });
+    __setDeps({ usergroups: () => ({ listUsers: async () => { throw new Error("slack usergroups.users.list failed: ratelimited"); }, setUsers: async () => {} }) });
     const t = await resolveTeam(baseEnv({ TEAM_ENGINEERING_USERGROUP: "S_ENG" }), "engineering");
     expect(t.source).toBe("slack");
     expect(t.members).toEqual([]);
-    __setUsergroupClient(null);
+    __setDeps({ usergroups: undefined });
     await setTeamMember(baseEnv({ TEAM_ENGINEERING_USERGROUP: undefined }), "engineering", "U_STALE", false);
   });
 
   it("refuses app-list edits while a readable Slack group manages the team", async () => {
     const { setTeamMember } = await import("../src/teams/service");
-    __setUsergroupClient(fakeClient({ S_ENG: ["U1"] }));
+    const ug = fakeClient({ S_ENG: ["U1"] });
+    __setDeps({ usergroups: () => ug });
     expect(await setTeamMember(baseEnv({ TEAM_ENGINEERING_USERGROUP: "S_ENG" }), "engineering", "U2", true)).toBe("slack_managed");
   });
 
   it("roster sync works from an app-managed Engineering team", async () => {
     const { setTeamMember } = await import("../src/teams/service");
     const { syncRosterFromEngineering } = await import("../src/oncall/roster");
-    __setUsergroupClient(gone);
+    __setDeps({ usergroups: () => gone });
     const e = baseEnv({ TEAM_ENGINEERING_USERGROUP: "S_ENG_GONE" });
     const { removeResponder } = await import("../src/oncall/roster");
     await setTeamMember(e, "engineering", "UROSTERAPP1", true);
@@ -219,7 +223,9 @@ describe("POST/DELETE /api/teams/:key/members", () => {
     body = (await (await SELF.fetch("https://x/api/teams", { headers: { Cookie: c } })).json()) as typeof body;
     expect(body.teams.find((t) => t.key === "support")!.members).toEqual([]);
 
-    __setUsergroupClient(fakeClient({ S_ENG_E2E: ["U_A"] }));
+    const ug = fakeClient({ S_ENG_E2E: ["U_A"] });
+
+    __setDeps({ usergroups: () => ug });
     expect((await post("engineering", "UBTEST001")).status).toBe(409);
   });
 });

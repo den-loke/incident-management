@@ -1,24 +1,18 @@
 // Plain "declare …" / "resolve …" chat asks before acting (#200).
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setJointResolveSlackClient, getResolutionRequest } from "../src/incidents/jointResolve";
-import { __setDeclareSlackClient } from "../src/incidents/commands";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
+import { routeSlackEvent } from "../src/router";
+import { getResolutionRequest } from "../src/incidents/jointResolve";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { ruleClassify } from "../src/incidents/intent";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 let slack: FakeSlackClient;
 beforeEach(() => {
   slack = new FakeSlackClient();
-  __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
-  __setJointResolveSlackClient(() => slack);
-  __setStakeholderSlackClient(() => slack);
-  __setDeclareSlackClient(() => slack);
-  __setRouterSlackClient(() => slack);
+  __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
 });
 afterEach(async () => {
   // Let background writes (pointer posts, message log) land before cleanup, so
@@ -27,11 +21,7 @@ afterEach(async () => {
   for (const t of ["incident_resolution_requests", "incident_roles", "incident_updates", "incident_messages", "incident_suggestions", "incident_external_links", "postmortems", "incident_channels", "audit_log", "incidents"]) {
     await env.DB.prepare(`DELETE FROM ${t}`).run();
   }
-  __resetIncidentClientOverrides();
-  __setJointResolveSlackClient(undefined);
-  __setStakeholderSlackClient(undefined);
-  __setDeclareSlackClient(undefined);
-  __setRouterSlackClient(undefined);
+  __resetDeps();
 });
 
 const ev = (event: Record<string, unknown>) => ({ type: "event_callback", event }) as Parameters<typeof routeSlackEvent>[0];

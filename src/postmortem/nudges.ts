@@ -3,21 +3,13 @@
 // past its due date. Backs off (every 3 days, at most 3 nudges); changing the
 // due date or owner re-arms it. Piggybacks the 1-minute sweep.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { auditSystem } from "../audit/log";
-import type { SlackClient } from "../clients/slack";
 
 export const NUDGE_GAP_MS = 3 * 24 * 60 * 60 * 1000;
 export const MAX_NUDGES = 3;
-
-export function __setNudgeSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("nudges", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "nudges");
-}
 
 interface Row {
   id: string;
@@ -52,7 +44,7 @@ export async function sweepActionItemNudges(env: Env, now: Date = new Date()): P
       `is overdue by ${days} day${days === 1 ? "" : "s"}: _${r.description}_. ` +
       `Mark it done on the incident's post-mortem, or move the due date if it has slipped.`;
     try {
-      await buildSlack(env).postMessage(r.owner_slack_id, text);
+      await deps(env).slack.postMessage(r.owner_slack_id, text);
       await db.run("UPDATE postmortem_action_items SET nudge_count = nudge_count + 1, last_nudged_at = ? WHERE id = ?", [nowIso, r.id]);
       await auditSystem(env, "followups", "followup.nudge", { type: "incident", id: r.incident_id }, { item: r.id, owner: r.owner_slack_id });
       nudged++;

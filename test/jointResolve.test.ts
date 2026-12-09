@@ -2,22 +2,17 @@ import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import {
-  __setJointResolveSlackClient,
   requestResolve,
   confirmResolve,
   getResolutionRequest,
 } from "../src/incidents/jointResolve";
 import { applyReaction } from "../src/incidents/suggestions";
-import { __setPostmortemSummarizer } from "../src/postmortem/service";
 import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
 import { PostmortemStore } from "../src/postmortem/store";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 async function channelOf(incidentId: string): Promise<string> {
   const row = await new D1Db(env.DB).get<{ channel: string }>(
@@ -57,21 +52,19 @@ async function click(user: string, channel: string, messageTs: string, action_id
 
 describe("joint sign-off resolve", () => {
   beforeEach(() => {
-    __setIncidentClientOverrides({
-      slack: () => new FakeSlackClient(false),
-      summarizer: () => new FakeSummarizer(),
-    });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
-    __setPostmortemSummarizer(() => new FakeSummarizer());
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
-    __setPostmortemSummarizer(undefined);
+    __resetDeps();
     for (const t of ["incident_resolution_requests", "postmortem_action_items", "postmortems", "incident_roles", "incident_updates", "incidents", "incident_channels"]) {
       await env.DB.prepare(`DELETE FROM ${t}`).run();
     }
   });
+
+  // The resolve request cards posted in a channel (the fake also sees the dashboard and other posts).
+  function resolveCards(fake: FakeSlackClient, ch: string) {
+    return fake.postedBlocks.filter((b) => b.channel === ch && JSON.stringify(b.blocks).includes('"confirm_resolve"'));
+  }
 
   async function declare(name = "Joint resolve incident") {
     const { incidentId } = await declareIncident(env as any, name);
@@ -96,7 +89,7 @@ describe("joint sign-off resolve", () => {
 
   it("a double click posts one card, and an older card cannot confirm a newer request (#233)", async () => {
     const fake = new FakeSlackClient(false);
-    __setJointResolveSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     const id = await declare("Double click resolve");
     const ch = await channelOf(id);
 
@@ -105,12 +98,12 @@ describe("joint sign-off resolve", () => {
       requestResolve(env as any, id, ch, "U_SUP", undefined),
       requestResolve(env as any, id, ch, "U_SUP", undefined),
     ]);
-    expect(fake.postedBlocks.filter((b) => b.channel === ch)).toHaveLength(1);
-    const first = fake.postedBlocks.find((b) => b.channel === ch)!;
+    expect(resolveCards(fake, ch)).toHaveLength(1);
+    const first = resolveCards(fake, ch)[0]!;
 
     // A different request replaces it: the old card is closed, not left live.
     await requestResolve(env as any, id, ch, "U_ENG", "rolled back the deploy");
-    const second = fake.postedBlocks.filter((b) => b.channel === ch).at(-1)!;
+    const second = resolveCards(fake, ch).at(-1)!;
     expect(second.ts).not.toBe(first.ts);
     expect(fake.updated.some((u) => u.ts === first.ts && !JSON.stringify(u.blocks).includes("confirm_resolve"))).toBe(true);
 
@@ -172,11 +165,11 @@ describe("joint sign-off resolve", () => {
 
   it("confirming swaps the request's button for who requested and confirmed", async () => {
     const slack = new FakeSlackClient(false);
-    __setJointResolveSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const id = await declare("Confirm updates request message");
     const ch = await channelOf(id);
     await requestResolve(env as any, id, ch, "U0ENGINEER", "rolled back");
-    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch);
+    const reqMsg = resolveCards(slack, ch)[0];
     expect(JSON.stringify(reqMsg?.blocks)).toContain("confirm_resolve");
 
     expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: true });
@@ -197,11 +190,11 @@ describe("joint sign-off resolve", () => {
 
   it("the request card has Confirm and Cancel buttons and no seeded reactions", async () => {
     const slack = new FakeSlackClient(false);
-    __setJointResolveSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const id = await declare("Buttons only card");
     const ch = await channelOf(id);
     await requestResolve(env as any, id, ch, "U0MANAGER");
-    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    const reqMsg = resolveCards(slack, ch)[0]!;
     const actions = (reqMsg.blocks as any[]).find((b) => b.type === "actions");
     expect(actions.elements.map((e: any) => e.action_id)).toEqual(["confirm_resolve", "cancel_resolve"]);
     expect(slack.reactions.filter((r) => r.ts === reqMsg.ts)).toHaveLength(0);
@@ -210,11 +203,11 @@ describe("joint sign-off resolve", () => {
 
   it("Cancel on the request cancels it, and its Confirm button can no longer resolve", async () => {
     const slack = new FakeSlackClient(false);
-    __setJointResolveSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const id = await declare("Rejected resolve request");
     const ch = await channelOf(id);
     await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
-    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    const reqMsg = resolveCards(slack, ch)[0]!;
 
     const res = await click("U0SUPPORT", ch, reqMsg.ts, "cancel_resolve");
     expect(res.status).toBe(200);
@@ -236,11 +229,11 @@ describe("joint sign-off resolve", () => {
 
   it("a status change after the request voids it", async () => {
     const slack = new FakeSlackClient(false);
-    __setJointResolveSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const id = await declare("Status moved after request");
     const ch = await channelOf(id);
     await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
-    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    const reqMsg = resolveCards(slack, ch)[0]!;
 
     expect(await postIncidentUpdate(env as any, id, "it came back", "investigating")).toBe(true);
     expect(await getResolutionRequest(env as any, id)).toBeNull();
@@ -312,7 +305,7 @@ describe("joint sign-off resolve", () => {
 
   it("a web request is shown as a mention of the person, not web:U…", async () => {
     const slack = new FakeSlackClient(false);
-    __setJointResolveSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const id = await declare();
     await requestResolve(env as any, id, await channelOf(id), "web:U0CPTK92RAL");
     const posted = JSON.stringify(slack.posted);

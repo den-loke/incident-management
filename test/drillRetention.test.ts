@@ -2,10 +2,11 @@ import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { keepDrills, purgeDrills } from "../src/incidents/drills";
-import { __setPracticeSlackClient, handlePracticeRequest } from "../src/practice/api";
+import { handlePracticeRequest } from "../src/practice/api";
 import type { Env } from "../src/env";
 import { keepDrills as keepFromRunner, purgeDrills as purgeFromRunner } from "../scripts/e2e/app";
 import type { E2EConfig } from "../scripts/e2e/config";
+import { __setDeps } from "../src/clients/deps";
 
 const NOW = "2026-12-03T06:00:00.000Z";
 const FUTURE = "2026-12-10T06:00:00.000Z";
@@ -39,7 +40,7 @@ function callKeep(body: unknown, extraHeaders = headers) {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  __setPracticeSlackClient(undefined);
+  __setDeps({ slack: undefined });
   for (const id of [DRILL, REAL, EXPIRED, EXACT, UNKEPT]) {
     await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = ?").bind(id).run();
     await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
@@ -110,7 +111,7 @@ describe("drill retention", () => {
   it("nightly's no-id purge preserves a kept drill and its channel, but purges expired, exactly-now and null keeps", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse(NOW));
     const slack = new FakeSlackClient(true);
-    __setPracticeSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     await seed(DRILL);
     await seed(REAL, false);
     await seed(EXPIRED, true, "2026-12-02T06:00:00.000Z");

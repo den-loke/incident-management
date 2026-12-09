@@ -19,9 +19,10 @@ STATUSPAGE_PAGE_ID=
 # --- Optional: call transcription (later) ---
 RECALLAI_API_KEY=
 
-# --- E2E only: set to "bypass" to stub the Slack session ---
+# --- Local/E2E only: set to "bypass" to stub the Slack sign-in session ---
+# Sign-in only: it does not fake Slack or OpenAI (that is FAKE_INTEGRATIONS).
 AUTH_MODE=
-# Fake Slack/OpenAI in-process: 1 = fake, 0 = real. Unset follows AUTH_MODE=bypass.
+# Fake Slack/OpenAI in-process: 1 = fake; unset or 0 = real.
 # Never applies in production (src/clients/deps.ts).
 FAKE_INTEGRATIONS=
 
@@ -32,13 +33,15 @@ FAKE_INTEGRATIONS=
 
 # =====================================================================
 # LOCAL NO-SLACK PROFILE — run the whole thing with no Slack/OpenAI:
+#   FAKE_INTEGRATIONS=1
 #   AUTH_MODE=bypass
 #   SLACK_SIGNING_SECRET=dev-secret     (any value; the harness signs with it)
 #   SLACK_TEAM_ID=T_DEV
 #   SLACK_BOT_TOKEN / OPENAI_API_KEY can be left blank in this mode.
 # Then:  npm run dev   (terminal 1)   and   npm run dev:fake-incident (terminal 2)
-# With AUTH_MODE=bypass the Incident DO uses in-process fake Slack + OpenAI
-# clients; the internal status page is still written to the local D1.
+# FAKE_INTEGRATIONS=1 swaps every Slack + OpenAI client for an in-process fake;
+# AUTH_MODE=bypass skips sign-in. The internal status page is still written to
+# the local D1.
 # =====================================================================
 
 # Practice API (agent-driven practice incidents; see docs/DEPLOY.md). Only runs

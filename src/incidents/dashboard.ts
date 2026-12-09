@@ -12,7 +12,7 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import { readRegions, regionsLabel, type RegionId } from "../regions";
 import { readComponentIds } from "../incidentComponents";
 import type { Env } from "../env";
@@ -43,14 +43,6 @@ import {
   CONTROL_SEVERITY_ACTION,
   CONTROL_RESOLVE_ACTION,
 } from "./controls";
-
-// Test/bypass seam mirroring the other services.
-export function __setDashboardSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("dashboard", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "dashboard");
-}
 
 const STATUS_LABEL: Record<IncidentStatus, string> = {
   investigating: "Investigating",
@@ -393,7 +385,7 @@ export async function ensureDashboard(
 ): Promise<void> {
   const state = await readState(env, incidentId);
   if (!state) return;
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   const ts = await slack.postBlocks(channelId, dashboardText(state), dashboardBlocks(state));
   // Persist the ts FIRST — this is the load-bearing step that lets every later
   // change edit the card in place. Pinning is cosmetic and must never gate it
@@ -419,7 +411,7 @@ export async function refreshDashboard(env: Env, incidentId: string): Promise<vo
     if (!loc) return;
     const state = await readState(env, incidentId);
     if (!state) return;
-    const slack = buildSlack(env);
+    const slack = deps(env).slack;
     if (loc.dashboard_ts) {
       await slack.updateMessage(
         loc.channel,
@@ -445,7 +437,7 @@ export async function announceInChannel(env: Env, incidentId: string, text: stri
   try {
     const loc = await channelAndTs(env, incidentId);
     if (!loc) return;
-    await buildSlack(env).postMessage(loc.channel, text);
+    await deps(env).slack.postMessage(loc.channel, text);
   } catch {
     /* non-fatal */
   }

@@ -10,11 +10,10 @@
 // commands, and the web UI all drive one path. One fixed button set — not a
 // configurable action builder.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
-import type { SlackClient } from "../clients/slack";
 import { postIncidentUpdate } from "./commands";
 import { requestResolve } from "./jointResolve";
 import { setSeverity } from "./severity";
@@ -24,14 +23,6 @@ import {
   type IncidentSeverity,
   type IncidentStatus,
 } from "../status/types";
-
-// Test/bypass seam mirroring the roles/stakeholder services.
-export function __setControlsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("controls", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "controls");
-}
 
 // --- Button action_ids (block_actions) ---
 export const CONTROL_UPDATE_ACTION = "inc_ctl_update";
@@ -100,7 +91,7 @@ export function controlsBlocks(): unknown[] {
 
 /** Post the controls panel to an incident channel (best-effort). */
 export async function postControlsPanel(env: Env, channelId: string): Promise<void> {
-  await buildSlack(env).postBlocks(
+  await deps(env).slack.postBlocks(
     channelId,
     "Incident controls: post update · change status · escalate · change severity · request resolve",
     controlsBlocks(),
@@ -222,7 +213,7 @@ export async function handleControlAction(
   userId: string,
   triggerId: string,
 ): Promise<boolean> {
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   switch (actionId) {
     case CONTROL_UPDATE_ACTION:
       await slack.viewsOpen(triggerId, updateModalView(incidentId));
@@ -313,7 +304,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const target = val(sub, ESCALATE_USER_BLOCK, ESCALATE_USER_ACTION)?.selected_user;
       const msg = val(sub, ESCALATE_MSG_BLOCK, ESCALATE_MSG_ACTION)?.value?.trim();
       if (target) {
-        const slack = buildSlack(env);
+        const slack = deps(env).slack;
         const chan = await new D1Db(env.DB).get<{ channel: string }>(
           "SELECT channel FROM incident_channels WHERE incident_id = ?",
           [incidentId],
@@ -353,7 +344,7 @@ async function tellResolved(env: Env, incidentId: string, userId: string): Promi
   );
   if (!chan?.channel) return;
   const { resolvedNotice } = await import("./openGuard");
-  await buildSlack(env).postEphemeral(chan.channel, userId, resolvedNotice(incidentId)).catch(() => {});
+  await deps(env).slack.postEphemeral(chan.channel, userId, resolvedNotice(incidentId)).catch(() => {});
 }
 
 // keep RESOLVE_NOTE_* referenced for potential future note modal without lint noise

@@ -1,10 +1,10 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { overlayIncidents } from "../src/incidentComponents";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 
@@ -35,11 +35,11 @@ describe("incident affected components (#231)", () => {
     await env.DB.prepare("UPDATE components SET status = 'operational'").run();
   };
   beforeEach(async () => {
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(true), summarizer: () => new FakeSummarizer(true) });
+    __setDeps({ slack: () => new FakeSlackClient(true), summarizer: () => new FakeSummarizer(true) });
     await clean();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
+    __resetDeps();
     await clean();
   });
 

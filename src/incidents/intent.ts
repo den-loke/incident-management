@@ -10,10 +10,9 @@
 // Injectable (like the Summarizer): the real impl uses OpenAI JSON-mode; the
 // fake is deterministic keyword rules so tests never touch the network.
 
-import { aiFaked } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
-import { recordAiCall } from "../ai/usage";
-import { fastModel, noReasoning } from "../ai/models";
+import { noReasoning } from "../ai/models";
 import { isRoutingPath, type IncidentStatus, type IncidentSeverity, type RoutingPath } from "../status/types";
 
 export type IntentAction =
@@ -269,17 +268,6 @@ export class FakeIntentClassifier implements IntentClassifier {
   }
 }
 
-// --- Injection seam (mirrors the Summarizer seam in incident.ts). ---
-let classifierOverride: ((env: Env) => IntentClassifier) | undefined;
-export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | undefined): void {
-  classifierOverride = f;
-}
-export function buildIntentClassifier(env: Env): IntentClassifier {
-  if (classifierOverride) return classifierOverride(env);
-  if (aiFaked(env)) return new FakeIntentClassifier();
-  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
-}
-
 /** What applyIntent did, so the router can report / the bot can confirm. */
 export type IntentOutcome =
   | { applied: "update" | "status" | "severity" | "escalate" | "summarize" | "resolve" | "route" }
@@ -310,8 +298,7 @@ export async function applyIntent(
     // Visible in the channel (#157): an ephemeral was easy to miss, and the
     // rest of the channel should also learn the incident is closed.
     const { resolvedReply } = await import("./openGuard");
-    const { buildRouterSlack } = await import("../router");
-    await buildRouterSlack(env).postMessage(channelId, resolvedReply(incidentId, userId)).catch(() => {});
+    await deps(env).slack.postMessage(channelId, resolvedReply(incidentId, userId)).catch(() => {});
     return { applied: "refused_resolved" };
   };
 
@@ -342,8 +329,7 @@ export async function applyIntent(
     }
     case "escalate": {
       if (!intent.target) return { applied: "unknown" };
-      const { buildRouterSlack } = await import("../router");
-      const slack = buildRouterSlack(env);
+      const slack = deps(env).slack;
       const reason = intent.text ? `: “${intent.text}”` : ".";
       const { escalateToUser, escalateRefusal } = await import("./escalate");
       // Yourself or the incident app: say why, privately, instead of paging (#335).

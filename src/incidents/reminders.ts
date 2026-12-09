@@ -11,23 +11,14 @@
 // re-nudging every minute once overdue, we stamp last_reminded_at (migration 0018)
 // and require a full threshold window since the last nudge too.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { claimSoakPrompt, recordReminderSent, releaseSoakPrompt, resetReminderCount } from "./store";
-import type { SlackClient } from "../clients/slack";
 import type { IncidentSeverity, IncidentStatus } from "../status/types";
 import { soakActive, soakEndedBlocks, soakEndedText } from "./soak";
-
-// Test seam (same pattern as the notifier / postmortem service).
-export function __setReminderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("reminders", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "reminders");
-}
 
 /** Nudges per quiet spell before we stop; each gap doubles (1x, 2x, 4x, 8x threshold). #267 */
 export const MAX_REMINDERS = 5;
@@ -159,7 +150,7 @@ export async function sweepStakeholderReminders(
           // Claim the prompt first, so two overlapping sweeps post it once.
           if (!(await claimSoakPrompt(env, inc.id, inc.monitoring_until, nowIso))) continue;
           try {
-            await buildSlack(env).postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
+            await deps(env).slack.postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
           } catch (err) {
             // Not delivered: release the claim so the next sweep asks again.
             await releaseSoakPrompt(env, inc.id, nowIso);
@@ -226,7 +217,7 @@ export async function sweepStakeholderReminders(
     }
 
     try {
-      await buildSlack(env).postMessage(inc.channel, text);
+      await deps(env).slack.postMessage(inc.channel, text);
       await recordReminderSent(env, inc.id, nowIso, count + 1);
       await auditSystem(env, "reminders", action, { type: "incident", id: inc.id });
       reminded++;

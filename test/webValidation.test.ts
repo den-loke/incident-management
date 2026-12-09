@@ -4,11 +4,10 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setRequestsSlackClient } from "../src/requests/api";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const RESP = "UWEBVALID01";
 const PREFIX = "WEBVALID ";
@@ -44,12 +43,10 @@ async function clean() {
 
 describe("web body validation", () => {
   beforeEach(() => {
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
-    __setRequestsSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRequestsSlackClient(undefined);
+    __resetDeps();
     await clean();
   });
   afterAll(clean);

@@ -1,14 +1,14 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setDashboardSlackClient, dashboardBlocks, dashboardText } from "../src/incidents/dashboard";
-import { __setStakeholderSlackClient, declareModalView, submitDeclareModal } from "../src/stakeholders/service";
+import { dashboardBlocks, dashboardText } from "../src/incidents/dashboard";
+import { declareModalView, submitDeclareModal } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { parseRegions, readRegions, regionsLabel } from "../src/regions";
 import { scheduleMaintenance } from "../src/maintenance/service";
 import type { Env } from "../src/env";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -49,14 +49,10 @@ describe("region helpers", () => {
 
 describe("regions on incidents and maintenance", () => {
   beforeEach(() => {
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(true), summarizer: () => new FakeSummarizer(true) });
-    __setDashboardSlackClient(() => new FakeSlackClient(false));
-    __setStakeholderSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer(true) });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setDashboardSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
+    __resetDeps();
     for (const t of ["incident_roles", "incident_updates", "incidents", "incident_channels", "maintenance_windows", "audit_log"]) {
       await env.DB.prepare(`DELETE FROM ${t}`).run();
     }

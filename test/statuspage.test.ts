@@ -6,8 +6,8 @@ import { StatuspageSink } from "../src/status/statuspageSink";
 import { __setStatuspageOptions, proposeStatuspageUpdate } from "../src/status/statuspageGate";
 import { buildStatusSink, D1Db } from "../src/status";
 import { applyReaction, applySuggestionButton, recordSuggestion } from "../src/incidents/suggestions";
-import { __setDeclareSlackClient } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 const INC = "inc_statuspage";
 const CHAN = "C_STATUSPAGE";
@@ -127,11 +127,11 @@ describe("the 👍 gate", () => {
     slack = new FakeSlackClient(false);
     sp = fakeStatuspage();
     __setStatuspageOptions({ fetch: sp.fetchFn, sleep: async () => {} });
-    __setDeclareSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
   });
   afterEach(async () => {
     __setStatuspageOptions(undefined);
-    __setDeclareSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await clean();
   });
 

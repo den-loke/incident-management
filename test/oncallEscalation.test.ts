@@ -2,9 +2,9 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
 import { escalateNew, sweepEscalations, ackAlert, ackAlertBySlackMessage } from "../src/oncall/escalation";
-import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import type { Env } from "../src/env";
+import { __setDeps } from "../src/clients/deps";
 
 const KEY = "test_esc_disk";
 const RESP = ["U_esc_a", "U_esc_b", "U_esc_c"];
@@ -70,10 +70,10 @@ describe("on-call escalation ladder", () => {
     (env as any).ONCALL_FALLBACK_CHANNEL = FALLBACK;
     (env as any).ONCALL_ACK_TIMEOUT_MIN = "10";
     (env as any).ONCALL_MANAGER = "U_manager";
-    __setNotifierSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false) });
   });
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await clean();
   });
 
@@ -118,8 +118,7 @@ describe("on-call escalation ladder", () => {
   it("records delivery_status 'failed' when the Slack page throws (row still written, ladder advances)", async () => {
     // A Slack client that throws on postBlocks. Previously this bubbled up and no
     // row was written; now it must persist a 'failed' row instead of vanishing.
-    __setNotifierSlackClient(
-      () =>
+    __setDeps({ slack: () =>
         ({
           async createChannel() { return "C_x"; },
           async postMessage() { return "1.0"; },
@@ -129,8 +128,7 @@ describe("on-call escalation ladder", () => {
           async viewsOpen() {},
           async inviteToChannel() {},
           async history() { return []; },
-        }) as any,
-    );
+        }) as any, });
     const alert = await newAlert();
     await escalateNew(env as any, alert);
     expect(await levels(alert.id)).toEqual([0]); // row still written
@@ -171,7 +169,7 @@ describe("on-call escalation ladder", () => {
 
   it("a ✅ reaction on the Slack page acks its alert (page ts is the row's provider_sid)", async () => {
     const fake = new FakeSlackClient(false);
-    __setNotifierSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     const alert = await newAlert();
     await escalateNew(env as any, alert);
     const pageTs = fake.postedBlocks.at(-1)!.ts;

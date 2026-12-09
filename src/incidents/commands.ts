@@ -3,7 +3,7 @@
 // web API) to the Incident Durable Object, so declare/update/resolve behave
 // identically regardless of surface. See docs/ARCHITECTURE.md §2.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import { parseRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -28,14 +28,6 @@ export function commandRequest(command: unknown): Request {
 // One DO per incident, named by the incident id (see router.ts: doId = incidentId).
 function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
   return env.INCIDENT.get(env.INCIDENT.idFromName(incidentId));
-}
-
-/** Test seam: the Slack client declareIncident uses for invites + the source-channel ack. */
-export function __setDeclareSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("declare", f);
-}
-export async function buildDeclareSlack(env: Env): Promise<SlackClient> {
-  return slackClient(env, "declare");
 }
 
 /** Who declared and where from, when the declare came from a person in Slack/web. */
@@ -151,7 +143,7 @@ export async function declareIncident(
   if (origin.practice) await markDrill(env, incidentId);
   try {
     if (drill) {
-      const slack = await buildDeclareSlack(env);
+      const slack = deps(env).slack;
       if (isDrillModeName(name)) await slack.postMessage(channelId, DRILL_BANNER).catch(() => {});
       await inviteDrillStakeholders(slack, env, channelId);
     } else {
@@ -169,7 +161,7 @@ export async function declareIncident(
   if (declarer || (origin.sourceChannel && origin.sourceChannel !== channelId)) {
     let slack: SlackClient | undefined;
     try {
-      slack = await buildDeclareSlack(env);
+      slack = deps(env).slack;
     } catch {
       /* non-fatal */
     }
@@ -251,7 +243,7 @@ async function foldIntoExisting(
   const declarer = slackUserId(origin.declaredBy);
   let slack: SlackClient | undefined;
   try {
-    slack = await buildDeclareSlack(env);
+    slack = deps(env).slack;
   } catch {
     /* non-fatal */
   }
@@ -435,7 +427,7 @@ export async function resolveIncident(
   // Ask the channel whether to publish the draft (✅ publish / ❌ keep as draft).
   try {
     const { suggestPostmortemPublish } = await import("../postmortem/suggest");
-    await suggestPostmortemPublish(env, await buildDeclareSlack(env), incidentId);
+    await suggestPostmortemPublish(env, deps(env).slack, incidentId);
   } catch {
     /* non-fatal: the draft can still be published from the web UI */
   }

@@ -7,18 +7,16 @@
 // per person per incident within CATCH_UP_COOLDOWN_MS (#336), so leaving and
 // rejoining does not run up model calls.
 
-import { aiFaked } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL, ROUTING_PATH_LABEL } from "../status/types";
 import { RoleStore } from "../roles/store";
 import { neutralizeBroadcasts } from "../slack/escape";
-import { buildRouterSlack } from "../router";
+import { deps } from "../clients/deps";
 import { auditSlack } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
-import { fastModel, noReasoning } from "../ai/models";
-import { recordAiCall } from "../ai/usage";
+import { noReasoning } from "../ai/models";
 import { buildIncidentContext, renderContext, type IncidentContext } from "./answerer";
 
 /** Joins within this long of the incident being declared are the initial invites: stay quiet. */
@@ -199,15 +197,6 @@ export class FakeCatchUpWriter implements CatchUpWriter {
   }
 }
 
-let writerOverride: ((env: Env) => CatchUpWriter) | undefined;
-export function __setCatchUpWriter(f: ((env: Env) => CatchUpWriter) | undefined): void {
-  writerOverride = f;
-}
-function buildCatchUpWriter(env: Env): CatchUpWriter {
-  if (writerOverride) return writerOverride(env);
-  if (aiFaked(env)) return new FakeCatchUpWriter();
-  return new OpenAiCatchUpWriter(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
-}
 
 /** The recent human conversation, oldest first, clipped for the prompt. */
 async function recentConversation(env: Env, incidentId: string): Promise<CatchUpInput["messages"]> {
@@ -255,7 +244,7 @@ export async function sendCatchUp(env: Env, incidentId: string, channelId: strin
   const inc = await loadRow(env, incidentId);
   if (!inc || tooEarly(env, inc, now)) return false;
   if (!(await claimCatchUp(env, incidentId, userId, now))) return false;
-  const slack = buildRouterSlack(env);
+  const slack = deps(env).slack;
   const audit = (kind: string) =>
     auditSlack(env, userId, "incident.catch_up", { type: "incident", id: incidentId }, { kind }).catch(() => {});
 
@@ -273,7 +262,7 @@ export async function sendCatchUp(env: Env, incidentId: string, channelId: strin
   let body: string | null = null;
   try {
     const ctx = await buildIncidentContext(env, incidentId);
-    if (ctx) body = await buildCatchUpWriter(env).write({ ctx, messages: await recentConversation(env, incidentId), now });
+    if (ctx) body = await deps(env).catchUpWriter.write({ ctx, messages: await recentConversation(env, incidentId), now });
   } catch {
     body = null;
   }

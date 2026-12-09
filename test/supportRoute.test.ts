@@ -1,8 +1,6 @@
 // Support-only route (#202): minor incidents that are ours but need no Engineering.
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { declareIncident } from "../src/incidents/commands";
 import { setRoutingPath } from "../src/incidents/routing";
 import { rolesForPath } from "../src/roles/service";
@@ -11,6 +9,7 @@ import { dashboardBlocks } from "../src/incidents/dashboard";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const TEAM = "T_E2E";
 const SECRET = "e2e-signing-secret";
@@ -23,12 +22,10 @@ const routeOf = async (id: string) =>
 describe("support-only route (#202)", () => {
   const created: string[] = [];
   beforeEach(() => {
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
+    __resetDeps();
     for (const id of created.splice(0)) {
       for (const t of ["incident_updates", "incident_roles", "incident_messages", "incident_channels"]) {
         await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();

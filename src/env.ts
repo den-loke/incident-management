@@ -41,8 +41,8 @@ export interface Env {
   JIRA_PROJECT_KEY?: string; // e.g. INC
   JIRA_ISSUE_TYPE?: string; // defaults to "Task"
 
-  AUTH_MODE?: string; // "bypass" for E2E; unset/"slack" in prod
-  /** "1" fakes Slack/OpenAI/Twilio in-process (local dev, test runner); "0" forces real. Unset: follows AUTH_MODE=bypass. Never in production. See src/clients/deps.ts. */
+  AUTH_MODE?: string; // "bypass" stubs the sign-in session (local dev, E2E); unset/"slack" in prod. Sign-in only.
+  /** "1" runs Slack and OpenAI as in-process fakes (local no-Slack dev). Unset/"0": real. Ignored in production. See src/clients/deps.ts. */
   FAKE_INTEGRATIONS?: string;
 
   // Public base URL of the deployed dashboard (e.g. https://incident-management-test.<sub>.workers.dev).

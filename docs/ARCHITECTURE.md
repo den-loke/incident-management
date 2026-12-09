@@ -270,6 +270,9 @@ Alarms, and the Workers test runner (`@cloudflare/vitest-plugin` / Miniflare) le
   assert the 15-min progress update fired.
 - **OpenAI determinism** → recorded/seeded responses so assertions are stable.
 - **Auth** → `AUTH_MODE=bypass` stubs the Slack session (see §7).
+- **Outbound clients** → `__setDeps({ slack, summarizer, … })` from
+  `src/clients/deps.ts` swaps any client for a fake, in every module at once;
+  `__resetDeps()` in `afterEach` (see §10).
 
 **One test run:** forge signed Slack events → assert incident channel created +
 internal status incident opened → advance alarm → assert progress update posted &
@@ -312,9 +315,29 @@ test, not the backbone.
 | MCP agent tokens | Managed on the web **MCP agents** page. Only Engineering team members can create or revoke them. Individual credentials are SHA-256 hashed in D1, shown only on creation, and immediately revocable. A token only works while its creator is still on the Engineering team. `POST /mcp` is disabled until a token exists. Replaces the old shared `MCP_TOKEN` secret. | ✅ managed in app |
 | `DEPLOYMENT_ENV` | Deployment marker var: `test` or `production` (set per env in `wrangler.jsonc`). Only exact `test` permits the practice API and time compression; unset = both disabled | ✅ var |
 | `PRACTICE_API_TOKEN` | Bearer token for the practice API at `/api/practice/*`. Set as a secret on the **test** env only, never production; unset = practice API disabled | ⬜ test env only |
-| `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod. Sign-in only (stub session). | ⬜ (E2E only) |
-| `FAKE_INTEGRATIONS` | `1` runs Slack/OpenAI as in-process fakes (local no-Slack dev, test runner); `0` forces real. Unset follows `AUTH_MODE=bypass`. Ignored when `DEPLOYMENT_ENV=production`. Decided in `src/clients/deps.ts`, the only place a real Slack client is built. | ⬜ (dev only) |
+| `AUTH_MODE` | `bypass` stubs the sign-in session (local dev, E2E); unset/`slack` in prod. **Sign-in only**: it does not fake any integration. | ⬜ (E2E only) |
+| `FAKE_INTEGRATIONS` | `1` (or `true`) runs Slack and OpenAI as in-process fakes (local no-Slack dev). Unset or `0`: real. Ignored when `DEPLOYMENT_ENV=production`. Independent of `AUTH_MODE`. Read only by `src/clients/deps.ts` (see below). | ⬜ (dev only) |
 | `TIME_SCALE` | Test-only response-timer divisor, default 1; configured as `60` in `env.test` only | ⬜ (test only) |
+
+**Outbound clients and fakes (`src/clients/deps.ts`):** production code never
+constructs a Slack, OpenAI, Twilio, Jira or usergroup client. It asks
+`deps(env)` for one: `slack`, `summarizer` (progress updates and post-mortem
+drafts), `statusSink`, `twilio` and `issueTracker` (null until their vars are
+set), `usergroups`, `intentClassifier`, `incidentAnswerer`, `catchUpWriter`
+and `askModel`. Each is built on first use. `deps.ts` is the only code that
+reads `FAKE_INTEGRATIONS`. When it is on, Slack and every OpenAI helper are
+fakes. The OpenAI helpers also fall back to fakes when `OPENAI_API_KEY` is
+unset. Twilio and Jira are not faked: unset credentials mean "off". The incident
+DO uses `incidentDeps(env)`: the same clients, but a faked Slack and summarizer
+persist for the life of the isolate, so a fake channel keeps its history across
+the DO's requests. Tests replace any client with one hook,
+`__setDeps({ slack: () => fake })`, and clear them with `__resetDeps()`.
+`test/architecture.test.ts` fails if a client is constructed anywhere else, if
+`AUTH_MODE` is read outside `src/auth/`, or if a new per-module `__set…` hook
+appears. Five hooks remain on purpose. They are not clients built from env:
+`__setNextIncidentNumber`, `__setStatuspageOptions` (the Statuspage sink's
+fetch and sleep), `__setPartnerFetch`, and the cached Slack `users.list` readers
+`__setPeopleFetch` and `__setDirectoryFetch`.
 
 **Test time compression:** `src/timeScale.ts` divides the incident DO update-alarm
 interval, SEV1/2/3 stale-update thresholds and repeat-reminder cooldowns, and the

@@ -1,15 +1,14 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setDeclareSlackClient, declareIncident, postIncidentUpdate } from "../src/incidents/commands";
-import { __setRolesSlackClient, claimRole } from "../src/roles/service";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
+import { routeSlackEvent } from "../src/router";
+import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
+import { claimRole } from "../src/roles/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { FakeCatchUpWriter, __setCatchUpWriter, renderCatchUpInput } from "../src/incidents/catchUp";
+import { FakeCatchUpWriter, renderCatchUpInput } from "../src/incidents/catchUp";
 import { recordIncidentMessage } from "../src/incidents/messages";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // Late-joiner catch-up (#266).
 describe("member_joined_channel catch-up", () => {
@@ -17,19 +16,10 @@ describe("member_joined_channel catch-up", () => {
   const ids: string[] = [];
   beforeEach(() => {
     slack = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
-    __setDeclareSlackClient(() => slack);
-    __setRolesSlackClient(() => slack);
-    __setStakeholderSlackClient(() => slack);
-    __setRouterSlackClient(() => slack);
+    __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setCatchUpWriter(undefined);
-    __setDeclareSlackClient(undefined);
-    __setRolesSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
-    __setRouterSlackClient(undefined);
+    __resetDeps();
     for (const id of ids.splice(0)) {
       for (const t of ["incident_updates", "incident_roles", "incident_channels", "incident_messages", "incident_catch_ups"]) {
         await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
@@ -54,7 +44,7 @@ describe("member_joined_channel catch-up", () => {
 
   it("sends a late joiner an AI catch-up only they can see", async () => {
     const writer = new FakeCatchUpWriter("• Checkout is failing for AU venues.\n• <@U_ENG> rolled back the deploy.");
-    __setCatchUpWriter(() => writer);
+    __setDeps({ catchUpWriter: () => writer });
     const { incidentId, channelId } = await incident(10 * 60_000);
     await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_ENG");
     await postIncidentUpdate(env as any, incidentId, "Rolled back the bad deploy", "identified", { by: "<@U_ENG>" });
@@ -76,7 +66,7 @@ describe("member_joined_channel catch-up", () => {
   });
 
   it("falls back to the plain status lines when the model gives nothing", async () => {
-    __setCatchUpWriter(() => new FakeCatchUpWriter(null));
+    __setDeps({ catchUpWriter: () => new FakeCatchUpWriter(null) });
     const { incidentId, channelId } = await incident(10 * 60_000);
     await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_ENG");
     await postIncidentUpdate(env as any, incidentId, "Rolled back the bad deploy", "identified", { by: "<@U_ENG>" });
@@ -90,7 +80,7 @@ describe("member_joined_channel catch-up", () => {
   });
 
   it("defuses broadcast mentions in what the model wrote", async () => {
-    __setCatchUpWriter(() => new FakeCatchUpWriter("• <!channel> everything is down <!here>"));
+    __setDeps({ catchUpWriter: () => new FakeCatchUpWriter("• <!channel> everything is down <!here>") });
     const { channelId } = await incident(10 * 60_000);
     await join(channelId, "U_LATE");
     const [post] = toUser(channelId, "U_LATE");
@@ -100,7 +90,7 @@ describe("member_joined_channel catch-up", () => {
 
   it("writes each late joiner their own catch-up", async () => {
     const writer = new FakeCatchUpWriter();
-    __setCatchUpWriter(() => writer);
+    __setDeps({ catchUpWriter: () => writer });
     const { channelId } = await incident(20 * 60_000);
     await join(channelId, "U_ONE");
     await join(channelId, "U_TWO");
@@ -113,7 +103,7 @@ describe("member_joined_channel catch-up", () => {
 
   it("sends no second catch-up when the same person leaves and rejoins (#336)", async () => {
     const writer = new FakeCatchUpWriter();
-    __setCatchUpWriter(() => writer);
+    __setDeps({ catchUpWriter: () => writer });
     const { channelId } = await incident(20 * 60_000);
     await Promise.all([join(channelId, "U_FLAP"), join(channelId, "U_FLAP")]);
     expect((await join(channelId, "U_FLAP")).action).toBe("ignored");
@@ -126,7 +116,7 @@ describe("member_joined_channel catch-up", () => {
 
   it("catches a rejoiner up again once the cooldown has passed", async () => {
     const writer = new FakeCatchUpWriter();
-    __setCatchUpWriter(() => writer);
+    __setDeps({ catchUpWriter: () => writer });
     const { incidentId, channelId } = await incident(60 * 60_000);
     await join(channelId, "U_BACK");
     await env.DB.prepare("UPDATE incident_catch_ups SET sent_at = ? WHERE incident_id = ? AND slack_user_id = ?")

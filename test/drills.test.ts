@@ -1,7 +1,5 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setPracticeSlackClient } from "../src/practice/api";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { isDrillName, markDrill, purgeDrills } from "../src/incidents/drills";
@@ -11,6 +9,7 @@ import { buildInsights } from "../src/reporting/insights";
 import { listIncidentHistory } from "../src/reporting/followups";
 import { D1Db } from "../src/status/d1";
 import type { Env } from "../src/env";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // Unique ids and a far-past window so other files' rows don't interfere (shared D1).
 const REAL = "inc_drilltest_real";
@@ -36,11 +35,10 @@ async function cleanup(ids: string[]) {
 }
 
 beforeEach(() => {
-  __setIncidentClientOverrides({ slack: () => new FakeSlackClient(true), summarizer: () => new FakeSummarizer(true) });
+  __setDeps({ slack: () => new FakeSlackClient(true), summarizer: () => new FakeSummarizer(true) });
 });
 afterEach(() => {
-  __resetIncidentClientOverrides();
-  __setPracticeSlackClient(undefined);
+  __resetDeps();
 });
 afterAll(async () => cleanup([REAL, DRILL, ...declared]));
 
@@ -63,7 +61,7 @@ describe("drill tagging", () => {
   });
 
   it("practice API declares are drills", async () => {
-    __setPracticeSlackClient(() => new FakeSlackClient(true));
+    __setDeps({ slack: () => new FakeSlackClient(true) });
     const res = await SELF.fetch("https://x/api/practice/incidents", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: "Bearer e2e-practice-token" },

@@ -2,16 +2,13 @@ import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { announceWebPublish, applyPublishButton, applyReaction, closePendingSuggestions, recordSuggestion } from "../src/incidents/suggestions";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
-import { __setPostmortemSummarizer } from "../src/postmortem/service";
-import { __setDeclareSlackClient, declareIncident, resolveIncident } from "../src/incidents/commands";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
+import { declareIncident, resolveIncident } from "../src/incidents/commands";
 import { PM_KEEP_DRAFT_ACTION, PM_PUBLISH_ACTION, suggestPostmortemPublish } from "../src/postmortem/suggest";
 import { PostmortemStore } from "../src/postmortem/store";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // Unique ids for the no-DO cases (shared D1; clean only our own rows).
 const LONE = "inc_pmsug_lone";
@@ -83,19 +80,11 @@ async function declareAndResolve(name: string): Promise<string> {
 describe("post-mortem publish suggestion (Publish / Keep as draft buttons)", () => {
   beforeEach(async () => {
     slack = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
-    __setDashboardSlackClient(() => new FakeSlackClient(false));
-    __setDeclareSlackClient(() => slack);
-    __setPostmortemSummarizer(() => new FakeSummarizer());
+    __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
     await clean();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
-    __setDashboardSlackClient(undefined);
-    __setDeclareSlackClient(undefined);
-    __setPostmortemSummarizer(undefined);
+    __resetDeps();
     await clean();
   });
 

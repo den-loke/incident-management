@@ -1,11 +1,10 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
-import { __setPracticeSlackClient, practiceGate, PRACTICE_PERSONAS } from "../src/practice/api";
+import { practiceGate, PRACTICE_PERSONAS } from "../src/practice/api";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import type { Env } from "../src/env";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const TOKEN = "e2e-practice-token"; // matches vitest.config.ts binding
 const BASE = "https://example.com/api/practice/incidents";
@@ -36,18 +35,11 @@ let channelSlack: FakeSlackClient;
 
 describe("practice API (/api/practice)", () => {
   beforeEach(() => {
-    __setIncidentClientOverrides({
-      slack: () => new FakeSlackClient(true),
-      summarizer: () => new FakeSummarizer(true),
-    });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
     channelSlack = new FakeSlackClient(true);
-    __setPracticeSlackClient(() => channelSlack);
+    __setDeps({ slack: () => channelSlack, summarizer: () => new FakeSummarizer(true) });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
-    __setPracticeSlackClient(undefined);
+    __resetDeps();
     for (const id of created.splice(0)) {
       await env.DB.prepare(
         "DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)",
@@ -134,7 +126,8 @@ describe("practice API (/api/practice)", () => {
     const res = await call(`/${incidentId}/messages`, { body: { persona: "customer_success", text: "Told Acme <!channel> we're on it" } });
     expect(res.status).toBe(201);
 
-    const posted = channelSlack.posted.find((p) => p.channel === channelId);
+    // The persona's post (the drill banner from declare is in the same channel).
+    const posted = channelSlack.posted.find((p) => p.channel === channelId && p.text.startsWith("*[practice:"));
     expect(posted?.text).toBe("*[practice:customer_success]* Told Acme &lt;!channel&gt; we're on it");
 
     const { messages } = (await (await call(`/${incidentId}`)).json()) as {

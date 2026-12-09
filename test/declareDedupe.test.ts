@@ -1,13 +1,12 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent } from "../src/router";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setDeclareSlackClient, agoText, declareIncident, resolveIncident } from "../src/incidents/commands";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
+import { agoText, declareIncident, resolveIncident } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { titleKey } from "../src/counter";
 import { SESSION_COOKIE, makeSession, signSession } from "../src/auth/session";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // #147: the same title declared twice in quick succession (a double send, or
 // two people noticing the same outage) must not open two incidents.
@@ -28,14 +27,10 @@ async function incidentCount(name: string): Promise<number> {
 
 beforeEach(() => {
   slack = new FakeSlackClient();
-  __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
-  __setStakeholderSlackClient(() => slack);
-  __setDeclareSlackClient(() => slack);
+  __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
 });
 afterEach(() => {
-  __resetIncidentClientOverrides();
-  __setStakeholderSlackClient(undefined);
-  __setDeclareSlackClient(undefined);
+  __resetDeps();
 });
 
 describe("duplicate declares (#147)", () => {

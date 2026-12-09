@@ -7,8 +7,8 @@ import {
   __setPartnerFetch,
   type PartnerFeed,
 } from "../src/oncall/partnerMonitor";
-import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 const FEED: PartnerFeed = { id: "acme_pos", name: "Acme POS", url: "https://acme.example/api/v2/status.json" };
 const KEY = "partner:acme_pos";
@@ -51,11 +51,11 @@ describe("partner monitor — polling", () => {
     await clean();
     (env as any).ONCALL_FALLBACK_CHANNEL = FALLBACK;
     fake = new FakeSlackClient(false);
-    __setNotifierSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
   });
   afterEach(async () => {
     __setPartnerFetch(undefined);
-    __setNotifierSlackClient(undefined);
+    __setDeps({ slack: undefined });
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
     await clean();
   });

@@ -1,11 +1,11 @@
 import { env } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { escapeMrkdwn, neutralizeBroadcasts, unescapeSlackText } from "../src/slack/escape";
 import { dashboardText } from "../src/incidents/dashboard";
 import { confirmResolveBlocks } from "../src/incidents/jointResolve";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const INCIDENT_ID = "inc_escape_test_1";
 
@@ -48,9 +48,9 @@ describe("incident channel posts", () => {
   let slack: FakeSlackClient;
   beforeEach(() => {
     slack = new FakeSlackClient();
-    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
+    __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
   });
-  afterEach(() => __resetIncidentClientOverrides());
+  afterEach(() => __resetDeps());
   afterAll(async () => {
     for (const t of ["incident_messages", "incident_updates", "incident_channels"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(INCIDENT_ID).run();

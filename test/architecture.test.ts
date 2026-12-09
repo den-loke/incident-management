@@ -39,9 +39,11 @@ describe("architecture", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("only src/clients/deps.ts builds a real Slack client or decides on fakes", () => {
-    const build = /new WebApiSlackClient\(/;
-    // AUTH_MODE is about sign-in; whether Slack/OpenAI are faked is decided in deps.ts.
+  it("only src/clients/deps.ts builds outbound clients or decides on fakes", () => {
+    // Production code asks deps(env) for Slack, OpenAI, Twilio, Jira and the
+    // usergroup client; jira.ts keeps the JIRA_* config reader deps.ts calls.
+    const build = /new (WebApi\w+|OpenAi\w+|RestTwilioClient|Fake\w+)\(|\b(integrationsFaked|aiFaked)\(/;
+    // AUTH_MODE is about sign-in; whether Slack/OpenAI are faked is FAKE_INTEGRATIONS, in deps.ts.
     const authMode = /\.AUTH_MODE\b/;
     const offenders = Object.entries(sources)
       .filter(([path]) => path !== "../src/clients/deps.ts")
@@ -50,14 +52,33 @@ describe("architecture", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("tests swap clients through __setDeps, not per-module hooks", () => {
+    // The hooks left are not outbound clients built from env: deterministic
+    // incident numbers, the Statuspage sink's fetch/sleep, the partner-feed
+    // fetch, and the two Slack users.list readers (which cache their result).
+    const allowed = new Set([
+      "../src/clients/deps.ts:__setDeps",
+      "../src/clients/deps.ts:__resetDeps",
+      "../src/counter.ts:__setNextIncidentNumber",
+      "../src/status/statuspageGate.ts:__setStatuspageOptions",
+      "../src/oncall/partnerMonitor.ts:__setPartnerFetch",
+      "../src/slack/people.ts:__setPeopleFetch",
+      "../src/slack/directory.ts:__setDirectoryFetch",
+    ]);
+    const hooks = Object.entries(sources).flatMap(([path, text]) =>
+      [...text.matchAll(/export (?:function|const|let) (__\w+)/g)].map((m) => `${path}:${m[1]}`),
+    );
+    expect(hooks.filter((h) => !allowed.has(h))).toEqual([]);
+  });
+
   it("drill vs real for outside systems and real people is asked of the drill policy", () => {
     // Reading the real rotation for an incident must go through onCallFor, so a
     // drill (or an unreadable incident) can never name a real engineer.
     const rotation = /\b(whoIsOnCall|nextResponder)\(/;
     const rotationOk = (path: string) => path.startsWith("../src/oncall/") || path === "../src/incidents/drillPolicy.ts";
-    // Anything that builds the Jira or Statuspage client must check mayReach.
-    const outside = /\b(buildIssueTracker|buildStatuspageSink)\(/;
-    const definesOutside = new Set(["../src/clients/jira.ts"]);
+    // Anything that uses the Jira or Statuspage client must check mayReach.
+    const outside = /\.issueTracker\b|\b(buildIssueTracker|buildStatuspageSink)\(/;
+    const definesOutside = new Set(["../src/clients/jira.ts", "../src/clients/deps.ts"]);
     const offenders = Object.entries(sources)
       .filter(
         ([path, text]) =>

@@ -86,15 +86,11 @@ export class FakeIssueTracker implements IssueTracker {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type EnvLike = Record<string, any>;
 
-let trackerOverride: ((env: EnvLike) => IssueTracker | null) | undefined;
-/** Test seam: force a tracker (or null) regardless of env. */
-export function __setIssueTracker(f: ((env: EnvLike) => IssueTracker | null) | undefined): void {
-  trackerOverride = f;
-}
-
-/** Build a Jira tracker from env, or null when Jira is unconfigured. */
+/**
+ * Build a Jira tracker from env, or null when Jira is unconfigured. Callers
+ * use deps(env).issueTracker (src/clients/deps.ts), which tests can override.
+ */
 export function buildIssueTracker(env: EnvLike): IssueTracker | null {
-  if (trackerOverride) return trackerOverride(env);
   if (env.JIRA_BASE_URL && env.JIRA_EMAIL && env.JIRA_API_TOKEN && env.JIRA_PROJECT_KEY) {
     return new JiraClient({
       baseUrl: env.JIRA_BASE_URL,

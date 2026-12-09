@@ -14,6 +14,7 @@ import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { cancelResolveRequest, confirmResolve } from "./jointResolve";
+import { deps } from "../clients/deps";
 import { PostmortemStore } from "../postmortem/store";
 
 // The emoji names Slack sends in reaction_added (no colons).
@@ -221,7 +222,6 @@ async function settleStatuspage(
 ): Promise<void> {
   try {
     const { settleStatuspagePrompt } = await import("../status/statuspageGate");
-    const { buildDeclareSlack } = await import("./commands");
     let payload = {};
     try {
       payload = sug.payload ? JSON.parse(sug.payload) : {};
@@ -229,7 +229,7 @@ async function settleStatuspage(
       /* keep empty */
     }
     await settleStatuspagePrompt(
-      await buildDeclareSlack(env),
+      deps(env).slack,
       { channel: sug.channel, ts: sug.ts },
       payload,
       outcome,
@@ -286,10 +286,9 @@ async function dispatchAccept(env: Env, sug: Suggestion, userId: string): Promis
       // result follows as its own message.
       await settleStatuspage(env, sug, "approved", userId);
       const { publishStatuspageUpdate } = await import("../status/statuspageGate");
-      const { buildDeclareSlack } = await import("./commands");
-      const out = await publishStatuspageUpdate(
+        const out = await publishStatuspageUpdate(
         env,
-        await buildDeclareSlack(env),
+        deps(env).slack,
         sug.incident_id,
         { body: payload.body, status: payload.status },
         userId,
@@ -328,10 +327,9 @@ async function settlePublishPrompt(
 ): Promise<void> {
   try {
     const { settlePostmortemPrompt } = await import("../postmortem/suggest");
-    const { buildDeclareSlack } = await import("./commands");
     await settlePostmortemPrompt(
       env,
-      await buildDeclareSlack(env),
+      deps(env).slack,
       { incidentId: sug.incident_id, channel: sug.channel, ts: sug.ts },
       outcome,
       userId,
@@ -408,10 +406,9 @@ export async function announceWebPublish(env: Env, incidentId: string, decidedBy
       [incidentId],
     );
     if (!ch?.channel) return;
-    const { buildDeclareSlack } = await import("./commands");
     const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
     const who = decidedBy.startsWith("web:") ? `<@${decidedBy.slice(4)}> (web)` : `<@${decidedBy}>`;
-    await (await buildDeclareSlack(env)).postMessage(
+    await deps(env).slack.postMessage(
       ch.channel,
       `:white_check_mark: The post-mortem for *${incidentId}* was published by ${who}.${base ? ` <${base}/incidents/${incidentId}|Read it>.` : ""}`,
     );

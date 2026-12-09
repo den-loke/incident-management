@@ -1,10 +1,11 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sweepActionItemNudges, __setNudgeSlackClient } from "../src/postmortem/nudges";
+import { sweepActionItemNudges } from "../src/postmortem/nudges";
 import { PostmortemStore } from "../src/postmortem/store";
 import { listFollowUps } from "../src/reporting/followups";
 import { D1Db } from "../src/status/d1";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 const DAY = 86_400_000;
 const wipe = async () => {
@@ -19,7 +20,7 @@ describe("action item owners, due dates and nudges", () => {
   let itemId: string;
   beforeEach(async () => {
     fake = new FakeSlackClient(false);
-    __setNudgeSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     await wipe();
     await env.DB.prepare(
       "INSERT INTO incidents (id, name, status, severity, routing_path, created_at) VALUES ('INC-N1','Nudge test','resolved','sev2','internal',?)",
@@ -29,7 +30,7 @@ describe("action item owners, due dates and nudges", () => {
     itemId = pm.action_items[0].id;
   });
   afterEach(async () => {
-    __setNudgeSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await wipe();
   });
 

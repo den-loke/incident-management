@@ -11,14 +11,13 @@
 // deletes their own request while it's still open. Engineering changes status
 // and can edit or delete anything (moderation).
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import { Body } from "../http/validate";
 import type { Env } from "../env";
 import { getSession } from "../auth/oidc";
 import { recordAudit } from "../audit/log";
 import { resolveNames } from "../slack/directory";
 import { escapeMrkdwn } from "../slack/escape";
-import type { SlackClient } from "../clients/slack";
 import {
   STATUS_LABEL,
   boardUrl,
@@ -33,13 +32,6 @@ import {
   validateRequest,
   type RequestStatus,
 } from "./service";
-
-export function __setRequestsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("requests", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "requests");
-}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -141,7 +133,7 @@ export async function handleFeatureRequestRoute(
       const text =
         `Your feature request *${escapeMrkdwn(existing.title)}* is now *${STATUS_LABEL[patch.status!]}* ` +
         `(changed by <@${me}>). <${boardUrl(env, id)}|View it on the board>`;
-      ctx.waitUntil(buildSlack(env).postMessage(existing.created_by, text).then(() => undefined, () => undefined));
+      ctx.waitUntil(deps(env).slack.postMessage(existing.created_by, text).then(() => undefined, () => undefined));
     }
     return json(await getRequest(env, id, me));
   }

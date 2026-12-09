@@ -6,15 +6,13 @@
 // that a resolve in between had refused.
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { declareIncident } from "../src/incidents/commands";
 import { setIncidentRegions } from "../src/regions";
 import { setIncidentComponents } from "../src/incidentComponents";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 describe("incident field writes (one owner, compare-and-swap)", () => {
   const created: string[] = [];
@@ -30,14 +28,10 @@ describe("incident field writes (one owner, compare-and-swap)", () => {
 
   beforeEach(() => {
     slack = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
-    __setJointResolveSlackClient(() => slack);
-    __setDashboardSlackClient(() => slack);
+    __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
-    __setDashboardSlackClient(undefined);
+    __resetDeps();
     for (const id of created.splice(0)) {
       await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = ?").bind(id).run();
       await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = ?").bind(id).run();

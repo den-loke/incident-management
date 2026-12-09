@@ -3,16 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
 import { decideAlertRoute, routeNewAlert } from "../src/oncall/routing";
 import { promoteAlertToIncident } from "../src/oncall/escalation";
-import { __setNotifierSlackClient } from "../src/oncall/notifier";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setControlsSlackClient } from "../src/incidents/controls";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const KEY = "test_route_alert";
 const RESP = "U_route_a";
@@ -62,18 +55,10 @@ describe("alert routing — behavior", () => {
     (env as any).ONCALL_FALLBACK_CHANNEL = FALLBACK;
     (env as any).ONCALL_ACK_TIMEOUT_MIN = "10";
     fake = new FakeSlackClient(false);
-    __setNotifierSlackClient(() => fake);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-    __setRolesSlackClient(() => fake);
-    __setControlsSlackClient(() => fake);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
-    __resetIncidentClientOverrides();
-    __setRolesSlackClient(undefined);
-    __setControlsSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
+    __resetDeps();
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
     await clean();
   });

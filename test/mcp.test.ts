@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAgentToken } from "../src/mcp/agentTokens";
-import { __setUsergroupClient } from "../src/teams/service";
+import { __setDeps } from "../src/clients/deps";
 
 // Unique per file: shared D1 (isolatedStorage:false).
 const CREATOR = "U_MCP_TEST_CREATOR";
@@ -10,13 +10,13 @@ let TOKEN = "";
 let AGENT_ID = "";
 beforeAll(async () => {
   // The token's creator must be on Engineering (S_ENG_E2E in vitest.config.ts).
-  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+  __setDeps({ usergroups: () => ({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} }) });
   const created = await createAgentToken(env as any, AGENT_NAME, CREATOR);
   TOKEN = created.token;
   AGENT_ID = created.agent.id;
 });
 afterAll(async () => {
-  __setUsergroupClient(null);
+  __setDeps({ usergroups: undefined });
   await env.DB.prepare("DELETE FROM mcp_agent_tokens WHERE created_by = ?").bind(CREATOR).run();
 });
 

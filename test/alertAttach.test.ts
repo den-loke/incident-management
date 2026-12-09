@@ -8,12 +8,12 @@ import {
   ATTACH_ACTION_PREFIX,
   ATTACH_TO_ACTION_PREFIX,
   CREATE_INCIDENT_ACTION_PREFIX,
-  __setNotifierSlackClient,
 } from "../src/oncall/notifier";
 import { ackAlert } from "../src/oncall/escalation";
 import { attachAlertToIncident, listAttachTargets } from "../src/oncall/attach";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 // Issue #227: attach an on-call alert to an incident that is already open.
 // Rows are scoped by dedup_key / incident id prefix so they can be deleted
@@ -91,11 +91,11 @@ describe("attach an alert to an open incident (#227)", () => {
     await clean();
     (env as any).ONCALL_FALLBACK_CHANNEL = FALLBACK;
     fake = new FakeSlackClient(false);
-    __setNotifierSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
   });
 
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
+    __setDeps({ slack: undefined });
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
     await clean();
   });

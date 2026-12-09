@@ -4,12 +4,13 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { slackToSegments, slackToPlain } from "../web/src/lib/slackText";
-import { invalidSeverityLevel, invalidSeverityReply, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { claimRole, notApplicableText, __setRolesSlackClient } from "../src/roles/service";
+import { invalidSeverityLevel, invalidSeverityReply, FakeIntentClassifier } from "../src/incidents/intent";
+import { routeSlackEvent } from "../src/router";
+import { claimRole, notApplicableText } from "../src/roles/service";
 import { RoleStore } from "../src/roles/store";
 import { D1Db } from "../src/status/d1";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 describe("slackToSegments (#159)", () => {
   it("renders emoji shortcodes and bold", () => {
@@ -67,9 +68,9 @@ describe("invalidSeverityLevel (#149)", () => {
 
   it("replies with the real levels in the channel and changes nothing", async () => {
     const slack = new FakeSlackClient();
-    __setRouterSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const classifier = new FakeIntentClassifier();
-    __setIntentClassifier(() => classifier);
+    __setDeps({ intentClassifier: () => classifier });
     try {
       await env.DB.prepare(
         "INSERT INTO incidents (id, name, status, severity, created_at) VALUES ('inc_sev7', 'Sev7', 'investigating', 'sev1', ?)",
@@ -89,8 +90,7 @@ describe("invalidSeverityLevel (#149)", () => {
       const updates = await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = 'inc_sev7'").first<{ n: number }>();
       expect(updates?.n).toBe(0);
     } finally {
-      __setRouterSlackClient(undefined);
-      __setIntentClassifier(undefined);
+      __setDeps({ slack: undefined, intentClassifier: undefined });
       await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = 'inc_sev7'").run();
       await env.DB.prepare("DELETE FROM incidents WHERE id = 'inc_sev7'").run();
     }
@@ -101,14 +101,14 @@ describe("role claims follow the routing path (#160)", () => {
   let slack: FakeSlackClient;
   beforeEach(async () => {
     slack = new FakeSlackClient();
-    __setRolesSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     const now = new Date().toISOString();
     await env.DB.prepare(
       "INSERT INTO incidents (id, name, status, routing_path, created_at) VALUES ('inc_ext', 'Partner down', 'investigating', 'external', ?), ('inc_int', 'Checkout 500s', 'investigating', 'internal', ?)",
     ).bind(now, now).run();
   });
   afterEach(async () => {
-    __setRolesSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id IN ('inc_ext', 'inc_int')").run();
     await env.DB.prepare("DELETE FROM incidents WHERE id IN ('inc_ext', 'inc_int')").run();
   });

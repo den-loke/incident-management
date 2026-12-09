@@ -16,7 +16,7 @@
 // (declareIncident / postIncidentUpdate / requestResolve / confirmResolve), so a
 // practice run exercises the real engine rather than a parallel copy.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { isIncidentSeverity, isRoutingPath } from "../status/types";
@@ -28,7 +28,6 @@ import { confirmResolve, getResolutionRequest, requestResolve } from "../inciden
 import { recordAudit } from "../audit/log";
 import { keepDrills, markDrill, purgeDrills } from "../incidents/drills";
 import { reconcilePartner } from "../oncall/partnerMonitor";
-import type { SlackClient } from "../clients/slack";
 
 /** The fixed, documented persona set. Derived from who acts in an incident. */
 export const PRACTICE_PERSONAS = [
@@ -53,14 +52,6 @@ const MAX_TEXT = 10_000;
 // Timeline statuses a practice update may set. `resolved` is excluded on
 // purpose: resolution must go through the two-person request/confirm flow.
 const UPDATE_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
-
-/** Test hook: inject a fake Slack client for practice channel messages. */
-export function __setPracticeSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("practice", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "practice");
-}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -184,7 +175,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     // cleans up after each passing scenario). Non-drill ids are ignored.
     const body = request.headers.get("content-type")?.includes("json") ? await readBody(request) : null;
     const ids = Array.isArray(body?.ids) ? body.ids.filter((x): x is string => typeof x === "string") : undefined;
-    const result = await purgeDrills(env, buildSlack(env), ids);
+    const result = await purgeDrills(env, deps(env).slack, ids);
     await recordAudit(env, {
       actor: "practice:cleanup",
       action: "drills.purge",
@@ -309,7 +300,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     let ts: string | undefined;
     if (channel) {
       try {
-        ts = await buildSlack(env).postMessage(channel, `*[${actor}]* ${slackEscape(message)}`);
+        ts = await deps(env).slack.postMessage(channel, `*[${actor}]* ${slackEscape(message)}`);
       } catch {
         return json({ error: "slack_post_failed" }, 502);
       }

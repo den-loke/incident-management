@@ -26,12 +26,15 @@ CI (`.github/workflows/ci.yml`) runs exactly this gate on every PR and on `main`
 ## Local development WITHOUT Slack
 
 You can run and drive a full fake incident locally with no Slack workspace and
-no OpenAI key — the Durable Object swaps in in-process fakes when
-`AUTH_MODE=bypass`, while the internal status page is still written to the local
-D1.
+no OpenAI key: with `FAKE_INTEGRATIONS=1` every Slack and OpenAI client is an
+in-process fake (`src/clients/deps.ts`), while the internal status page is still
+written to the local D1. `AUTH_MODE=bypass` separately skips Slack sign-in on
+the dashboard.
 
 1. Copy `.dev.vars.example` to `.dev.vars` and use the **LOCAL NO-SLACK
-   PROFILE** at the bottom (`AUTH_MODE=bypass`, `SLACK_SIGNING_SECRET=dev-secret`).
+   PROFILE** at the bottom (`FAKE_INTEGRATIONS=1`, `AUTH_MODE=bypass`,
+   `SLACK_SIGNING_SECRET=dev-secret`). An older `.dev.vars` with only
+   `AUTH_MODE=bypass` now talks to real Slack/OpenAI: add `FAKE_INTEGRATIONS=1`.
 2. Start the Worker:
    ```bash
    npm run dev            # wrangler dev on 127.0.0.1:8787

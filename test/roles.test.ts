@@ -2,9 +2,10 @@ import { SELF, env, createExecutionContext, waitOnExecutionContext } from "cloud
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
 import { RoleStore } from "../src/roles/store";
-import { rolesBlocks, CLAIM_ACTION_PREFIX, __setRolesSlackClient } from "../src/roles/service";
+import { rolesBlocks, CLAIM_ACTION_PREFIX } from "../src/roles/service";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 const SIGNING_SECRET = "e2e-signing-secret";
 const encoder = new TextEncoder();
@@ -87,9 +88,9 @@ describe("rolesBlocks", () => {
 });
 
 describe("interactivity endpoint", () => {
-  beforeEach(() => __setRolesSlackClient(() => new FakeSlackClient(false)));
+  beforeEach(() => __setDeps({ slack: () => new FakeSlackClient(false) }));
   afterEach(async () => {
-    __setRolesSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id = 'inc_role'").run();
     await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = 'inc_role'").run();
     await env.DB.prepare("DELETE FROM incidents WHERE id = 'inc_role'").run();

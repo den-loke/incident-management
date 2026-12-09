@@ -10,11 +10,11 @@
 // model or callable from here. raise_incident and any future write tools are
 // never reachable through Ask.
 
-import { integrationsFaked } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
 import { recordAiCall } from "../ai/usage";
-import { fastModel, noReasoning } from "../ai/models";
+import { noReasoning } from "../ai/models";
 import { MCP_TOOLS } from "../mcp/server";
 
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
@@ -107,16 +107,6 @@ export class FakeAskModel implements AskModel {
   }
 }
 
-let modelOverride: ((env: Env) => AskModel) | undefined;
-export function __setAskModel(f: ((env: Env) => AskModel) | undefined): void {
-  modelOverride = f;
-}
-function buildModel(env: Env): AskModel | null {
-  if (modelOverride) return modelOverride(env);
-  if (integrationsFaked(env)) return new FakeAskModel();
-  if (!env.OPENAI_API_KEY) return null;
-  return new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env));
-}
 
 export interface Citation {
   tool: string;
@@ -166,7 +156,7 @@ export async function askQuestion(
   if (question.length > MAX_QUESTION) {
     return { ok: false, error: "question_too_long", message: `Keep questions under ${MAX_QUESTION} characters.` };
   }
-  const model = buildModel(env);
+  const model = deps(env).askModel;
   if (!model) return { ok: false, error: "not_configured", message: "Ask isn't configured on this deployment (no OpenAI key)." };
 
   // Count the question before calling the model, so a failure still counts.

@@ -3,37 +3,22 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
 import {
   handleSlackCommand,
-  __setCommandsSlackClient,
 } from "../src/slack/commands";
 import { declareIncident } from "../src/incidents/commands";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { DECLARE_MODAL_CALLBACK } from "../src/stakeholders/service";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SIGNING_SECRET = "e2e-signing-secret";
 const encoder = new TextEncoder();
 
 /** Wire EVERY Slack-touching seam (command handler + DO + roles/stakeholders/joint-resolve) to one fake. */
 function wireFakes(fake: FakeSlackClient) {
-  __setCommandsSlackClient(() => fake);
-  __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-  __setRolesSlackClient(() => fake);
-  __setStakeholderSlackClient(() => fake);
-  __setJointResolveSlackClient(() => fake);
+  __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
 }
 function unwireFakes() {
-  __setCommandsSlackClient(undefined);
-  __resetIncidentClientOverrides();
-  __setRolesSlackClient(undefined);
-  __setStakeholderSlackClient(undefined);
-  __setJointResolveSlackClient(undefined);
+  __resetDeps();
 }
 
 async function sign(rawBody: string, timestamp: string): Promise<string> {

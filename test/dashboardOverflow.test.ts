@@ -1,12 +1,11 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setControlsSlackClient } from "../src/incidents/controls";
 import { declareIncident } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 /** A signed block_actions payload for the dashboard card's overflow menu (#219). */
 async function choose(channel: string, user: string, optionValue: string) {
@@ -43,14 +42,12 @@ describe("dashboard card overflow menu (#219)", () => {
   let channel: string;
   beforeEach(async () => {
     fake = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-    __setControlsSlackClient(() => fake);
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
     ({ incidentId } = await declareIncident(env as any, "Overflow menu incident"));
     channel = (await new D1Db(env.DB).get<{ channel: string }>("SELECT channel FROM incident_channels WHERE incident_id = ?", [incidentId]))!.channel;
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setControlsSlackClient(undefined);
+    __resetDeps();
     for (const t of ["incident_updates", "incident_roles", "incident_channels"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(incidentId).run();
     }

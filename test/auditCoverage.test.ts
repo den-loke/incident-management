@@ -4,15 +4,14 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
-import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
-import { CLAIM_ACTION_PREFIX, __setRolesSlackClient } from "../src/roles/service";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
+import { handleSlackCommand } from "../src/slack/commands";
+import { CLAIM_ACTION_PREFIX } from "../src/roles/service";
 import { ingestAlert } from "../src/oncall/alerts";
 import { declareIncident } from "../src/incidents/commands";
 import { reconcileMaintenance, scheduleMaintenance } from "../src/maintenance/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SIGNING_SECRET = "e2e-signing-secret";
 const INC = "inc_auditcov";
@@ -72,18 +71,12 @@ async function clean() {
 describe("audit coverage: Slack actors", () => {
   beforeEach(async () => {
     const fake = new FakeSlackClient(false);
-    __setRolesSlackClient(() => fake);
-    __setCommandsSlackClient(() => fake);
-    __setJointResolveSlackClient(() => fake);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
     await clean();
     await seed();
   });
   afterEach(async () => {
-    __setRolesSlackClient(undefined);
-    __setCommandsSlackClient(undefined);
-    __setJointResolveSlackClient(undefined);
-    __resetIncidentClientOverrides();
+    __resetDeps();
     await clean();
   });
 

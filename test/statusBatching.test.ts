@@ -3,11 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadStatus } from "../src/ui/statusPage";
 import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
 import { claimRole } from "../src/roles/service";
-import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // loadStatus fetches each kind of per-incident data in one query for all
 // incidents (#252). Rows must still land on the right incident.
@@ -15,14 +13,10 @@ describe("loadStatus batching (#252)", () => {
   const ids: string[] = [];
   beforeEach(() => {
     const fake = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-    __setRolesSlackClient(() => fake);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRolesSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
+    __resetDeps();
     for (const id of ids.splice(0)) {
       for (const t of ["incident_updates", "incident_roles", "incident_channels", "incident_messages"]) {
         await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();

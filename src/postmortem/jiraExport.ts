@@ -7,17 +7,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { PostmortemStore } from "./store";
-import type { IssueTracker } from "../clients/jira";
-import { buildIssueTracker, __setIssueTracker } from "../clients/jira";
-
-// Re-export the shared test seam so existing importers (tests) keep working —
-// there is ONE override variable now, in ../clients/jira.
-export { __setIssueTracker };
-
-/** Build the tracker from env, or null when Jira is not configured. */
-function buildTracker(env: Env): IssueTracker | null {
-  return buildIssueTracker(env);
-}
+import { deps } from "../clients/deps";
 
 export interface ExportResult {
   configured: boolean;
@@ -33,7 +23,7 @@ export async function exportActionItemsToJira(
   env: Env,
   incidentId: string,
 ): Promise<ExportResult> {
-  const tracker = buildTracker(env);
+  const tracker = deps(env).issueTracker;
   if (!tracker) return { configured: false, exported: 0 };
 
   const db = new D1Db(env.DB);

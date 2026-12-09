@@ -1,13 +1,10 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { recordAudit, listAudit } from "../src/audit/log";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -24,7 +21,7 @@ describe("audit log", () => {
     }
   };
   beforeEach(async () => {
-    __setIncidentClientOverrides({
+    __setDeps({
       slack: () => new FakeSlackClient(true),
       summarizer: () => new FakeSummarizer(true),
     });
@@ -33,7 +30,7 @@ describe("audit log", () => {
     await clean();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
+    __resetDeps();
     await clean();
   });
 

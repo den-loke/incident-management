@@ -1,13 +1,10 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setJointResolveSlackClient, confirmResolve } from "../src/incidents/jointResolve";
+import { confirmResolve } from "../src/incidents/jointResolve";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -30,15 +27,10 @@ function post(path: string, cookie: string | null, body: unknown) {
 
 describe("incident management API", () => {
   beforeEach(() => {
-    __setIncidentClientOverrides({
-      slack: () => new FakeSlackClient(true),
-      summarizer: () => new FakeSummarizer(true),
-    });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer(true) });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
+    __resetDeps();
     for (const t of ["incident_resolution_requests", "postmortem_action_items", "postmortems", "incident_roles", "incident_updates", "incidents", "incident_channels"]) {
       await env.DB.prepare(`DELETE FROM ${t}`).run();
     }

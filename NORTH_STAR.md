@@ -49,9 +49,10 @@ durability beat features.
   `authed(...)`. Don't add handlers to `src/index.ts`.
 - Web routes read request bodies through `Body` (`src/http/validate.ts`): a
   wrong-typed field is refused with a 400, never dropped or coerced.
-- Slack clients are built only by `src/clients/deps.ts` (`slackClient(env, scope)`),
-  which is also the only code that decides whether integrations are faked.
-  `AUTH_MODE` is about sign-in only.
+- Outbound clients (Slack, OpenAI, Twilio, Jira, usergroups) are built only by
+  `src/clients/deps.ts`: production code asks `deps(env)`, tests swap them with
+  `__setDeps(...)` / `__resetDeps()` (no per-module `__set…Client` hooks). Only
+  `FAKE_INTEGRATIONS` decides on fakes. `AUTH_MODE` is about sign-in only.
 - Drill vs real for anything that leaves the incident (Statuspage, Jira, who is
   on call) is asked of `src/incidents/drillPolicy.ts` (`mayReach`, `onCallFor`).
   An incident that can't be read counts as neither: it reaches nothing and

@@ -23,7 +23,7 @@
 // entry points share one modal and one view_submission handler on
 // /slack/interactivity. See docs/ARCHITECTURE.md §4.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
@@ -37,19 +37,10 @@ import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
 import { escapeMrkdwn, unescapeSlackText } from "./escape";
 import { isRoutingPath, ROUTING_PATH_LABEL } from "../status/types";
-import type { SlackClient } from "../clients/slack";
 import {
   INCIDENT_STATUSES,
   type IncidentStatus,
 } from "../status/types";
-
-// --- Test/bypass seam, mirroring the other Slack-touching services. ---
-export function __setCommandsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("commands", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "commands");
-}
 
 // Slack requires a status the human types; only the three PRE-resolved
 // lifecycle states are settable via `/incident status` (resolve has its own
@@ -187,7 +178,7 @@ async function handleDrill(
       (async () => {
         const outcome = await pageDrillOnCall(env, here, payload.user_id);
         if (outcome.result !== "paged") {
-          await buildSlack(env).postEphemeral(payload.channel_id, payload.user_id, drillPageText(outcome));
+          await deps(env).slack.postEphemeral(payload.channel_id, payload.user_id, drillPageText(outcome));
         }
       })().catch(() => {}),
     );
@@ -212,7 +203,7 @@ async function handleDrill(
       });
       if (duplicate) return;
       await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash", drill: true });
-      await buildSlack(env)
+      await deps(env).slack
         .postMessage(channelId, `Drill started by <@${payload.user_id}>.`)
         .catch(() => {});
     })(),
@@ -255,12 +246,12 @@ async function handleDeclare(
         // Nothing new was opened (#147). The source channel got the pointer;
         // when declared from the incident channel itself, say it there.
         if (!payload.channel_id || payload.channel_id === channelId) {
-          await buildSlack(env).postMessage(channelId, `<@${payload.user_id}> ${duplicate.notice}`).catch(() => {});
+          await deps(env).slack.postMessage(channelId, `<@${payload.user_id}> ${duplicate.notice}`).catch(() => {});
         }
         return;
       }
       await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash" });
-      await buildSlack(env)
+      await deps(env).slack
         .postMessage(channelId, `Incident declared by <@${payload.user_id}>.`)
         .catch(() => {});
     })(),
@@ -404,7 +395,7 @@ async function handleEscalate(
   const { note } = parsed;
   // Everyone mentioned up front is paged (#335), not only the first; yourself
   // and the incident app are refused with a reason instead of "paged".
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   const lines: string[] = [];
   const targets: string[] = [];
   // Checked in parallel: Slack needs the reply within 3 seconds.

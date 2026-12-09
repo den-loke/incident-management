@@ -14,7 +14,7 @@ import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
 import { CANCEL_RESOLVE_ACTION, CONFIRM_RESOLVE_ACTION, cancelResolveRequest, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
-import { buildDeclareSlack } from "../incidents/commands";
+import { deps } from "../clients/deps";
 import {
   CONFIRM_RESOLVE_REQUEST_ACTION,
   DISMISS_TRIGGER_ACTION,
@@ -282,8 +282,7 @@ async function applyBlockActions(
     });
     // Claiming a role answers an escalation too (#279).
     const { acknowledgeEscalation } = await import("../incidents/escalate");
-    const { buildRouterSlack } = await import("../router");
-    await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, channelId, userId).catch(() => false);
+    await acknowledgeEscalation(env, deps(env).slack, row.incident_id, channelId, userId).catch(() => false);
     return;
   }
 
@@ -294,7 +293,7 @@ async function applyBlockActions(
       await auditSlack(env, userId, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });
     } else {
       const { resolvedNotice } = await import("../incidents/openGuard");
-      await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, resolvedNotice(row.incident_id))).catch(() => {});
+      await Promise.resolve().then(() => deps(env).slack.postEphemeral(channelId, userId, resolvedNotice(row.incident_id))).catch(() => {});
     }
     return;
   }
@@ -323,7 +322,7 @@ async function applyBlockActions(
       ok: outcome.ok,
       until: outcome.ok ? outcome.until : null,
     });
-    const slack = await buildDeclareSlack(env);
+    const slack = deps(env).slack;
     const promptTs = payload.container?.message_ts ?? payload.message?.ts;
     if (outcome.ok) {
       // Answered: rewrite the prompt without its buttons, as the resolve cards are (#333).

@@ -6,39 +6,25 @@ import {
   fallbackAnswer,
   answerMention,
   FakeIncidentAnswerer,
-  __setIncidentAnswerer,
   type IncidentContext,
 } from "../src/incidents/answerer";
 import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
 import { setSeverity } from "../src/incidents/severity";
 import { claimRole } from "../src/roles/service";
-import {
-  __resetIncidentClientOverrides,
-  __setIncidentClientOverrides,
-} from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setControlsSlackClient } from "../src/incidents/controls";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { PostmortemStore } from "../src/postmortem/store";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 describe("incident answerer", () => {
   const created: string[] = [];
   beforeEach(() => {
     const fake = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-    __setRolesSlackClient(() => fake);
-    __setControlsSlackClient(() => fake);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRolesSlackClient(undefined);
-    __setControlsSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
-    __setIncidentAnswerer(undefined);
+    __resetDeps();
     for (const id of created.splice(0)) {
       await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = ?").bind(id).run();
       await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id = ?").bind(id).run();
@@ -196,7 +182,7 @@ describe("incident answerer", () => {
   it("answerMention answers via the injected answerer", async () => {
     const { incidentId } = await declare("Payments flaky");
     const fake = new FakeIncidentAnswerer();
-    __setIncidentAnswerer(() => fake);
+    __setDeps({ incidentAnswerer: () => fake });
     const reply = await answerMention(env as any, incidentId, "how bad is it?");
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0].question).toBe("how bad is it?");

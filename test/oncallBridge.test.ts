@@ -2,13 +2,9 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
 import { promoteAlertToIncident } from "../src/oncall/escalation";
-import { __setNotifierSlackClient } from "../src/oncall/notifier";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const KEY = "test_bridge_alert";
 const FALLBACK = "C_bridge_fallback";
@@ -35,13 +31,11 @@ describe("alert → incident bridge (slice 5)", () => {
     await clean();
     (env as any).ONCALL_FALLBACK_CHANNEL = FALLBACK;
     fake = new FakeSlackClient(false);
-    __setNotifierSlackClient(() => fake);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
   });
 
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
-    __resetIncidentClientOverrides();
+    __resetDeps();
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
     await clean();
   });

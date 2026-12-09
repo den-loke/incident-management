@@ -1,10 +1,9 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 
@@ -25,13 +24,11 @@ describe("claiming a role from the web", () => {
   };
   beforeEach(async () => {
     const fake = new FakeSlackClient(true);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer(true) });
-    __setRolesSlackClient(() => fake);
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer(true) });
     await clean();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRolesSlackClient(undefined);
+    __resetDeps();
     await clean();
   });
 

@@ -5,16 +5,9 @@ import { InternalStatusSink } from "../src/status/internalSink";
 import { D1Db } from "../src/status/d1";
 import { rolesForPath, rolesBlocks } from "../src/roles/service";
 import { declareIncident } from "../src/incidents/commands";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setControlsSlackClient } from "../src/incidents/controls";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const TEAM = "T_E2E";
 const SECRET = "e2e-signing-secret";
@@ -66,18 +59,10 @@ describe("routing paths — declare", () => {
   let fake: FakeSlackClient;
   beforeEach(() => {
     fake = new FakeSlackClient(false);
-    __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-    __setRolesSlackClient(() => fake);
-    __setControlsSlackClient(() => fake);
-    __setDashboardSlackClient(() => fake);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRolesSlackClient(undefined);
-    __setControlsSlackClient(undefined);
-    __setDashboardSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
+    __resetDeps();
     await cleanIncidents();
   });
 
@@ -121,16 +106,10 @@ describe("routing paths — declare", () => {
 
 describe("routing paths — web API", () => {
   beforeEach(() => {
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
-    __setRolesSlackClient(() => new FakeSlackClient(false));
-    __setControlsSlackClient(() => new FakeSlackClient(false));
-    __setStakeholderSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRolesSlackClient(undefined);
-    __setControlsSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
+    __resetDeps();
     await cleanIncidents();
   });
 

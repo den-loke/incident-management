@@ -4,13 +4,9 @@ import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { ingestAlert } from "../src/oncall/alerts";
 import { escalateNew } from "../src/oncall/escalation";
 import { buildOncallSection } from "../src/oncall/webApi";
-import { __setNotifierSlackClient } from "../src/oncall/notifier";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -68,12 +64,10 @@ describe("on-call web section (slice 6)", () => {
     await clean();
     await seedResponders();
     (env as any).ONCALL_FALLBACK_CHANNEL = "C_wa_fallback";
-    __setNotifierSlackClient(() => new FakeSlackClient(false));
-    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
-    __resetIncidentClientOverrides();
+    __resetDeps();
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
     await clean();
   });

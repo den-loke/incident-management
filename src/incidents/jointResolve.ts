@@ -5,10 +5,9 @@
 // See ROADMAP.md. The actual resolve reuses resolveIncident (final update,
 // status=resolved, alarm off, post-mortem auto-draft).
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
-import type { SlackClient } from "../clients/slack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
 import { neutralizeBroadcasts } from "../slack/escape";
@@ -26,13 +25,6 @@ export interface ResolutionRequest {
 export const CONFIRM_RESOLVE_ACTION = "confirm_resolve";
 /** Cancel the pending request from its card (replaces the old ❌ reaction). */
 export const CANCEL_RESOLVE_ACTION = "cancel_resolve";
-
-export function __setJointResolveSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("jointResolve", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "jointResolve");
-}
 
 export async function getResolutionRequest(
   env: Env,
@@ -122,7 +114,7 @@ export async function requestResolve(
   }
   const current = await getResolutionRequest(env, incidentId);
   try {
-    const slack = buildSlack(env);
+    const slack = deps(env).slack;
     const ts = await slack.postBlocks(
       channelId,
       `Resolve requested by ${mentionOf(requestedBy)}. A different person should confirm: click Confirm resolve, or Cancel.`,
@@ -178,7 +170,7 @@ async function closeSupersededCard(env: Env, incidentId: string, old: Resolution
     for (const c of cards) {
       await db.run("UPDATE incident_suggestions SET status = 'rejected', decided_by = 'system', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel = ? AND ts = ?", [c.channel, c.ts]);
       const why = "replaced by a newer request";
-      await buildSlack(env).updateMessage(
+      await deps(env).slack.updateMessage(
         c.channel,
         c.ts,
         `Resolve request replaced. Requested by ${mentionOf(old.requested_by)}.`,
@@ -233,7 +225,7 @@ export async function confirmResolve(
 /** On a card from before the buttons, remove the bot's own seeded ✅/❌. */
 async function clearLegacyReactions(env: Env, msg: { channel: string; ts: string; payload: string | null }): Promise<void> {
   if (msg.payload?.includes('"ui":"buttons"')) return;
-  const slack = buildSlack(env);
+  const slack = deps(env).slack;
   if (!slack.removeReaction) return;
   for (const emoji of ["white_check_mark", "x"]) {
     try {
@@ -297,7 +289,7 @@ async function markRequestConfirmed(
       [confirmedBy, msg.channel, msg.ts],
     );
     const text = `Resolved. Requested by ${mentionOf(req.requested_by)}, confirmed by ${mentionOf(confirmedBy)}.`;
-    await buildSlack(env).updateMessage(
+    await deps(env).slack.updateMessage(
       msg.channel,
       msg.ts,
       text,
@@ -354,7 +346,7 @@ export async function cancelResolveRequest(
         ? `by ${mentionOf(reason.by)}`
         : `the status moved to ${reason.status} after it was made`;
     const text = `Resolve request cancelled (${why}). Requested by ${mentionOf(req.requested_by)}.`;
-    await buildSlack(env).updateMessage(msg.channel, msg.ts, text, cancelledResolveBlocks(req, why));
+    await deps(env).slack.updateMessage(msg.channel, msg.ts, text, cancelledResolveBlocks(req, why));
     await clearLegacyReactions(env, msg);
   } catch {
     /* non-fatal: the request is gone either way */
@@ -396,7 +388,7 @@ export async function explainConfirmRefusal(
         ? "That request is no longer open. Use the latest resolve request, or request a new one."
         : "There's no open resolve request for this incident (it may have been cancelled). Request a new resolve if it's fixed.";
   try {
-    await buildSlack(env).postEphemeral(channelId, userId, text);
+    await deps(env).slack.postEphemeral(channelId, userId, text);
   } catch {
     /* non-fatal */
   }

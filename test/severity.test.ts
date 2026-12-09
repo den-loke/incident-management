@@ -1,16 +1,12 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { declareIncident } from "../src/incidents/commands";
 import { setSeverity, swapSeverity } from "../src/incidents/severity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const TEAM = "T_E2E";
 const SECRET = "e2e-signing-secret";
@@ -28,15 +24,10 @@ describe("incident severity", () => {
   }
 
   beforeEach(() => {
-    __setIncidentClientOverrides({
-      slack: () => new FakeSlackClient(false),
-      summarizer: () => new FakeSummarizer(),
-    });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
+    __resetDeps();
     for (const id of created.splice(0)) {
       await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = ?").bind(id).run();
       await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = ?").bind(id).run();

@@ -1,21 +1,14 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
+import { routeSlackEvent } from "../src/router";
+import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, FakeIntentClassifier } from "../src/incidents/intent";
+import { FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
-import {
-  __resetIncidentClientOverrides,
-  __setIncidentClientOverrides,
-} from "../src/incident";
-import { __setJointResolveSlackClient, confirmResolve, getResolutionRequest, requestResolve } from "../src/incidents/jointResolve";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setControlsSlackClient } from "../src/incidents/controls";
+import { confirmResolve, getResolutionRequest, requestResolve } from "../src/incidents/jointResolve";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 describe("intent — ruleClassify", () => {
   it("stripMention removes a leading bot mention", () => {
@@ -79,25 +72,11 @@ describe("conversational control — router dispatch", () => {
   let slack: FakeSlackClient;
   beforeEach(() => {
     slack = new FakeSlackClient();
-    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
-    __setRouterSlackClient(() => slack);
-    __setJointResolveSlackClient(() => slack);
-    __setStakeholderSlackClient(() => slack);
-    __setRolesSlackClient(() => slack);
-    __setControlsSlackClient(() => slack);
-    __setIntentClassifier(() => new FakeIntentClassifier());
-    __setIncidentAnswerer(() => new FakeIncidentAnswerer());
+    __setDeps({ slack: () => slack, summarizer: () => new FakeSummarizer(), intentClassifier: () => new FakeIntentClassifier(), incidentAnswerer: () => new FakeIncidentAnswerer() });
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setRouterSlackClient(undefined);
-    __setJointResolveSlackClient(undefined);
-    __setStakeholderSlackClient(undefined);
-    __setRolesSlackClient(undefined);
-    __setControlsSlackClient(undefined);
-    __setIntentClassifier(undefined);
-    __setIncidentAnswerer(undefined);
-    for (const t of ["incident_resolution_requests", "incident_updates", "incident_roles", "incident_channels", "incidents"]) {
+    __resetDeps();
+    for (const t of ["incident_resolution_requests", "postmortem_action_items", "postmortems", "incident_suggestions", "incident_messages", "incident_updates", "incident_roles", "incident_channels", "incidents"]) {
       await env.DB.prepare(`DELETE FROM ${t}`).run();
     }
   });
@@ -113,9 +92,9 @@ describe("conversational control — router dispatch", () => {
 
   it("@bot update: <body> posts the body as typed even when the model trims it (#208)", async () => {
     // A model classifier that picks the right action but shortens the text.
-    __setIntentClassifier(() => ({
+    __setDeps({ intentClassifier: () => ({
       classify: async () => ({ action: "update", text: "balance service connection pool raised" }),
-    }));
+    }) });
     const { incidentId, channelId } = await declareInChannel("CV verbatim update");
     const res = await routeSlackEvent(
       mention(channelId, "<@U_BOT> update: balance service connection pool raised, monitoring"),
@@ -130,9 +109,9 @@ describe("conversational control — router dispatch", () => {
   });
 
   it("an update without an explicit colon body keeps the classifier's text (#208)", async () => {
-    __setIntentClassifier(() => ({
+    __setDeps({ intentClassifier: () => ({
       classify: async () => ({ action: "update", text: "pool raised" }),
-    }));
+    }) });
     const { incidentId, channelId } = await declareInChannel("CV model update");
     await routeSlackEvent(mention(channelId, "<@U_BOT> please let everyone know the pool was raised"), env as any);
     const updates = await new D1Db(env.DB).all<{ body: string }>(
@@ -176,7 +155,7 @@ describe("conversational control — router dispatch", () => {
   });
 
   it("@bot set status with a note → status notice in channel and note on the pinned card (#224)", async () => {
-    __setDashboardSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     try {
       const { incidentId, channelId } = await declareInChannel("CV status note");
       await routeSlackEvent(
@@ -198,12 +177,12 @@ describe("conversational control — router dispatch", () => {
       expect(card).toContain("*Latest update*\\n4.17 is live, consumer lag falling");
       expect(card).toContain("<@U_EDDIE>");
     } finally {
-      __setDashboardSlackClient(undefined);
+      __setDeps({ slack: undefined });
     }
   });
 
   it("@bot update: … → the pinned card shows it too (#224)", async () => {
-    __setDashboardSlackClient(() => slack);
+    __setDeps({ slack: () => slack });
     try {
       const { channelId } = await declareInChannel("CV update card");
       await routeSlackEvent(mention(channelId, "<@U_BOT> post an update: rolling back to 4.17", "U_EDDIE"), env as any);
@@ -213,7 +192,7 @@ describe("conversational control — router dispatch", () => {
       expect(JSON.stringify(slack.updated.at(-1)?.blocks ?? [])).not.toContain("<!channel>");
       expect(card).toContain("<@U_EDDIE>");
     } finally {
-      __setDashboardSlackClient(undefined);
+      __setDeps({ slack: undefined });
     }
   });
 
@@ -302,7 +281,7 @@ describe("conversational control — router dispatch", () => {
   it("a question the classifier labels summarize is answered to the asker (#171)", async () => {
     // The OpenAI classifier labelled this summarize in the nightly E2E, which
     // posted an unaddressed summary; the asker must get an addressed answer.
-    __setIntentClassifier(() => ({ classify: async () => ({ action: "summarize" as const }) }));
+    __setDeps({ intentClassifier: () => ({ classify: async () => ({ action: "summarize" as const }) }) });
     const { incidentId, channelId } = await declareInChannel("CV status question");
     slack.posted.length = 0;
     const res = await routeSlackEvent(
@@ -477,7 +456,7 @@ describe("conversational control — router dispatch", () => {
       [a.incidentId],
     );
     const fake = new FakeIncidentAnswerer();
-    __setIncidentAnswerer(() => fake);
+    __setDeps({ incidentAnswerer: () => fake });
     slack.posted.length = 0;
     const res = await routeSlackEvent(
       mention(a.channelId, `<@U_BOT> is this related to ${b.incidentId}? who leads each?`, "U_SUP"),
@@ -506,7 +485,7 @@ describe("conversational control — router dispatch", () => {
   it("a question in an incident's own channel carries no second incident (#300)", async () => {
     const a = await declareInChannel("CV single record question");
     const fake = new FakeIncidentAnswerer();
-    __setIncidentAnswerer(() => fake);
+    __setDeps({ incidentAnswerer: () => fake });
     await routeSlackEvent(mention(a.channelId, "<@U_BOT> who is the engineering lead?"), env as any);
     expect(fake.calls.at(-1)?.ctx.askedFrom).toBeUndefined();
     expect(renderContext(fake.calls.at(-1)!.ctx)).not.toContain("THIS INCIDENT");

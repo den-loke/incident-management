@@ -2,19 +2,14 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { recordSuggestion, applyReaction } from "../src/incidents/suggestions";
 import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import {
   requestResolve,
   getResolutionRequest,
-  __setJointResolveSlackClient,
 } from "../src/incidents/jointResolve";
-import { __setPostmortemSummarizer } from "../src/postmortem/service";
 import { declareIncident } from "../src/incidents/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // A standalone seeded incident id for the pure-dispatch (no-DO) cases.
 const INC = "inc_sug_test";
@@ -53,21 +48,14 @@ async function legacy(incidentId: string) {
 
 describe("emoji accept/reject on suggestions", () => {
   beforeEach(async () => {
-    __setIncidentClientOverrides({
-      slack: () => new FakeSlackClient(false),
-      summarizer: () => new FakeSummarizer(),
-    });
-    __setJointResolveSlackClient(() => new FakeSlackClient(false));
-    __setPostmortemSummarizer(() => new FakeSummarizer());
+    __setDeps({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
     await clean();
     await env.DB.prepare(
       "INSERT OR IGNORE INTO incidents (id, name, status, severity) VALUES (?, 'Suggestion test', 'investigating', 'sev2')",
     ).bind(INC).run();
   });
   afterEach(async () => {
-    __resetIncidentClientOverrides();
-    __setJointResolveSlackClient(undefined);
-    __setPostmortemSummarizer(undefined);
+    __resetDeps();
     await clean();
   });
 

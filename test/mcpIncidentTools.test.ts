@@ -1,17 +1,17 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createAgentToken } from "../src/mcp/agentTokens";
-import { __setUsergroupClient } from "../src/teams/service";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../src/incidents/read";
+import { __setDeps } from "../src/clients/deps";
 
 const CREATOR = "U_MCP_READ_CREATOR";
 let TOKEN = "";
 beforeAll(async () => {
-  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+  __setDeps({ usergroups: () => ({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} }) });
   TOKEN = (await createAgentToken(env as any, "read-test-agent", CREATOR)).token;
 });
 afterAll(async () => {
-  __setUsergroupClient(null);
+  __setDeps({ usergroups: undefined });
   await env.DB.prepare("DELETE FROM mcp_agent_tokens WHERE created_by = ?").bind(CREATOR).run();
 });
 

@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setDeps } from "../src/clients/deps";
 
 const TOKEN = "e2e-practice-token"; // matches vitest.config.ts binding
 const URL_ = "https://example.com/api/practice/partners/status";
@@ -31,9 +31,9 @@ async function clean() {
 describe("practice API: partner status", () => {
   beforeEach(async () => {
     await clean();
-    __setNotifierSlackClient(() => new FakeSlackClient(true));
+    __setDeps({ slack: () => new FakeSlackClient(true) });
   });
-  afterEach(() => __setNotifierSlackClient(undefined));
+  afterEach(() => __setDeps({ slack: undefined }));
   afterAll(clean);
 
   it("requires the practice token", async () => {

@@ -8,11 +8,10 @@ import type { Env } from "../src/env";
 import {
   Incident,
   ALARM_INTERVAL_MS,
-  __resetIncidentClientOverrides,
-  __setIncidentClientOverrides,
 } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // One shared fake per test so we can seed inbound messages and inspect
 // outbound posts across declare -> alarm -> resolve.
@@ -35,7 +34,7 @@ function command(body: unknown): Request {
 beforeEach(() => {
   slack = new FakeSlackClient();
   summarizer = new FakeSummarizer();
-  __setIncidentClientOverrides({
+  __setDeps({
     slack: () => slack,
     summarizer: () => summarizer,
     // sink is left to default: the real InternalStatusSink over the test D1.
@@ -43,7 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  __resetIncidentClientOverrides();
+  __resetDeps();
   vi.restoreAllMocks();
 });
 

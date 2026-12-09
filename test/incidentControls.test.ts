@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
 import { declareIncident } from "../src/incidents/commands";
 import {
-  __setControlsSlackClient,
   handleControlAction,
   submitControlModal,
   controlsBlocks,
@@ -17,32 +16,15 @@ import {
   ESCALATE_MODAL_CALLBACK,
   SEVERITY_MODAL_CALLBACK,
 } from "../src/incidents/controls";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
-import { __setRolesSlackClient } from "../src/roles/service";
-import { __setDashboardSlackClient } from "../src/incidents/dashboard";
-import { __setStakeholderSlackClient } from "../src/stakeholders/service";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 function wire(fake: FakeSlackClient) {
-  __setControlsSlackClient(() => fake);
-  __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
-  __setRolesSlackClient(() => fake);
-  __setStakeholderSlackClient(() => fake);
-  __setJointResolveSlackClient(() => fake);
-  __setDashboardSlackClient(() => fake);
+  __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
 }
 function unwire() {
-  __setControlsSlackClient(undefined);
-  __resetIncidentClientOverrides();
-  __setRolesSlackClient(undefined);
-  __setStakeholderSlackClient(undefined);
-  __setJointResolveSlackClient(undefined);
-  __setDashboardSlackClient(undefined);
+  __resetDeps();
 }
 
 async function updates(incidentId: string) {

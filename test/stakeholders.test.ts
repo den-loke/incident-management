@@ -15,15 +15,11 @@ import {
   DECLARE_ACTION,
   declareModalView,
   submitDeclareModal,
-  __setStakeholderSlackClient,
 } from "../src/stakeholders/service";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import {
-  __setIncidentClientOverrides,
-  __resetIncidentClientOverrides,
-} from "../src/incident";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 const SIGNING_SECRET = "e2e-signing-secret";
 const encoder = new TextEncoder();
@@ -143,16 +139,16 @@ describe("homeBlocks", () => {
 
 describe("publishHomeView", () => {
   beforeEach(() =>
-    __setStakeholderSlackClient(() => new FakeSlackClient(false)),
+    __setDeps({ slack: () => new FakeSlackClient(false) }),
   );
   afterEach(async () => {
-    __setStakeholderSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await cleanup();
   });
 
   it("publishes a home view reflecting stakeholder state", async () => {
     const fake = new FakeSlackClient(false);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     await new StakeholderStore(new D1Db(env.DB)).subscribe("U_ALICE");
     await publishHomeView(env as any, "U_ALICE");
     expect(fake.publishedViews).toHaveLength(1);
@@ -165,10 +161,10 @@ describe("publishHomeView", () => {
 
 describe("toggleStakeholder", () => {
   beforeEach(() =>
-    __setStakeholderSlackClient(() => new FakeSlackClient(false)),
+    __setDeps({ slack: () => new FakeSlackClient(false) }),
   );
   afterEach(async () => {
-    __setStakeholderSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await cleanup();
   });
 
@@ -186,12 +182,12 @@ describe("inviteStakeholdersToChannel", () => {
 
   it("invites every subscriber to the channel", async () => {
     const fake = new FakeSlackClient(false);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     const store = new StakeholderStore(new D1Db(env.DB));
     await store.subscribe("U_ALICE");
     await store.subscribe("U_BOB");
     await inviteStakeholdersToChannel(env as any, "C_INC");
-    __setStakeholderSlackClient(undefined);
+    __setDeps({ slack: undefined });
     expect(fake.invited).toHaveLength(1);
     expect(fake.invited[0]).toMatchObject({
       channel: "C_INC",
@@ -201,9 +197,9 @@ describe("inviteStakeholdersToChannel", () => {
 
   it("is a no-op when there are no subscribers", async () => {
     const fake = new FakeSlackClient(false);
-    __setStakeholderSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
     await inviteStakeholdersToChannel(env as any, "C_INC");
-    __setStakeholderSlackClient(undefined);
+    __setDeps({ slack: undefined });
     expect(fake.invited).toHaveLength(0);
   });
 });
@@ -225,15 +221,10 @@ describe("declareModalView", () => {
 describe("submitDeclareModal", () => {
   const fake = new FakeSlackClient(false);
   beforeEach(() => {
-    __setStakeholderSlackClient(() => fake);
-    __setIncidentClientOverrides({
-      slack: () => fake,
-      summarizer: () => new FakeSummarizer(),
-    });
+    __setDeps({ slack: () => fake, summarizer: () => new FakeSummarizer() });
   });
   afterEach(async () => {
-    __setStakeholderSlackClient(undefined);
-    __resetIncidentClientOverrides();
+    __resetDeps();
     fake.publishedViews = [];
     await env.DB.prepare("DELETE FROM incidents WHERE name = 'Modal-declared'").run();
     await cleanup();
@@ -276,10 +267,10 @@ describe("submitDeclareModal", () => {
 
 describe("Home-tab toggle via interactivity endpoint", () => {
   beforeEach(() =>
-    __setStakeholderSlackClient(() => new FakeSlackClient(false)),
+    __setDeps({ slack: () => new FakeSlackClient(false) }),
   );
   afterEach(async () => {
-    __setStakeholderSlackClient(undefined);
+    __setDeps({ slack: undefined });
     await cleanup();
   });
 

@@ -2,11 +2,12 @@ import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { alertDescription, ingestAlert } from "../src/oncall/alerts";
 import { routeNewAlert } from "../src/oncall/routing";
-import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX, __setNotifierSlackClient } from "../src/oncall/notifier";
+import { ACK_ACTION_PREFIX, CREATE_INCIDENT_ACTION_PREFIX } from "../src/oncall/notifier";
 import { ackAlert } from "../src/oncall/escalation";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { mapZendeskWebhook } from "../src/oncall/zendesk";
+import { __setDeps } from "../src/clients/deps";
 
 // Issues #152 (duplicate deliveries race), #166 (flaps after promotion) and
 // #167 (recovered alerts keep their buttons). Rows are scoped by dedup_key /
@@ -67,11 +68,11 @@ describe("alert lifecycle", () => {
     await clean();
     (env as any).ONCALL_FALLBACK_CHANNEL = FALLBACK;
     fake = new FakeSlackClient(false);
-    __setNotifierSlackClient(() => fake);
+    __setDeps({ slack: () => fake });
   });
 
   afterEach(async () => {
-    __setNotifierSlackClient(undefined);
+    __setDeps({ slack: undefined });
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
     await clean();
   });

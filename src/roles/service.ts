@@ -2,10 +2,9 @@
 // Incident roles service: posts the claim-buttons panel to the incident channel
 // and applies a claim from a Slack button press. See ROADMAP.md.
 
-import { setSlackOverride, slackClient } from "../clients/deps";
+import { deps } from "../clients/deps";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
-import type { SlackClient } from "../clients/slack";
 import { RoleStore } from "./store";
 import { INCIDENT_ROLES, ROLE_LABEL, type IncidentRole } from "./types";
 import type { RoutingPath } from "../status/types";
@@ -16,14 +15,6 @@ import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 // support (minor, no Engineering, #202) = only the Customer Support Lead.
 export function rolesForPath(path: RoutingPath): readonly IncidentRole[] {
   return path === "internal" ? INCIDENT_ROLES : (["customer_support_lead"] as const);
-}
-
-// Test/bypass seam mirroring the DO's client injection.
-export function __setRolesSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  setSlackOverride("roles", f);
-}
-function buildSlack(env: Env): SlackClient {
-  return slackClient(env, "roles");
 }
 
 // action_id encodes the role to claim: "claim_role:<role>".
@@ -96,7 +87,7 @@ export async function postRolesPanel(
       elements: [{ type: "mrkdwn", text: `<${url}|View this incident in the dashboard ↗>` }],
     });
   }
-  await buildSlack(env).postBlocks(channelId, text, blocks);
+  await deps(env).slack.postBlocks(channelId, text, blocks);
 }
 
 /** What a claim did: first claim, takeover from someone else, or a repeat. */
@@ -136,7 +127,7 @@ export async function claimRole(
   const db = new D1Db(env.DB);
   if (await isIncidentResolved(env, incidentId)) {
     try {
-      await buildSlack(env).postEphemeral(channelId, slackUserId, resolvedNotice(incidentId));
+      await deps(env).slack.postEphemeral(channelId, slackUserId, resolvedNotice(incidentId));
     } catch {
       /* non-fatal */
     }
@@ -151,7 +142,7 @@ export async function claimRole(
   );
   if (!rolesForPath(path?.routing_path ?? "internal").includes(role)) {
     try {
-      await buildSlack(env).postEphemeral(channelId, slackUserId, notApplicableText(role, path?.routing_path ?? "external"));
+      await deps(env).slack.postEphemeral(channelId, slackUserId, notApplicableText(role, path?.routing_path ?? "external"));
     } catch {
       /* non-fatal */
     }

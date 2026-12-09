@@ -2,7 +2,8 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { aiCallsToday } from "../src/ai/usage";
-import { __setAskModel, ASK_TOOLS, askQuestion, type AskModel, type ChatMessage, type ToolSpec } from "../src/ask/service";
+import { ASK_TOOLS, askQuestion, type AskModel, type ChatMessage, type ToolSpec } from "../src/ask/service";
+import { __setDeps } from "../src/clients/deps";
 
 const INC = "INC-98001";
 const ACTOR = "web:U_ASKTEST";
@@ -43,7 +44,7 @@ describe("Ask", () => {
       .run();
   });
   afterEach(async () => {
-    __setAskModel(undefined);
+    __setDeps({ askModel: undefined });
     await clean();
   });
 
@@ -52,7 +53,7 @@ describe("Ask", () => {
       { content: null, tool_calls: [call("get_incident", { incident_id: INC })] },
       { content: `${INC} was a SEV1 and is resolved.` },
     ]);
-    __setAskModel(() => model);
+    __setDeps({ askModel: () => model });
     const out = await askQuestion(env as any, "What happened in INC-98001?", ACTOR, { now: DAY });
     expect(out).toMatchObject({ ok: true, answer: `${INC} was a SEV1 and is resolved.` });
     if (!out.ok) throw new Error("expected an answer");
@@ -67,7 +68,7 @@ describe("Ask", () => {
       { content: null, tool_calls: [call("raise_incident", { name: "should never happen" })] },
       { content: "I can't do that." },
     ]);
-    __setAskModel(() => model);
+    __setDeps({ askModel: () => model });
     await askQuestion(env as any, "Raise an incident for me", ACTOR, { now: DAY });
     expect(seen[0].tools.map((t) => t.function.name).sort()).toEqual([...ASK_TOOLS].sort());
     expect(seen[1].messages.find((m) => m.role === "tool")!.content).toContain("not available");
@@ -78,7 +79,7 @@ describe("Ask", () => {
   it("stops after a few rounds even if the model keeps calling tools", async () => {
     const loop = { content: "partial", tool_calls: [call("get_report", {})] };
     const { model, seen } = scripted([loop, loop, loop, { content: "final" }]);
-    __setAskModel(() => model);
+    __setDeps({ askModel: () => model });
     const out = await askQuestion(env as any, "How are we doing this month?", ACTOR, { now: DAY });
     expect(out).toMatchObject({ ok: true, answer: "final" });
     expect(seen).toHaveLength(4);
@@ -89,7 +90,7 @@ describe("Ask", () => {
   it("has no daily cap: every question reaches the model and is counted", async () => {
     const replies = Array.from({ length: 5 }, (_, i) => ({ content: `answer ${i}` }));
     const { model, seen } = scripted(replies);
-    __setAskModel(() => model);
+    __setDeps({ askModel: () => model });
     for (let i = 0; i < 5; i++) {
       expect(await askQuestion(env as any, `question ${i}`, ACTOR, { now: DAY })).toMatchObject({ ok: true });
     }

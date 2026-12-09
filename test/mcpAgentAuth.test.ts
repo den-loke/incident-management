@@ -1,10 +1,9 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
-import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { __setUsergroupClient } from "../src/teams/service";
+import { __setDeps, __resetDeps } from "../src/clients/deps";
 
 // Unique ids for this file (shared D1, isolatedStorage:false).
 const SECRET = "e2e-signing-secret";
@@ -41,12 +40,14 @@ function mcp(token: string, body: unknown) {
 
 beforeEach(() => {
   engMembers = [ENG];
-  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? engMembers : []), setUsers: async () => {} });
-  __setIncidentClientOverrides({ slack: () => new FakeSlackClient(true), summarizer: () => new FakeSummarizer(true) });
+  __setDeps({
+    usergroups: () => ({ listUsers: async (id) => (id === "S_ENG_E2E" ? engMembers : []), setUsers: async () => {} }),
+    slack: () => new FakeSlackClient(true),
+    summarizer: () => new FakeSummarizer(true),
+  });
 });
 afterEach(() => {
-  __setUsergroupClient(null);
-  __resetIncidentClientOverrides();
+  __resetDeps();
 });
 afterAll(async () => {
   await env.DB.prepare("DELETE FROM mcp_agent_tokens WHERE agent_name LIKE ?").bind(`${AGENT_PREFIX}%`).run();

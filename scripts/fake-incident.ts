@@ -4,12 +4,13 @@
  * Events API requests — exactly as Slack would send them — so the Worker's real
  * verify -> ack -> route path runs. No Slack workspace, no network to Slack.
  *
- * The Worker must run with AUTH_MODE=bypass and a known SLACK_SIGNING_SECRET so
- * the Incident DO uses the in-process fake Slack/OpenAI clients (see
- * src/incident.ts) and this script can sign requests it will accept.
+ * The Worker must run with FAKE_INTEGRATIONS=1 and a known SLACK_SIGNING_SECRET
+ * so it uses the in-process fake Slack/OpenAI clients (see src/clients/deps.ts)
+ * and this script can sign requests it will accept.
  *
  * Usage:
- *   1) Put AUTH_MODE=bypass and SLACK_SIGNING_SECRET=dev-secret in .dev.vars
+ *   1) Put FAKE_INTEGRATIONS=1 and SLACK_SIGNING_SECRET=dev-secret in .dev.vars
+ *      (and AUTH_MODE=bypass to skip sign-in on the dashboard)
  *   2) npm run dev            # in one terminal (wrangler dev on :8787)
  *   3) npm run dev:fake-incident   # in another
  *
