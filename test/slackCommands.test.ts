@@ -147,6 +147,24 @@ describe("/incident declare", () => {
     expect(rows.length).toBe(0);
   });
 
+  it("refuses a title over 200 characters, for declare and drill, and says how long it is (#348)", async () => {
+    const long = "x".repeat(201);
+    const { text: declareReply } = await runCommand({ text: `declare ${long}`, user_id: "U_ALICE", channel_id: "C_GENERAL" });
+    expect(declareReply).toContain("201 characters");
+    expect(declareReply).toContain("Nothing was declared");
+    // A drill title gains "[DRILL] ", so 195 typed characters is 203 stored.
+    const { text: drillReply } = await runCommand({ text: `drill ${"y".repeat(195)}`, user_id: "U_ALICE", channel_id: "C_GENERAL" });
+    expect(drillReply).toContain("203 characters");
+    expect(fake.created).toHaveLength(0);
+    const rows = await new D1Db(env.DB).all("SELECT id FROM incidents");
+    expect(rows.length).toBe(0);
+  });
+
+  it("accepts a title of exactly 200 characters (#348)", async () => {
+    const { text } = await runCommand({ text: `declare ${"z".repeat(200)}`, user_id: "U_ALICE", channel_id: "C_GENERAL" });
+    expect(text).toContain("Declaring");
+  });
+
   it("stores a slash-declared title as typed, not with Slack's &amp; escaping (#359)", async () => {
     await runCommand({
       text: "declare Fish &amp; chips orders failing",

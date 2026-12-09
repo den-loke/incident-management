@@ -111,6 +111,18 @@ describe("routeSlackEvent", () => {
     expect(slack.ephemeral.at(-1)?.text).toContain("@bot declare");
   });
 
+  it("'@bot declare' with a title over 200 characters opens nothing and says how long it is (#348)", async () => {
+    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
+    const res = await routeSlackEvent(
+      callbackEvent({ type: "app_mention", channel: "C_ORIGIN", user: "U1", text: `<@U_BOT> declare ${"x".repeat(250)}` }),
+      env,
+    );
+    expect(res.action).toBe("ignored");
+    const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
+    expect(after!.n).toBe(before!.n);
+    expect(slack.ephemeral.at(-1)?.text).toContain("250 characters");
+  });
+
   it("declares a new incident on a declare trigger and records the channel map", async () => {
     const res = await routeSlackEvent(
       callbackEvent({

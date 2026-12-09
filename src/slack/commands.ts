@@ -30,7 +30,7 @@ import { D1Db } from "../status/d1";
 import { isUnreadableSoak, parseSoakNote } from "../incidents/soak";
 import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
-import { isBareDrillTag } from "../incidents/drills";
+import { INCIDENT_NAME_MAX, drillName, isBareDrillTag, titleTooLongText } from "../incidents/drills";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
@@ -207,6 +207,9 @@ async function handleDrill(
       "Usage: `/incident drill <title>` starts a drill. It runs like a real incident but only invites and pages the drill teams, and nothing goes to Statuspage or Jira.",
     );
   }
+  // The stored name gains a "[DRILL] " tag, so measure that (#348).
+  const drillTitle = drillName(arg);
+  if (drillTitle.length > INCIDENT_NAME_MAX) return ephemeral(titleTooLongText(drillTitle.length));
   ctx.waitUntil(
     (async () => {
       const { incidentId, channelId, duplicate } = await declareIncident(env, arg, undefined, undefined, undefined, {
@@ -255,6 +258,8 @@ async function handleDeclare(
   }
   // Only a drill tag ("[E2E]", "[DRILL]") is no title at all (#347).
   if (isBareDrillTag(title)) return ephemeral(DECLARE_TAG_ONLY);
+  // Same 200-character limit as the web, MCP and practice doors (#348).
+  if (title.length > INCIDENT_NAME_MAX) return ephemeral(titleTooLongText(title.length));
   ctx.waitUntil(
     (async () => {
       const { incidentId, channelId, duplicate } = await declareIncident(env, title, undefined, undefined, undefined, {

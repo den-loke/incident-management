@@ -6,7 +6,7 @@ import {
   commandRequest,
   declareIncident,
 } from "./incidents/commands";
-import { isBareDrillTag } from "./incidents/drills";
+import { INCIDENT_NAME_MAX, isBareDrillTag, titleTooLongText } from "./incidents/drills";
 import { publishHomeView } from "./stakeholders/service";
 import {
   buildIntentClassifier,
@@ -255,6 +255,13 @@ export async function routeSlackEvent(
         ? slack.postEphemeral(event.channel, event.user, DECLARE_NEEDS_TITLE)
         : slack.postMessage(event.channel, DECLARE_NEEDS_TITLE)
       ).catch(() => {});
+      return { action: "ignored" };
+    }
+    // Same 200-character limit as the web, MCP and practice doors (#348).
+    if (name.length > INCIDENT_NAME_MAX) {
+      const slack = buildRouterSlack(env);
+      const reply = titleTooLongText(name.length);
+      await (event.user ? slack.postEphemeral(event.channel, event.user, reply) : slack.postMessage(event.channel, reply)).catch(() => {});
       return { action: "ignored" };
     }
     const { incidentId, channelId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
