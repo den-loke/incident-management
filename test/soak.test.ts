@@ -16,7 +16,7 @@ import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/inci
 import { dashboardBlocks, __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { CONTROL_RESOLVE_ACTION } from "../src/incidents/controls";
 import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
+import { __setJointResolveSlackClient, confirmResolve, requestResolve } from "../src/incidents/jointResolve";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
@@ -402,5 +402,78 @@ describe("monitoring soak: end to end (#280)", () => {
     const until = Date.parse((await soakRow(incidentId))!.monitoring_until!);
     expect(until - before).toBeGreaterThanOrEqual(24 * 60_000);
     expect(until - before).toBeLessThan(24 * 60_000 + 5000);
+  });
+  describe("the prompt loses its buttons however the soak is settled (#357)", () => {
+    /** A soak that has ended and been prompted; returns the prompt's ts. */
+    async function endedSoak(title: string): Promise<{ incidentId: string; channelId: string; promptTs: string }> {
+      const { incidentId, channelId } = await declareIncident(env as any, title);
+      await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { by: "<@U_BOB>", soakMs: H });
+      const until = Date.parse((await soakRow(incidentId))!.monitoring_until!);
+      expect((await sweepStakeholderReminders(env as any, new Date(until + 1000))).reminded).toBe(1);
+      const prompt = fake.postedBlocks.find((b) => b.channel === channelId && b.text.includes("Soak ended"));
+      const stored = await env.DB.prepare("SELECT soak_prompt_ts FROM incidents WHERE id = ?")
+        .bind(incidentId)
+        .first<{ soak_prompt_ts: string | null }>();
+      expect(stored?.soak_prompt_ts).toBe(prompt!.ts);
+      fake.updated.length = 0;
+      return { incidentId, channelId, promptTs: prompt!.ts };
+    }
+    const rewrites = (channel: string, ts: string) => fake.updated.filter((u) => u.channel === channel && u.ts === ts);
+    const hasActions = (blocks: unknown[]) => JSON.stringify(blocks).includes('"actions"');
+
+    it("a resolve (request, then confirm) rewrites the prompt without buttons", async () => {
+      const { incidentId, channelId, promptTs } = await endedSoak("Soak settled by resolve");
+      await requestResolve(env as any, incidentId, channelId, "U0ANN0001", "all quiet");
+      const afterRequest = rewrites(channelId, promptTs);
+      expect(afterRequest).toHaveLength(1);
+      expect(afterRequest[0].text).toBe("Soak ended. Resolve requested by <@U0ANN0001>.");
+      expect(hasActions(afterRequest[0].blocks)).toBe(false);
+
+      expect(await confirmResolve(env as any, incidentId, "U0BEN0002")).toEqual({ ok: true });
+      const all = rewrites(channelId, promptTs);
+      expect(all).toHaveLength(2);
+      expect(all[1].text).toContain("Soak ended. Resolved by <@U0ANN0001>, confirmed by <@U0BEN0002>.");
+      expect(hasActions(all[1].blocks)).toBe(false);
+      const row = await env.DB.prepare("SELECT soak_prompt_ts FROM incidents WHERE id = ?")
+        .bind(incidentId)
+        .first<{ soak_prompt_ts: string | null }>();
+      expect(row?.soak_prompt_ts).toBeNull();
+
+      // A stale Extend on the old prompt acts on nothing and says why, privately.
+      await click(channelId, "U_CARA", SOAK_EXTEND_ACTION);
+      expect(fake.ephemeral.some((e) => e.user === "U_CARA" && e.text.includes("no soak to extend"))).toBe(true);
+      expect(rewrites(channelId, promptTs)).toHaveLength(2);
+    });
+
+    it("a status change off Monitoring rewrites the prompt", async () => {
+      const { incidentId, channelId, promptTs } = await endedSoak("Soak settled by status");
+      await postIncidentUpdate(env as any, incidentId, "error rate back up", "investigating", { by: "<@U_BOB>" });
+      const r = rewrites(channelId, promptTs);
+      expect(r).toHaveLength(1);
+      expect(r[0].text).toBe("Soak ended. Status changed to Investigating.");
+      expect(hasActions(r[0].blocks)).toBe(false);
+    });
+
+    it("a new soak rewrites the prompt, and the next check-back posts a new one", async () => {
+      const { incidentId, channelId, promptTs } = await endedSoak("Soak settled by new soak");
+      await postIncidentUpdate(env as any, incidentId, "watching again", "monitoring", { by: "<@U_BOB>", soakMs: 24 * H });
+      const r = rewrites(channelId, promptTs);
+      expect(r).toHaveLength(1);
+      expect(r[0].text).toContain("Soak ended. Monitoring again until");
+      expect(hasActions(r[0].blocks)).toBe(false);
+
+      const until = Date.parse((await soakRow(incidentId))!.monitoring_until!);
+      fake.postedBlocks.length = 0;
+      expect((await sweepStakeholderReminders(env as any, new Date(until + 1000))).reminded).toBe(1);
+      const next = fake.postedBlocks.find((b) => b.channel === channelId && b.text.includes("Soak ended"));
+      expect(next?.ts).toBeTruthy();
+      expect(next!.ts).not.toBe(promptTs);
+    });
+
+    it("a plain Monitoring update leaves the prompt and its buttons alone", async () => {
+      const { incidentId, channelId, promptTs } = await endedSoak("Soak not settled");
+      await postIncidentUpdate(env as any, incidentId, "still watching", "monitoring", { by: "<@U_BOB>" });
+      expect(rewrites(channelId, promptTs)).toHaveLength(0);
+    });
   });
 });

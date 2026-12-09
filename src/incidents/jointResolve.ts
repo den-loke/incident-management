@@ -144,6 +144,13 @@ export async function requestResolve(
   } catch {
     /* non-fatal */
   }
+  // A soak-ended prompt is answered by the request: take its buttons off (#357).
+  try {
+    const { settleSoakPrompt } = await import("./soak");
+    await settleSoakPrompt(env, incidentId, `Soak ended. Resolve requested by ${mentionOf(requestedBy)}.`, { keep: true });
+  } catch {
+    /* non-fatal */
+  }
   return getResolutionRequest(env, incidentId);
 }
 
@@ -227,6 +234,16 @@ export async function confirmResolve(
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
   await resolveIncident(env, incidentId, req.note ?? undefined);
+  try {
+    const { settleSoakPrompt } = await import("./soak");
+    await settleSoakPrompt(
+      env,
+      incidentId,
+      `:white_check_mark: Soak ended. Resolved by ${mentionOf(req.requested_by)}, confirmed by ${mentionOf(confirmedBy)}.`,
+    );
+  } catch {
+    /* non-fatal: the incident is resolved either way */
+  }
 
   // Close out the request message itself: swap the Confirm button for who
   // confirmed, so the channel visibly shows the two-person sign-off happened.

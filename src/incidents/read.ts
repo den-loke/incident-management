@@ -68,6 +68,7 @@ const INTERNAL_FIELDS = [
   "last_catch_up_ts",
   "last_catch_up_at",
   "soak_prompted_at",
+  "soak_prompt_ts",
   "last_reminded_at",
   "reminder_count",
   "keep_until",
