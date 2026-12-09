@@ -167,7 +167,11 @@ export async function sweepStakeholderReminders(
             .run();
           if (!claim.meta?.changes) continue;
           try {
-            await buildSlack(env).postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
+            const ts = await buildSlack(env).postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
+            // Kept so whatever settles the question can take the buttons off (#357).
+            await db
+              .run("UPDATE incidents SET soak_prompt_ts = ? WHERE id = ? AND soak_prompted_at = ?", [ts, inc.id, nowIso])
+              .catch(() => {});
           } catch (err) {
             // Not delivered: release the claim so the next sweep asks again.
             await db.run("UPDATE incidents SET soak_prompted_at = NULL WHERE id = ? AND soak_prompted_at = ?", [inc.id, nowIso]);

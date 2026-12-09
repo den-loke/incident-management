@@ -141,13 +141,76 @@ export async function applySoakOnStatus(
     if (!nominalMs) return undefined;
     const until = soakUntil(env, nominalMs);
     await db.run("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ?", [until, incidentId]);
+    // A new soak settles an ended one's prompt; the next check-back posts a new one (#357).
+    await settleSoakPrompt(env, incidentId, `:eyes: Soak ended. Monitoring again until ${soakSlackDate(until)}.`);
     return until;
   }
   await db.run(
     "UPDATE incidents SET monitoring_until = NULL, soak_prompted_at = NULL WHERE id = ? AND monitoring_until IS NOT NULL",
     [incidentId],
   );
+  await settleSoakPrompt(
+    env,
+    incidentId,
+    status === "resolved" ? ":white_check_mark: Soak ended. Incident resolved." : `Soak ended. Status changed to ${STATUS_WORD[status]}.`,
+  );
   return undefined;
+}
+
+const STATUS_WORD: Record<IncidentStatus, string> = {
+  investigating: "Investigating",
+  identified: "Identified",
+  monitoring: "Monitoring",
+  resolved: "Resolved",
+};
+
+/**
+ * Rewrite the soak-ended prompt to a plain line without buttons, once something
+ * has settled its question: a resolve, a resolve request, a status change or a
+ * new soak (#357). The stored ts is cleared in the same statement that claims
+ * it, so of two settlers arriving together only one rewrites the message, and
+ * a prompt that was never posted (or is already settled) is left alone.
+ * A resolve request only half-settles it (`keep`): the buttons go, but the ts
+ * stays so the confirm (or a cancel followed by a status change) has the last
+ * word. Best-effort: a Slack failure never fails the action that settled it.
+ */
+export async function settleSoakPrompt(
+  env: Env,
+  incidentId: string,
+  line: string,
+  opts: { /** Rewrite but keep the ts, so a later resolve can rewrite it again. */ keep?: boolean } = {},
+): Promise<boolean> {
+  try {
+    const db = new D1Db(env.DB);
+    const row = await db.get<{ soak_prompt_ts: string | null; channel: string | null }>(
+      `SELECT i.soak_prompt_ts, ic.channel FROM incidents i
+         LEFT JOIN incident_channels ic ON ic.incident_id = i.id
+        WHERE i.id = ?`,
+      [incidentId],
+    );
+    if (!row?.soak_prompt_ts) return false;
+    if (opts.keep) {
+      if (!row.channel) return false;
+      const { buildDeclareSlack } = await import("./commands");
+      await (await buildDeclareSlack(env)).updateMessage(row.channel, row.soak_prompt_ts, line, soakSettledBlocks(line));
+      return true;
+    }
+    const claim = await env.DB.prepare("UPDATE incidents SET soak_prompt_ts = NULL WHERE id = ? AND soak_prompt_ts = ?")
+      .bind(incidentId, row.soak_prompt_ts)
+      .run();
+    if (!claim.meta?.changes || !row.channel) return false;
+    const { buildDeclareSlack } = await import("./commands");
+    const slack = await buildDeclareSlack(env);
+    await slack.updateMessage(row.channel, row.soak_prompt_ts, line, soakSettledBlocks(line));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The soak-ended prompt once its question is settled: the line, no buttons. */
+export function soakSettledBlocks(line: string): unknown[] {
+  return [{ type: "section", text: { type: "mrkdwn", text: line } }];
 }
 
 /** The soak-ended prompt once someone extended it: no buttons left (#333). */
@@ -188,7 +251,8 @@ export async function extendSoak(env: Env, incidentId: string, now: Date = new D
     Math.min(from + scaledDurationMs(env, SOAK_EXTEND_MS), now.getTime() + scaledDurationMs(env, SOAK_MAX_MS)),
   ).toISOString();
   const res = await env.DB.prepare(
-    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ? AND status = 'monitoring' AND soak_prompted_at = ?",
+    // The Extend click rewrites its own prompt, so the stored ts is done with too (#357).
+    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL, soak_prompt_ts = NULL WHERE id = ? AND status = 'monitoring' AND soak_prompted_at = ?",
   )
     .bind(until, incidentId, inc.soak_prompted_at)
     .run();
