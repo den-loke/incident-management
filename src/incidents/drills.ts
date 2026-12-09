@@ -18,6 +18,17 @@ export function isDrillName(name: string): boolean {
   return DRILL_PREFIX.test(name);
 }
 
+/**
+ * True when a title is nothing but drill tags ("[E2E]", "[DRILL] [TEST]"): the
+ * tag marks a drill, it isn't a title, so it counts as no title at all (#347).
+ */
+export function isBareDrillTag(name: string): boolean {
+  let rest = name.trim();
+  if (!DRILL_PREFIX.test(rest)) return false;
+  while (DRILL_PREFIX.test(rest)) rest = rest.replace(DRILL_PREFIX, "").trim();
+  return rest === "";
+}
+
 /** A drill someone started on purpose ("[DRILL] …"), as opposed to an E2E or practice-API run. */
 export function isDrillModeName(name: string): boolean {
   return /^\s*\[drill\]/i.test(name);

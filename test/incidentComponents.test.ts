@@ -43,6 +43,12 @@ describe("incident affected components (#231)", () => {
     await clean();
   });
 
+  it("refuses a name that is only a drill tag (#347)", async () => {
+    const res = await call("POST", "/api/incidents", { name: " [E2E] " });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "name_required" });
+  });
+
   it("declaring with a component shows it degraded and linked, then operational after resolve", async () => {
     const res = await call("POST", "/api/incidents", { name: "Orders failing", severity: "sev1", components: ["cmp_ordering"] });
     expect(res.status).toBe(201);

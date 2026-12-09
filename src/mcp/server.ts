@@ -19,6 +19,7 @@ import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftRepo
 import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
+import { isBareDrillTag } from "../incidents/drills";
 import { recordAudit } from "../audit/log";
 import { agentLabel, neutralizeBroadcasts } from "../slack/escape";
 
@@ -167,6 +168,7 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, agentName) => {
       const name = typeof args.name === "string" ? args.name.trim() : "";
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
+      if (isBareDrillTag(name)) throw new Error("name must say what is wrong, not only a drill tag like [E2E]");
       if (args.body !== undefined && args.body !== null && typeof args.body !== "string") throw new Error("body must be a string");
       const body = typeof args.body === "string" ? args.body.trim() : undefined;
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");

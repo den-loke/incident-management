@@ -99,7 +99,7 @@ describe("routeSlackEvent", () => {
 
   it("'@bot declare' with no title opens nothing and asks for a title (#235)", async () => {
     const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
-    for (const text of ["<@U_BOT> declare", "<@U_BOT> declare:  ", "<@U_BOT> declare -"]) {
+    for (const text of ["<@U_BOT> declare", "<@U_BOT> declare:  ", "<@U_BOT> declare -", "<@U_BOT> declare [E2E]", "<@U_BOT> declare [DRILL]"]) {
       const res = await routeSlackEvent(
         callbackEvent({ type: "app_mention", channel: "C_ORIGIN", user: "U1", text }),
         env,

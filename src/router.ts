@@ -6,6 +6,7 @@ import {
   commandRequest,
   declareIncident,
 } from "./incidents/commands";
+import { isBareDrillTag } from "./incidents/drills";
 import { publishHomeView } from "./stakeholders/service";
 import {
   buildIntentClassifier,
@@ -247,7 +248,8 @@ export async function routeSlackEvent(
   // "@bot declare …" is explicit: declare at once.
   if (explicitDeclare) {
     const name = parseDeclare(mentionText);
-    if (!name) {
+    // A bare drill tag ("[E2E]") is not a title either (#347).
+    if (!name || isBareDrillTag(name)) {
       const slack = buildRouterSlack(env);
       await (event.user
         ? slack.postEphemeral(event.channel, event.user, DECLARE_NEEDS_TITLE)
