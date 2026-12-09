@@ -233,8 +233,8 @@ export class OpenAiIntentClassifier implements IntentClassifier {
                 "status (investigating|identified|monitoring, optional), " +
                 "severity (sev1|sev2|sev3, optional), " +
                 "target (a Slack user id like U123 parsed from a <@…> mention, optional), " +
-                "routing_path (support|internal|external, for route: support = minor, Support handles it, no Engineering needed; " +
-                "internal = needs Engineering / full response; external = an upstream or partner's issue). " +
+                "routing_path (support|internal|external, for route: support = Support-led, minor, no Engineering needed; " +
+                "internal = Full response, needs Engineering; external = Support-led, an upstream or partner's issue). " +
                 "A question asking for information (what is happening, what is the status, who is leading, how bad is it) " +
                 "is unknown: it gets answered directly. Use summarize only for an explicit request to summarize or post a summary. " +
                 "Respond with ONLY the JSON object.",
@@ -286,7 +286,9 @@ export type IntentOutcome =
   /** Refused: the incident is resolved, and the asker was told so (ephemeral). */
   | { applied: "refused_resolved" }
   /** Refused: an escalation to yourself or an app; the asker was told why (#335). */
-  | { applied: "refused_escalate" };
+  | { applied: "refused_escalate" }
+  /** A Support-led route asked for at SEV1/SEV2 (#366). */
+  | { applied: "refused_route" };
 
 /**
  * Dispatch a classified intent through the SHARED command functions — the same
@@ -366,7 +368,14 @@ export async function applyIntent(
     case "route": {
       if (!intent.routing_path) return { applied: "unknown" };
       const { setRoutingPath } = await import("./routing");
-      if ((await setRoutingPath(env, incidentId, intent.routing_path, userId)) === "resolved") return refuse();
+      const outcome = await setRoutingPath(env, incidentId, intent.routing_path, userId);
+      if (outcome === "resolved") return refuse();
+      if (outcome === "full_required") {
+        const { FULL_RESPONSE_REQUIRED } = await import("../status/types");
+        const { buildRouterSlack } = await import("../router");
+        await buildRouterSlack(env).postEphemeral(channelId, userId, `${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`).catch(() => {});
+        return { applied: "refused_route" };
+      }
       return { applied: "route" };
     }
     case "resolve": {

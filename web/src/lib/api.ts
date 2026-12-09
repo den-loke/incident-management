@@ -109,8 +109,11 @@ export function setRoutingPath(incidentId: string, routing_path: string): Promis
     credentials: "same-origin",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ routing_path }),
-  }).then((r) => {
-    if (!r.ok) throw new Error(`request failed (${r.status})`);
+  }).then(async (r) => {
+    if (r.ok) return;
+    // Say why a Support-led choice at SEV1/SEV2 was refused (#366).
+    const body = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(body?.message ?? `request failed (${r.status})`);
   });
 }
 

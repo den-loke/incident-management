@@ -35,7 +35,7 @@ import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
 import { escapeMrkdwn, unescapeSlackText } from "./escape";
-import { isRoutingPath, ROUTING_PATH_LABEL } from "../status/types";
+import { FULL_RESPONSE_REQUIRED, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -88,7 +88,7 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
   "• `/incident escalate <@user> [<@user>…] [message]` — page people for more hands on this incident",
-  "• `/incident route <support|internal|external>` — Support only (no Engineering), full response, or partner issue",
+  "• `/incident route <full|partner|minor>` — Full response, or Support-led (partner outage / minor; SEV3 only)",
   "• `/incident drill <title>` — start a drill: a practice incident that only involves the drill teams",
   "• `/incident drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
   "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
@@ -342,21 +342,28 @@ async function handleStatus(
   );
 }
 
-/** `/incident route <support|internal|external>` — change who's involved (#202). */
+/** Usage line for `/incident route`, in the response names (#366). Exported for tests. */
+export const ROUTE_USAGE =
+  "Usage: `/incident route <full|partner|minor>`. *Full response* = Engineering Lead and Support Lead; " +
+  "*Support-led* (`partner` for a partner outage, `minor` otherwise) = Support Lead only, nobody paged, SEV3 only. " +
+  "`internal`, `external`, `support` and `support-led` also work.";
+
+/** `/incident route <full|partner|minor>` — change the response (#202, #366). */
 async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
-  const want = arg.toLowerCase().split(/\s+/)[0] ?? "";
-  const to = want === "support-only" || want === "minor" ? "support" : want;
-  if (!isRoutingPath(to)) {
-    return ephemeral("Usage: `/incident route <support|internal|external>`. Support = no Engineering; internal = full response; external = partner issue.");
-  }
+  const { setRoutingPath, parseRoute } = await import("../incidents/routing");
+  const want = arg.split(/\s+/)[0] ?? "";
+  const to = parseRoute(want === "support-only" ? "support" : want);
+  if (!to) return ephemeral(ROUTE_USAGE);
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
-  const { setRoutingPath } = await import("../incidents/routing");
   const outcome = await setRoutingPath(env, incidentId, to, payload.user_id);
   if (outcome === "resolved") return ephemeral(resolvedNotice(incidentId));
+  if (outcome === "full_required") {
+    return ephemeral(`${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`);
+  }
   if (outcome === "changed") {
     await auditSlack(env, payload.user_id, "incident.route.set", { type: "incident", id: incidentId }, { routing_path: to, via: "slash" });
-    return ephemeral(`Route → *${ROUTING_PATH_LABEL[to]}*.`);
+    return ephemeral(`Response → *${ROUTING_PATH_LABEL[to]}*.`);
   }
   return ephemeral(`${incidentId} is already ${ROUTING_PATH_LABEL[to]}.`);
 }

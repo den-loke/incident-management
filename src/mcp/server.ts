@@ -155,7 +155,11 @@ export const MCP_TOOLS: ToolDef[] = [
         name: { type: "string", description: "Short incident title." },
         body: { type: "string", description: "Initial incident description." },
         severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
-        routing_path: { type: "string", enum: ["internal", "external", "support"] },
+        routing_path: {
+          type: "string",
+          enum: ["internal", "external", "support"],
+          description: "internal = Full response (Engineering Lead and Support Lead). external = Support-led, partner outage; support = Support-led, minor (Support Lead only, nobody paged). SEV1 and SEV2 always get a Full response, whatever the path.",
+        },
         regions: REGIONS_SCHEMA,
       },
       required: ["name"],

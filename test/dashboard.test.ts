@@ -237,7 +237,7 @@ describe("sticky incident dashboard", () => {
       incidentId: "INC-1",
       name: "Test",
       status: "investigating",
-      severity: "sev2",
+      severity: "sev3",
       routingPath: "internal",
       holders: { engineering_lead: "U_A" },
     };
@@ -260,7 +260,7 @@ describe("sticky incident dashboard", () => {
       incidentId: "INC-2",
       name: "Partner outage",
       status: "investigating",
-      severity: "sev2",
+      severity: "sev3",
       routingPath: "external",
       holders: {},
     }) as any[];
@@ -351,7 +351,7 @@ describe("topicText", () => {
     expect(t).not.toContain("<!channel>");
   });
   it("support-only incidents show only the Support lead", () => {
-    const t = topicText({ ...base, routingPath: "external", holders: {} });
+    const t = topicText({ ...base, severity: "sev3", routingPath: "external", holders: {} });
     expect(t).not.toContain("Eng:");
     expect(t).toContain("Support: unassigned");
   });

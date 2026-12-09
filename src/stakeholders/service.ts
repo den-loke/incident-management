@@ -366,7 +366,8 @@ export function declareModalView(): unknown {
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,
-        label: { type: "plain_text", text: "Routing path" },
+        label: { type: "plain_text", text: "Response" },
+        hint: { type: "plain_text", text: "Support-led is Support Lead only, nobody paged. SEV1 and SEV2 always get a Full response." },
         element: {
           type: "static_select",
           action_id: DECLARE_PATH_ACTION,

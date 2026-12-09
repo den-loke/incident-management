@@ -9,15 +9,28 @@ import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "./store";
 import { INCIDENT_ROLES, ROLE_LABEL, type IncidentRole } from "./types";
-import type { RoutingPath } from "../status/types";
+import {
+  RESPONSE_LABEL,
+  ROUTE_REASON_LABEL,
+  responseFor,
+  type IncidentSeverity,
+  type RoutingPath,
+} from "../status/types";
 import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
 
-// Which roles apply per routing path (hard-coded — see ROADMAP routing paths).
-// internal = full response (both roles). external (upstream/partner) and
-// support (minor, no Engineering, #202) = only the Customer Support Lead.
-export function rolesForPath(path: RoutingPath): readonly IncidentRole[] {
-  return path === "internal" ? INCIDENT_ROLES : (["customer_support_lead"] as const);
+// Which roles apply (hard-coded — see ROADMAP routing paths, #366): a Full
+// response (internal, or any incident at SEV1/SEV2) has both roles; a
+// Support-led incident (external or support at SEV3) only the Customer
+// Support Lead.
+export function rolesFor(
+  path: RoutingPath | null | undefined,
+  severity: IncidentSeverity | null | undefined,
+): readonly IncidentRole[] {
+  return responseFor(path, severity) === "full" ? INCIDENT_ROLES : (["customer_support_lead"] as const);
 }
+
+/** Button on a refused Engineering Lead claim: switch to Full response and take the role (#366). */
+export const FULL_AND_TAKE_EL_ACTION = "route_full_take_el";
 
 // Test/bypass seam mirroring the DO's client injection.
 let slackOverride: ((env: Env) => SlackClient) | undefined;
@@ -85,9 +98,10 @@ export async function postRolesPanel(
   incidentId: string,
   channelId: string,
   routingPath: RoutingPath = "internal",
+  severity: IncidentSeverity | null = null,
 ): Promise<void> {
   const db = new D1Db(env.DB);
-  const roles = rolesForPath(routingPath);
+  const roles = rolesFor(routingPath, severity);
   const holders = await holdersMap(db, incidentId);
   const blocks = rolesBlocks(holders, roles);
   let text = rolesText(holders, roles);
@@ -115,8 +129,29 @@ export type ClaimOutcome =
 
 /** Ephemeral reply to a claim the routing path doesn't use. Exported for tests. */
 export function notApplicableText(role: IncidentRole, path: RoutingPath = "external"): string {
-  const what = path === "support" ? "a Support-only incident" : "an external incident";
-  return `This is ${what}, so it has no ${ROLE_LABEL[role]}. Only the Customer Support Lead can be claimed.`;
+  const reason = ROUTE_REASON_LABEL[path];
+  const what = `${RESPONSE_LABEL.support_led}${reason ? ` (${reason})` : ""}`;
+  return `This incident is ${what}, so it has no ${ROLE_LABEL[role]}. Only the Customer Support Lead can be claimed.`;
+}
+
+/** The refused-claim reply, offering to switch to Full response and take the role (#366). */
+export function notApplicableBlocks(role: IncidentRole, path: RoutingPath = "external"): unknown[] {
+  const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: notApplicableText(role, path) } }];
+  if (role === "engineering_lead") {
+    blocks.push({
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          text: { type: "plain_text", text: `Switch to ${RESPONSE_LABEL.full} and take ${ROLE_LABEL[role]}` },
+          action_id: FULL_AND_TAKE_EL_ACTION,
+          value: "internal",
+          style: "primary",
+        },
+      ],
+    });
+  }
+  return blocks;
 }
 
 /** Channel line for a takeover. Exported for tests. */
@@ -149,13 +184,14 @@ export async function claimRole(
   // Only roles the incident's routing path uses can be claimed: an external
   // incident has no Engineering Lead, so an old card's button (or a forged
   // click) must not give it one the Slack card then hides (#160).
-  const path = await db.get<{ routing_path: RoutingPath | null }>(
-    "SELECT routing_path FROM incidents WHERE id = ?",
+  const path = await db.get<{ routing_path: RoutingPath | null; severity: IncidentSeverity | null }>(
+    "SELECT routing_path, severity FROM incidents WHERE id = ?",
     [incidentId],
   );
-  if (!rolesForPath(path?.routing_path ?? "internal").includes(role)) {
+  if (!rolesFor(path?.routing_path ?? "internal", path?.severity).includes(role)) {
     try {
-      await buildSlack(env).postEphemeral(channelId, slackUserId, notApplicableText(role, path?.routing_path ?? "external"));
+      const p = path?.routing_path ?? "external";
+      await buildSlack(env).postEphemeralBlocks(channelId, slackUserId, notApplicableText(role, p), notApplicableBlocks(role, p));
     } catch {
       /* non-fatal */
     }

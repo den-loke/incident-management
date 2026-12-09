@@ -8,10 +8,10 @@ import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { ROUTE_ACTION_PREFIX, setRoutingPath } from "../incidents/routing";
 import { DASH_MORE_ACTION } from "../incidents/dashboard";
-import { isRoutingPath } from "../status/types";
+import { FULL_RESPONSE_REQUIRED, isRoutingPath } from "../status/types";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
-import { CLAIM_ACTION_PREFIX, claimRole } from "../roles/service";
+import { CLAIM_ACTION_PREFIX, FULL_AND_TAKE_EL_ACTION, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
 import { CANCEL_RESOLVE_ACTION, CONFIRM_RESOLVE_ACTION, cancelResolveRequest, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
 import { buildDeclareSlack } from "../incidents/commands";
@@ -363,13 +363,28 @@ async function applyBlockActions(
     return;
   }
 
-  // Dashboard route switch: Internal ↔ Support only (#202).
+  // Dashboard "Change response" (#202, #366).
   if (action.action_id.startsWith(ROUTE_ACTION_PREFIX)) {
     const to = action.value ?? action.action_id.slice(ROUTE_ACTION_PREFIX.length);
     if (!isRoutingPath(to)) return;
     const outcome = await setRoutingPath(env, row.incident_id, to, userId);
     if (outcome === "changed") {
       await auditSlack(env, userId, "incident.route.set", { type: "incident", id: row.incident_id }, { routing_path: to, via: "button" });
+    } else if (outcome === "full_required") {
+      await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, FULL_RESPONSE_REQUIRED)).catch(() => {});
+    }
+    return;
+  }
+
+  // Refused Engineering Lead claim → "Switch to Full response and take Engineering Lead" (#366).
+  if (action.action_id === FULL_AND_TAKE_EL_ACTION) {
+    const outcome = await setRoutingPath(env, row.incident_id, "internal", userId);
+    if (outcome === "changed") {
+      await auditSlack(env, userId, "incident.route.set", { type: "incident", id: row.incident_id }, { routing_path: "internal", via: "claim" });
+    }
+    if (outcome === "changed" || outcome === "unchanged") {
+      const claim = await claimRole(env, row.incident_id, channelId, "engineering_lead", userId);
+      await auditSlack(env, userId, "incident.role.claim", { type: "incident", id: row.incident_id }, { role: "engineering_lead", outcome: claim.kind });
     }
     return;
   }
