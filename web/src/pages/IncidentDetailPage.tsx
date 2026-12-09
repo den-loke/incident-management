@@ -97,6 +97,10 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
       ) : (
         <p className="text-xs text-muted-foreground">No Jira issue linked.</p>
       )}
+      {incident.is_drill ? (
+        // The server refuses Jira for drills (#317); don't offer buttons that can't work (#344).
+        <p className="text-xs text-muted-foreground">Drills are not filed to Jira.</p>
+      ) : (
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api.createIncidentJira(incident.id))}>
           {busy ? "…" : "Create Jira issue"}
@@ -105,7 +109,8 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
           Link existing
         </Button>
       </div>
-      {showLink ? (
+      )}
+      {showLink && !incident.is_drill ? (
         <div className="flex items-center gap-2 pt-1">
           <Input value={key} placeholder="INC-42" onChange={(e) => setKey(e.target.value)} />
           <Button size="sm" disabled={busy || !key.trim()} onClick={() => run(() => api.linkIncidentJira(incident.id, key))}>

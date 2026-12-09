@@ -35,6 +35,7 @@ import { InternalStatusSink } from "./status/internalSink";
 import { PostmortemStore } from "./postmortem/store";
 import { generatePostmortemDraft } from "./postmortem/service";
 import { buildPostIncidentFlow } from "./postmortem/postIncidentFlow";
+import { buildIssueTracker } from "./clients/jira";
 import { buildReport, periodWindow, reportToCsv } from "./reporting/service";
 import { buildInsights } from "./reporting/insights";
 import { listFollowUps, listIncidentHistory } from "./reporting/followups";
@@ -1174,7 +1175,7 @@ export default {
         [incidentId],
       );
       if (!incident) return json({ error: "not_found" }, 404);
-      return json(await buildPostIncidentFlow(db, incidentId, incident.status));
+      return json(await buildPostIncidentFlow(db, incidentId, incident.status, { trackerConfigured: buildIssueTracker(env) !== null }));
     }
 
     const pmMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/postmortem$/);
