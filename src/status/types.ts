@@ -50,14 +50,62 @@ export function isIncidentSeverity(v: unknown): v is IncidentSeverity {
 //              Support Lead only, no on-call page (#202).
 export const ROUTING_PATHS = ["internal", "external", "support"] as const;
 export type RoutingPath = (typeof ROUTING_PATHS)[number];
-export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
-  internal: "Internal (our systems)",
-  external: "External (upstream / partner)",
-  support: "Support only (no Engineering)",
-};
 export function isRoutingPath(v: unknown): v is RoutingPath {
   return typeof v === "string" && (ROUTING_PATHS as readonly string[]).includes(v);
 }
+
+// RESPONSES (#366): what people see. Two responses, derived from the stored
+// routing path and the severity (no migration):
+//   Full response = Engineering Lead + Customer Support Lead. Any `internal`
+//                   incident, and ANY incident at SEV1/SEV2 (even a partner's,
+//                   because we may need workarounds).
+//   Support-led   = Customer Support Lead only, nobody paged. `external` or
+//                   `support` at SEV3.
+// The path's REASON ("Partner outage", "Minor") is shown beside the response
+// and changes nothing.
+export const INCIDENT_RESPONSES = ["full", "support_led"] as const;
+export type IncidentResponse = (typeof INCIDENT_RESPONSES)[number];
+export const RESPONSE_LABEL: Record<IncidentResponse, string> = {
+  full: "Full response",
+  support_led: "Support-led",
+};
+export const RESPONSE_MEANING: Record<IncidentResponse, string> = {
+  full: "Engineering Lead and Support Lead.",
+  support_led: "Support Lead only, nobody paged.",
+};
+export const ROUTE_REASON_LABEL: Record<RoutingPath, string | null> = {
+  internal: null,
+  external: "Partner outage",
+  support: "Minor",
+};
+/** Severities that always get a Full response. */
+export function needsFullResponse(severity: IncidentSeverity | null | undefined): boolean {
+  return severity === "sev1" || severity === "sev2";
+}
+/** The response an incident gets: its path, raised to Full at SEV1/SEV2. */
+export function responseFor(
+  path: RoutingPath | null | undefined,
+  severity: IncidentSeverity | null | undefined,
+): IncidentResponse {
+  return (path ?? "internal") === "internal" || needsFullResponse(severity) ? "full" : "support_led";
+}
+/** "Full response · Partner outage", "Support-led · Minor", "Full response". */
+export function responseLabel(
+  path: RoutingPath | null | undefined,
+  severity: IncidentSeverity | null | undefined,
+): string {
+  const reason = ROUTE_REASON_LABEL[path ?? "internal"];
+  const label = RESPONSE_LABEL[responseFor(path, severity)];
+  return reason ? `${label} · ${reason}` : label;
+}
+/** The route as chosen (at SEV3), e.g. for pickers and reports. */
+export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
+  internal: RESPONSE_LABEL.full,
+  external: `${RESPONSE_LABEL.support_led} · ${ROUTE_REASON_LABEL.external}`,
+  support: `${RESPONSE_LABEL.support_led} · ${ROUTE_REASON_LABEL.support}`,
+};
+/** Refusal for choosing a Support-led route at SEV1/SEV2. */
+export const FULL_RESPONSE_REQUIRED = "SEV1 and SEV2 always get a Full response.";
 
 export interface Component {
   id: string;

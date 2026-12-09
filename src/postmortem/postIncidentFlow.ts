@@ -34,16 +34,20 @@ export interface PostIncidentFlow {
  *   4. Action items filed (exported to the tracker) — n/a if none captured
  *   5. Post-mortem published
  * A step is `pending` until its predecessor is `done`; `blocked` is not used yet
- * (reserved) — everything is done/pending. `n/a` steps (no action items) count as
- * done so the flow can complete.
+ * (reserved) — everything is done/pending. `n/a` steps count as done so the flow
+ * can complete. Filing is n/a when there are no action items, for a drill (drill
+ * items are never exported, #317), and when no tracker is connected (#344).
  */
 export async function buildPostIncidentFlow(
   db: Db,
   incidentId: string,
   incidentStatus: IncidentStatus,
+  opts: { trackerConfigured?: boolean } = {},
 ): Promise<PostIncidentFlow> {
   const pm = await new PostmortemStore(db).get(incidentId);
   const items = pm?.action_items ?? [];
+  const drill = (await db.get<{ is_drill: number | null }>("SELECT is_drill FROM incidents WHERE id = ?", [incidentId]))?.is_drill === 1;
+  const trackerConfigured = opts.trackerConfigured ?? true;
 
   const resolved = incidentStatus === "resolved";
   const drafted = pm !== null;
@@ -53,6 +57,21 @@ export async function buildPostIncidentFlow(
   const published = pm?.status === "published";
 
   const done = (b: boolean): ChecklistState => (b ? "done" : "pending");
+
+  // n/a (no items, a drill, or no tracker) counts as done so the flow can complete.
+  function filedStep(): ChecklistItem {
+    const base = { key: "filed", label: "Action items filed to the tracker" };
+    if (!anyItems) return { ...base, state: "done", detail: "No action items to file." };
+    if (allFiled) return { ...base, state: "done", detail: "All action items exported to the tracker." };
+    if (drill) return { ...base, state: "done", detail: "Not applicable: a drill's action items are never filed to the tracker." };
+    if (!trackerConfigured) return { ...base, state: "done", detail: "Not applicable: no tracker is connected, so action items stay here." };
+    const unfiled = items.filter((i) => !i.jira_key).length;
+    return {
+      ...base,
+      state: "pending",
+      detail: published ? `${unfiled} not filed: the export on publish did not reach the tracker.` : `${unfiled} not yet filed (files on publish).`,
+    };
+  }
 
   const checklist: ChecklistItem[] = [
     {
@@ -73,17 +92,7 @@ export async function buildPostIncidentFlow(
       state: done(captured),
       detail: captured ? `${items.length} action item(s).` : "No action items captured.",
     },
-    {
-      key: "filed",
-      label: "Action items filed to the tracker",
-      // n/a when there are none → counts as done so the flow can complete.
-      state: anyItems ? done(allFiled) : "done",
-      detail: !anyItems
-        ? "No action items to file."
-        : allFiled
-          ? "All action items exported to the tracker."
-          : `${items.filter((i) => !i.jira_key).length} not yet filed (files on publish).`,
-    },
+    filedStep(),
     {
       key: "published",
       label: "Post-mortem published",

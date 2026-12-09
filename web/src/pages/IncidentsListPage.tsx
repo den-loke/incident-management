@@ -9,7 +9,7 @@ import { EmptyState, PageHeader } from "@/components/ui/page";
 import { useState } from "react";
 import { Select } from "@/components/ui/form";
 import type { Incident, StatusResponse } from "@/types";
-import { ROUTING_PATH_LABEL } from "@/types";
+import { responseLabel } from "@/types";
 import { uname } from "@/lib/utils";
 import { agoLabel } from "@/lib/live";
 
@@ -44,7 +44,7 @@ function Row({ inc, names }: { inc: Incident; names?: Record<string, string> }) 
       aside={
         <>
           <SeverityBadge severity={inc.severity} />
-          <Badge variant="outline">{ROUTING_PATH_LABEL[inc.routing_path]}</Badge>
+          <Badge variant="outline">{responseLabel(inc.routing_path, inc.severity)}</Badge>
           <IncidentBadge status={inc.status} />
         </>
       }
@@ -107,10 +107,10 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
               <option value="sev3">SEV3</option>
             </Select>
             <Select className="h-8 w-auto" value={route} onChange={(e) => setRoute(e.target.value)} aria-label="Filter by route">
-              <option value="">All routes</option>
-              <option value="internal">Internal</option>
-              <option value="external">External</option>
-              <option value="support">Support only</option>
+              <option value="">All responses</option>
+              <option value="internal">Full response</option>
+              <option value="external">Partner outage</option>
+              <option value="support">Minor</option>
             </Select>
           </>
         }

@@ -19,6 +19,29 @@ export function isDrillName(name: string): boolean {
   return DRILL_PREFIX.test(name);
 }
 
+/**
+ * True when a title is nothing but drill tags ("[E2E]", "[DRILL] [TEST]"): the
+ * tag marks a drill, it isn't a title, so it counts as no title at all (#347).
+ */
+export function isBareDrillTag(name: string): boolean {
+  let rest = name.trim();
+  if (!DRILL_PREFIX.test(rest)) return false;
+  while (DRILL_PREFIX.test(rest)) rest = rest.replace(DRILL_PREFIX, "").trim();
+  return rest === "";
+}
+
+/**
+ * Longest incident title any door accepts: web, MCP, the practice API and
+ * Slack (`@bot declare`, `/incident declare`, `/incident drill`, the declare
+ * modal) all follow this one rule (#348).
+ */
+export const INCIDENT_NAME_MAX = 200;
+
+/** Reply for a Slack declare whose title is over {@link INCIDENT_NAME_MAX}: says how long it is, and that nothing was declared. */
+export function titleTooLongText(length: number): string {
+  return `That title is ${length} characters; keep it to ${INCIDENT_NAME_MAX} or fewer and put the details in an update once the channel is open. Nothing was declared.`;
+}
+
 /** A drill someone started on purpose ("[DRILL] …"), as opposed to an E2E or practice-API run. */
 export function isDrillModeName(name: string): boolean {
   return /^\s*\[drill\]/i.test(name);

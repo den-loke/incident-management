@@ -20,6 +20,7 @@ import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath }
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
 import { setSeverity } from "../incidents/severity";
+import { isBareDrillTag } from "../incidents/drills";
 import { recordAudit } from "../audit/log";
 import { agentLabel, neutralizeBroadcasts } from "../slack/escape";
 
@@ -156,7 +157,11 @@ export const MCP_TOOLS: ToolDef[] = [
         name: { type: "string", description: "Short incident title." },
         body: { type: "string", description: "Initial incident description." },
         severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
-        routing_path: { type: "string", enum: ["internal", "external", "support"] },
+        routing_path: {
+          type: "string",
+          enum: ["internal", "external", "support"],
+          description: "internal = Full response (Engineering Lead and Support Lead). external = Support-led, partner outage; support = Support-led, minor (Support Lead only, nobody paged). SEV1 and SEV2 always get a Full response, whatever the path.",
+        },
         regions: REGIONS_SCHEMA,
       },
       required: ["name"],
@@ -164,6 +169,7 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, agentName) => {
       const name = typeof args.name === "string" ? args.name.trim() : "";
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
+      if (isBareDrillTag(name)) throw new Error("name must say what is wrong, not only a drill tag like [E2E]");
       if (args.body !== undefined && args.body !== null && typeof args.body !== "string") throw new Error("body must be a string");
       const body = typeof args.body === "string" ? args.body.trim() : undefined;
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");

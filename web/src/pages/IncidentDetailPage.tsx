@@ -25,8 +25,10 @@ import { useState, type ReactNode } from "react";
 import {
   ROLE_LABEL,
 
-  ROUTING_PATH_LABEL,
-  rolesForPath,
+  RESPONSE_MEANING,
+  responseFor,
+  responseLabel,
+  rolesFor,
   type Incident,
   type IncidentMessage,
   type IncidentRole,
@@ -97,6 +99,10 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
       ) : (
         <p className="text-xs text-muted-foreground">No Jira issue linked.</p>
       )}
+      {incident.is_drill ? (
+        // The server refuses Jira for drills (#317); don't offer buttons that can't work (#344).
+        <p className="text-xs text-muted-foreground">Drills are not filed to Jira.</p>
+      ) : (
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api.createIncidentJira(incident.id))}>
           {busy ? "…" : "Create Jira issue"}
@@ -105,7 +111,8 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
           Link existing
         </Button>
       </div>
-      {showLink ? (
+      )}
+      {showLink && !incident.is_drill ? (
         <div className="flex items-center gap-2 pt-1">
           <Input value={key} placeholder="INC-42" onChange={(e) => setKey(e.target.value)} />
           <Button size="sm" disabled={busy || !key.trim()} onClick={() => run(() => api.linkIncidentJira(incident.id, key))}>
@@ -185,7 +192,7 @@ function PropertiesRail({
         <Separator />
         {/* Roles */}
         <div className="space-y-1">
-          {rolesForPath(incident.routing_path).map((role) => {
+          {rolesFor(incident.routing_path, incident.severity).map((role) => {
             const uid = byRole.get(role);
             const mine = uid === viewerId;
             return (
@@ -603,7 +610,9 @@ export function IncidentDetailPage({
             <h1 className="text-xl font-semibold">{incident.name}</h1>
             <div className="flex items-center gap-2">
               <SeverityBadge severity={incident.severity} />
-              <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+              <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
+                {responseLabel(incident.routing_path, incident.severity)}
+              </Badge>
               <IncidentBadge status={incident.status} />
             </div>
           </div>

@@ -26,7 +26,7 @@ import { getIncidentDetail } from "../incidents/read";
 import { listIncidentMessages, recordIncidentMessage } from "../incidents/messages";
 import { confirmResolve, getResolutionRequest, requestResolve } from "../incidents/jointResolve";
 import { recordAudit } from "../audit/log";
-import { keepDrills, markDrill, purgeDrills } from "../incidents/drills";
+import { isBareDrillTag, keepDrills, markDrill, purgeDrills } from "../incidents/drills";
 import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
 
@@ -209,6 +209,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     const indicator = text(body?.indicator).toLowerCase();
     if (!/^e2e-[a-z0-9-]{1,60}$/.test(id)) return json({ error: "id must match e2e-[a-z0-9-]+" }, 400);
     if (!name || name.length > MAX_NAME) return json({ error: "name must be between 1 and 200 characters" }, 400);
+    if (isBareDrillTag(name)) return json({ error: "name must say what is wrong, not only a drill tag like [E2E]" }, 400);
     if (!PARTNER_INDICATORS.includes(indicator)) {
       return json({ error: `indicator must be one of ${PARTNER_INDICATORS.join(", ")}` }, 400);
     }

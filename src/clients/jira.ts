@@ -107,6 +107,11 @@ export function buildIssueTracker(env: EnvLike): IssueTracker | null {
   return null;
 }
 
+/** Whether a Jira tracker is configured, without building one (for display, e.g. the post-incident checklist). */
+export function issueTrackerConfigured(env: EnvLike): boolean {
+  return buildIssueTracker(env) !== null;
+}
+
 /** Browse URL for a Jira key, given the configured base (or a fallback). */
 export function jiraBrowseUrl(env: EnvLike, key: string): string {
   const base = (env.JIRA_BASE_URL ?? "").replace(/\/+$/, "");

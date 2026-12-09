@@ -8,6 +8,10 @@
 //  - A handler may return null ("not mine"): matching carries on with the next
 //    route, and a request nobody takes falls through to the static SPA assets.
 //    So a GET on a POST-only API path still gets the SPA, as before.
+//    The session check comes first, though: without a session, an `authed`
+//    route answers 401 on a path match even if its handler would have
+//    declined. To let unauthenticated requests fall through, narrow the route's
+//    methods instead of declining inside the handler.
 //  - A handler may throw `BadRequest` (src/http/validate.ts); its response is
 //    returned as-is.
 

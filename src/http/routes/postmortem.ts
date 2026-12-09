@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 // Post-mortems, their action items and the post-incident checklist.
 
+import { issueTrackerConfigured } from "../../clients/jira";
 import { authed, type Route } from "../router";
 import { Body, refuse } from "../validate";
 
@@ -25,7 +26,7 @@ export const postmortemRoutes: Route[] = [
       [incidentId],
     );
     if (!incident) return json({ error: "not_found" }, 404);
-    return json(await buildPostIncidentFlow(db, incidentId, incident.status));
+    return json(await buildPostIncidentFlow(db, incidentId, incident.status, { trackerConfigured: issueTrackerConfigured(env) }));
   }),
 
   authed("*", /^\/api\/incidents\/([^/]+)\/postmortem$/, async ({ request, env, params }) => {

@@ -10,13 +10,17 @@ import { D1Db } from "../src/status/d1";
 
 /** A signed block_actions payload for the dashboard card's overflow menu (#219). */
 async function choose(channel: string, user: string, optionValue: string) {
+  return send(channel, user, { action_id: "inc_dash_more", selected_option: { value: optionValue } });
+}
+
+async function send(channel: string, user: string, action: Record<string, unknown>) {
   const payload = {
     type: "block_actions",
     user: { id: user },
     channel: { id: channel },
     trigger_id: "trig_1",
     container: { type: "message", message_ts: "1.1", channel_id: channel },
-    actions: [{ action_id: "inc_dash_more", selected_option: { value: optionValue } }],
+    actions: [action],
   };
   const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
   const t = String(Math.floor(Date.now() / 1000));
@@ -45,7 +49,7 @@ describe("dashboard card overflow menu (#219)", () => {
     fake = new FakeSlackClient(false);
     __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
     __setControlsSlackClient(() => fake);
-    ({ incidentId } = await declareIncident(env as any, "Overflow menu incident"));
+    ({ incidentId } = await declareIncident(env as any, "Overflow menu incident", undefined, "sev3"));
     channel = (await new D1Db(env.DB).get<{ channel: string }>("SELECT channel FROM incident_channels WHERE incident_id = ?", [incidentId]))!.channel;
   });
   afterEach(async () => {
@@ -63,6 +67,18 @@ describe("dashboard card overflow menu (#219)", () => {
     const ids = fake.openedViews.map((v) => (v.view as { callback_id?: string }).callback_id);
     expect(ids).toEqual(["inc_escalate_modal", "inc_severity_modal"]);
     expect(fake.openedViews[0].triggerId).toBe("trig_1");
+  });
+
+  it("the refused-claim button switches to Full response and takes Engineering Lead (#366)", async () => {
+    await env.DB.prepare("UPDATE incidents SET routing_path = 'external' WHERE id = ?").bind(incidentId).run();
+    await send(channel, "U0ENGINEER1", { action_id: "route_full_take_el", value: "internal" });
+    const db = new D1Db(env.DB);
+    expect((await db.get<{ routing_path: string }>("SELECT routing_path FROM incidents WHERE id = ?", [incidentId]))?.routing_path).toBe("internal");
+    const el = await db.get<{ slack_user_id: string }>(
+      "SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'",
+      [incidentId],
+    );
+    expect(el?.slack_user_id).toBe("U0ENGINEER1");
   });
 
   it("choosing the route option switches the route", async () => {

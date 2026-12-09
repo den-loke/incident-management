@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 // Web incident routes: status payload, declare, and actions on one incident.
 
+import { isBareDrillTag } from "../../incidents/drills";
 import { authed, type Route } from "../router";
 import { Body, refuse } from "../validate";
 import type { Env } from "../../env";
@@ -54,7 +55,8 @@ export const incidentRoutes: Route[] = [
     // bad value is refused, not dropped on the way to a default.
     const b = await Body.from(request);
     const name = b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX });
-    if (!name) refuse("name_required");
+    // A name that is only a drill tag ("[E2E]") is no name at all (#347).
+    if (!name || isBareDrillTag(name)) refuse("name_required");
     const note = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });
     const severity = b.oneOf("severity", isIncidentSeverity, "invalid_severity");
     const routingPath = b.oneOf("routing_path", isRoutingPath, "invalid_routing_path");
@@ -174,6 +176,10 @@ export const incidentRoutes: Route[] = [
     const outcome = await setRoutingPath(env, id, routingPath, `web:${session.user_id}`);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
+    if (outcome === "full_required") {
+      const { FULL_RESPONSE_REQUIRED } = await import("../../status/types");
+      return json({ error: "full_response_required", message: FULL_RESPONSE_REQUIRED }, 409);
+    }
     if (outcome === "changed") {
       await recordAudit(env, {
         actor: `web:${session.user_id}`,

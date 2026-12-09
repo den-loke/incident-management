@@ -6,6 +6,7 @@
 // behind this same interface, config-gated so it never breaks the Slack path.
 
 import { setSlackOverride, slackClient } from "../clients/deps";
+import { responseLabel } from "../status/types";
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
 import type { TwilioClient } from "../clients/twilio";
@@ -277,6 +278,18 @@ export async function pageAlert(
  * incident on the external routing path if warranted. Best-effort. See
  * oncall/routing.ts + ROADMAP "Alert routing".
  */
+/**
+ * How Create incident will open a partner alert (#366): SEV1/SEV2 always get a
+ * Full response; anything else is Support-led and pages nobody. Exported for tests.
+ */
+export function partnerOpensAs(severity: string | null | undefined): string {
+  const sev = severity === "sev1" || severity === "sev2" ? severity : "sev3";
+  const label = responseLabel("external", sev);
+  return sev === "sev3"
+    ? `Create incident opens it as ${label}, nobody paged.`
+    : `Create incident opens it as ${label}: ${sev.toUpperCase()} needs an Engineering Lead.`;
+}
+
 export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void> {
   const channel = env.ONCALL_FALLBACK_CHANNEL;
   if (!channel) return; // nowhere to post; no-op (never errors).
@@ -287,7 +300,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Routed external: not paging on-call. Create an incident if we need to communicate._`,
+        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Routed external: not paging on-call. ${partnerOpensAs(alert.severity)}_`,
       },
     },
     {

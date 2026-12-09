@@ -20,14 +20,18 @@ import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
-import { rolesForPath } from "../roles/service";
+import { rolesFor } from "../roles/service";
 import { CLAIM_ACTION_PREFIX } from "../roles/service";
 import { ROUTE_ACTION_PREFIX } from "./routing";
 
 /** The dashboard card's overflow menu; each option's value is an existing control/route action id. */
 export const DASH_MORE_ACTION = "inc_dash_more";
 import {
-  ROUTING_PATH_LABEL,
+  RESPONSE_LABEL,
+  RESPONSE_MEANING,
+  needsFullResponse,
+  responseFor,
+  responseLabel,
   SEVERITY_LABEL,
   type IncidentSeverity,
   type IncidentStatus,
@@ -147,9 +151,18 @@ export function currentSummaryBlock(text: string, at?: string): unknown {
   };
 }
 
+/** The board's "Change response" choice, if any (#366). Exported for tests. */
+export function changeResponseOptions(s: Pick<DashboardState, "routingPath" | "severity">): unknown[] {
+  if (s.routingPath === "internal") {
+    if (needsFullResponse(s.severity)) return [];
+    return [{ text: { type: "plain_text", text: `Switch to ${RESPONSE_LABEL.support_led}` }, value: `${ROUTE_ACTION_PREFIX}support` }];
+  }
+  return [{ text: { type: "plain_text", text: `Switch to ${RESPONSE_LABEL.full}` }, value: `${ROUTE_ACTION_PREFIX}internal` }];
+}
+
 /** Plain-text fallback (notifications, no-blocks clients). */
 export function dashboardText(s: DashboardState): string {
-  const roles = rolesForPath(s.routingPath)
+  const roles = rolesFor(s.routingPath, s.severity)
     .map((r) => `${ROLE_LABEL[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`)
     .join(" · ");
   return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsLabel(s.regions ?? [])} · ${roles}`;
@@ -161,7 +174,8 @@ export function dashboardText(s: DashboardState): string {
 export function dashboardBlocks(s: DashboardState): unknown[] {
   const resolved = s.status === "resolved";
   const soak = soakLine({ status: s.status, monitoring_until: s.monitoringUntil });
-  const roles = rolesForPath(s.routingPath);
+  const roles = rolesFor(s.routingPath, s.severity);
+  const response = responseFor(s.routingPath, s.severity);
   const roleLines = roles
     .map((r) => `*${ROLE_LABEL[r]}:* ${s.holders[r] ? `<@${s.holders[r]}>` : "_unassigned_"}`)
     .join("\n");
@@ -171,13 +185,18 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       type: "header",
       text: { type: "plain_text", text: `${s.incidentId} · ${s.name}`.slice(0, 150) },
     },
+    // The response and what it means, right under the title (#366).
+    {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `${RESPONSE_LABEL[response]}: ${RESPONSE_MEANING[response]}` }],
+    },
     {
       type: "section",
       fields: [
         { type: "mrkdwn", text: `*Status*\n${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}` },
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
+        { type: "mrkdwn", text: `*Response*\n${responseLabel(s.routingPath, s.severity)}` },
         { type: "mrkdwn", text: `*Regions*\n${regionsLabel(s.regions ?? [])}` },
-        { type: "mrkdwn", text: `*Route*\n${ROUTING_PATH_LABEL[s.routingPath]}` },
         ...(s.components?.length
           ? [{ type: "mrkdwn", text: `*Affected components*\n${escapeMrkdwn(s.components.join(", "))}` }]
           : []),
@@ -228,10 +247,9 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
           options: [
             { text: { type: "plain_text", text: "Escalate" }, value: CONTROL_ESCALATE_ACTION },
             { text: { type: "plain_text", text: "Change severity" }, value: CONTROL_SEVERITY_ACTION },
-            // Internal ↔ Support only (#202): the other route is one choice away.
-            s.routingPath === "internal"
-              ? { text: { type: "plain_text", text: "Support only (no Engineering)" }, value: `${ROUTE_ACTION_PREFIX}support` }
-              : { text: { type: "plain_text", text: "Needs Engineering" }, value: `${ROUTE_ACTION_PREFIX}internal` },
+            // Change response (#202, #366): Support-led is only offered at
+            // SEV3; SEV1/SEV2 are always a Full response.
+            ...changeResponseOptions(s),
           ],
         },
       ],
@@ -282,7 +300,7 @@ export function topicText(s: DashboardState): string {
     const url = s.appBaseUrl ? `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}` : undefined;
     return cutMrkdwn([status, sev, ...(url ? [`Details and post-mortem: ${url}`] : [])].join(" · "), TOPIC_MAX);
   }
-  const roles = rolesForPath(s.routingPath).map(
+  const roles = rolesFor(s.routingPath, s.severity).map(
     (r) => `${TOPIC_ROLE[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`,
   );
   const head = [status, sev, ...roles, regionsLabel(s.regions ?? [])].join(" · ");

@@ -10,7 +10,19 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/form";
 import * as api from "@/lib/api";
 import { uname } from "@/lib/utils";
-import { INCIDENT_LABEL, type IncidentStatus } from "@/types";
+import {
+  FULL_RESPONSE_REQUIRED,
+  INCIDENT_LABEL,
+  RESPONSE_LABEL,
+  RESPONSE_MEANING,
+  ROUTE_REASON_LABEL,
+  needsFullResponse,
+  responseFor,
+  responseLabel,
+  type IncidentSeverity,
+  type IncidentStatus,
+  type RoutingPath,
+} from "@/types";
 
 const OPEN_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
 
@@ -138,11 +150,16 @@ export function DeclareIncidentDialog({
             </Link>
           </p>
         </div>
-        <Field label="Route" hint={routeHint}>
+        <Field
+          label="Response"
+          hint={`${responseLabel(routingPath as RoutingPath, severity as IncidentSeverity)}: ${
+            RESPONSE_MEANING[responseFor(routingPath as RoutingPath, severity as IncidentSeverity)]
+          }${needsFullResponse(severity as IncidentSeverity) && routingPath !== "internal" ? ` ${FULL_RESPONSE_REQUIRED}` : ""}${routeHint ? ` ${routeHint}` : ""}`}
+        >
           <Select value={routingPath} onChange={(e) => setRoutingPath(e.target.value)}>
-            <option value="internal">Internal (our systems)</option>
-            <option value="external">External (upstream / partner)</option>
-            <option value="support">Support only (minor, no Engineering)</option>
+            <option value="internal">{RESPONSE_LABEL.full}</option>
+            <option value="external">{RESPONSE_LABEL.support_led} · {ROUTE_REASON_LABEL.external}</option>
+            <option value="support">{RESPONSE_LABEL.support_led} · {ROUTE_REASON_LABEL.support}</option>
           </Select>
         </Field>
         <Field label="Affected regions" hint="Leave on “All regions” if you’re not sure. You can change it later.">
@@ -324,14 +341,22 @@ export function IncidentActions({
         {routingPath ? (
           <Select
             className="h-8 w-auto"
-            aria-label="Route"
+            aria-label="Response"
+            title={`${responseLabel(routingPath as RoutingPath, severity as IncidentSeverity)}: ${
+              RESPONSE_MEANING[responseFor(routingPath as RoutingPath, severity as IncidentSeverity)]
+            }`}
             value={routingPath}
             disabled={busy}
             onChange={(e) => changeRoute(e.target.value)}
           >
-            <option value="internal">Internal (full response)</option>
-            <option value="support">Support only (no Engineering)</option>
-            <option value="external">External (partner)</option>
+            <option value="internal">{RESPONSE_LABEL.full}</option>
+            {/* Support-led is only offered at SEV3 (#366). */}
+            <option value="support" disabled={needsFullResponse(severity as IncidentSeverity) && routingPath !== "support"}>
+              {RESPONSE_LABEL.support_led} · {ROUTE_REASON_LABEL.support}
+            </option>
+            <option value="external" disabled={needsFullResponse(severity as IncidentSeverity) && routingPath !== "external"}>
+              {RESPONSE_LABEL.support_led} · {ROUTE_REASON_LABEL.external}
+            </option>
           </Select>
         ) : null}
         {/* Pinned to the bottom of the screen below sm (#211); inline from sm up. */}

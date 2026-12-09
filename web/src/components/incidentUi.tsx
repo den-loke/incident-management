@@ -5,13 +5,15 @@ import { IncidentBadge } from "@/components/StatusBadge";
 import { IncidentActions } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
-import type { Component, Incident } from "@/types";
+import type { Component, Incident, IncidentSeverity } from "@/types";
 import { fmt } from "@/lib/format";
 import {
   ROLE_LABEL,
   SEVERITY_LABEL,
-  ROUTING_PATH_LABEL,
-  rolesForPath,
+  RESPONSE_MEANING,
+  responseFor,
+  responseLabel,
+  rolesFor,
   type RoleAssignment,
   type RoutingPath,
 } from "@/types";
@@ -100,15 +102,17 @@ export function RolesLine({
   roles,
   names,
   path = "internal",
+  severity,
 }: {
   roles: RoleAssignment[];
   names?: Record<string, string>;
   path?: RoutingPath;
+  severity?: IncidentSeverity;
 }) {
   const byRole = new Map(roles.map((r) => [r.role, r.slack_user_id]));
   return (
     <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {rolesForPath(path).map((role) => (
+      {rolesFor(path, severity).map((role) => (
         <span key={role}>
           {ROLE_LABEL[role]}:{" "}
           <span className="text-foreground">
@@ -159,13 +163,15 @@ export function IncidentCard({
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="outline">{SEVERITY_LABEL[incident.severity]}</Badge>
-          <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+          <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
+            {responseLabel(incident.routing_path, incident.severity)}
+          </Badge>
           <IncidentBadge status={incident.status} />
         </div>
       </CardHeader>
       {!compact && (
         <CardContent>
-          <RolesLine roles={incident.roles} names={names} path={incident.routing_path} />
+          <RolesLine roles={incident.roles} names={names} path={incident.routing_path} severity={incident.severity} />
           {incident.updates.length === 0 ? (
             <p className="text-sm text-muted-foreground">No updates yet.</p>
           ) : (

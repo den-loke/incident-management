@@ -99,7 +99,7 @@ describe("routeSlackEvent", () => {
 
   it("'@bot declare' with no title opens nothing and asks for a title (#235)", async () => {
     const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
-    for (const text of ["<@U_BOT> declare", "<@U_BOT> declare:  ", "<@U_BOT> declare -"]) {
+    for (const text of ["<@U_BOT> declare", "<@U_BOT> declare:  ", "<@U_BOT> declare -", "<@U_BOT> declare [E2E]", "<@U_BOT> declare [DRILL]"]) {
       const res = await routeSlackEvent(
         callbackEvent({ type: "app_mention", channel: "C_ORIGIN", user: "U1", text }),
         env,
@@ -109,6 +109,18 @@ describe("routeSlackEvent", () => {
     const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
     expect(after!.n).toBe(before!.n);
     expect(slack.ephemeral.at(-1)?.text).toContain("@bot declare");
+  });
+
+  it("'@bot declare' with a title over 200 characters opens nothing and says how long it is (#348)", async () => {
+    const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
+    const res = await routeSlackEvent(
+      callbackEvent({ type: "app_mention", channel: "C_ORIGIN", user: "U1", text: `<@U_BOT> declare ${"x".repeat(250)}` }),
+      env,
+    );
+    expect(res.action).toBe("ignored");
+    const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>();
+    expect(after!.n).toBe(before!.n);
+    expect(slack.ephemeral.at(-1)?.text).toContain("250 characters");
   });
 
   it("declares a new incident on a declare trigger and records the channel map", async () => {

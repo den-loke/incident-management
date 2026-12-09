@@ -30,6 +30,7 @@ import {
   type RoutingPath,
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
+import { INCIDENT_NAME_MAX } from "../incidents/drills";
 import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
 
@@ -325,6 +326,8 @@ export function declareModalView(): unknown {
         element: {
           type: "plain_text_input",
           action_id: DECLARE_NAME_ACTION,
+          // Slack enforces this in the modal: same limit as every other door (#348).
+          max_length: INCIDENT_NAME_MAX,
           placeholder: {
             type: "plain_text",
             text: "e.g. Checkout returning 500s",
@@ -360,7 +363,8 @@ export function declareModalView(): unknown {
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,
-        label: { type: "plain_text", text: "Routing path" },
+        label: { type: "plain_text", text: "Response" },
+        hint: { type: "plain_text", text: "Support-led is Support Lead only, nobody paged. SEV1 and SEV2 always get a Full response." },
         element: {
           type: "static_select",
           action_id: DECLARE_PATH_ACTION,

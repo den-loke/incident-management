@@ -67,7 +67,7 @@
             <summary>What you get when it opens</summary>
             <ul>
               <li>A numbered incident (<code>INC-1</code>, <code>INC-2</code>, …) and its own channel, <code>inc-&lt;n&gt;</code>.</li>
-              <li>A pinned dashboard card, edited in place as things change: status, severity, regions, route, affected components, the latest human update, an auto-generated current summary, the two roles with <em>Take</em> buttons, and buttons to post an update, change status, request resolve, escalate, change severity and switch to Support only.</li>
+              <li>A pinned dashboard card, edited in place as things change: status, severity, regions, route, affected components, the latest human update, an auto-generated current summary, the two roles with <em>Take</em> buttons, and buttons to post an update, change status, request resolve, escalate, change severity and change the response.</li>
               <li>A channel topic with one line of live status: state, severity, leads, regions and the latest update. It changes only when that line changes, never for an AI summary.</li>
               <li>A link to the incident's page on the web.</li>
             </ul>
@@ -95,7 +95,7 @@
           <div class="pills">
             <div><h3>Severity</h3><p><strong>SEV1</strong> Major<br><strong>SEV2</strong> Partial (default)<br><strong>SEV3</strong> Minor</p></div>
             <div><h3>Status</h3><p>Investigating → Identified → Monitoring → Resolved</p></div>
-            <div><h3>Route</h3><p><strong>Internal</strong>: our systems (default)<br><strong>External</strong>: an upstream partner<br><strong>Support only</strong>: no Engineering</p></div>
+            <div><h3>Response</h3><p><strong>Full response</strong>: Engineering Lead and Support Lead (default; always at SEV1 and SEV2)<br><strong>Support-led</strong>: Support Lead only, nobody paged, for a partner outage or a minor issue at SEV3</p></div>
           </div>
           <ul class="checks">
             <li><strong>Change severity</strong> from the card, the web, an agent, or by saying <code>this is sev1</code>. The channel sees who changed it and from what.</li>
@@ -144,7 +144,7 @@
               <tr><th>Status</th><td><code>set status to identified: vendor confirmed</code>, <code>mark this as monitoring</code></td></tr>
               <tr><th>Severity</th><td><code>this is sev1</code>, <code>set severity to sev2</code></td></tr>
               <tr><th>Escalate</th><td><code>escalate to @sam</code>, <code>page @sam</code>, <code>pull in @sam</code></td></tr>
-              <tr><th>Route</th><td><code>support only</code>, <code>no engineering</code>, <code>needs engineering</code></td></tr>
+              <tr><th>Response</th><td><code>support only</code>, <code>no engineering</code> (Support-led), <code>needs engineering</code>, <code>full response</code></td></tr>
               <tr><th>Resolve</th><td><code>resolve</code>, <code>close the incident</code></td></tr>
               <tr><th>Summary</th><td><code>summarize</code>, <code>what's the summary</code></td></tr>
               <tr><th>Soak</th><td><code>monitoring until 24h: fix deployed</code></td></tr>
@@ -158,7 +158,7 @@
               <tr><th><code>/incident status &lt;status&gt; [note]</code></th><td>Investigating, identified or monitoring</td></tr>
               <tr><th><code>/incident resolve [note]</code></th><td>Request resolve</td></tr>
               <tr><th><code>/incident escalate @a @b [msg]</code></th><td>Pull in up to five people</td></tr>
-              <tr><th><code>/incident route &lt;route&gt;</code></th><td>Support, internal or external</td></tr>
+              <tr><th><code>/incident route &lt;full|partner|minor&gt;</code></th><td>Full response, or Support-led for a partner outage or a minor issue (SEV3 only)</td></tr>
               <tr><th><code>/incident drill &lt;title&gt;</code></th><td>Start a practice incident</td></tr>
               <tr><th><code>/incident request &lt;idea&gt;</code></th><td>Suggest a feature</td></tr>
               <tr><th><code>/incident help</code></th><td>List all of the above</td></tr>
