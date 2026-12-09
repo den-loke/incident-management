@@ -129,6 +129,19 @@ describe("conversational control — router dispatch", () => {
     expect(updates.some((u) => u.body.endsWith("balance service connection pool raised, monitoring"))).toBe(true);
   });
 
+  it("@bot update: stores '&' as typed, not as Slack's &amp; (#361)", async () => {
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "update", text: "x" }) }));
+    const { incidentId, channelId } = await declareInChannel("CV amp update");
+    await routeSlackEvent(mention(channelId, "<@U_BOT> update: Fish &amp; chips orders back, &lt;b&gt; &amp;lt; <@U_BOB>"), env as any);
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    // Only &amp; is decoded: &lt;/&gt; stay escaped, a typed "&lt;" is not turned
+    // into "<", and a real mention token survives.
+    expect(updates.some((u) => u.body.endsWith("Fish & chips orders back, &lt;b&gt; &amp;lt; <@U_BOB>"))).toBe(true);
+  });
+
   it("an update without an explicit colon body keeps the classifier's text (#208)", async () => {
     __setIntentClassifier(() => ({
       classify: async () => ({ action: "update", text: "pool raised" }),

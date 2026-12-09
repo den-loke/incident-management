@@ -35,7 +35,7 @@ import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
-import { escapeMrkdwn, unescapeSlackText } from "./escape";
+import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
 import { FULL_RESPONSE_REQUIRED, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
@@ -132,7 +132,8 @@ export async function handleSlackCommand(
   const params = new URLSearchParams(rawBody);
   const payload: SlashPayload = {
     command: params.get("command") ?? "",
-    text: params.get("text") ?? "",
+    // `&` arrives as `&amp;`; bodies (update, resolve note, escalate) are stored as typed (#361).
+    text: unescapeSlackAmp(params.get("text") ?? ""),
     user_id: params.get("user_id") ?? "unknown",
     channel_id: params.get("channel_id") ?? "",
     trigger_id: params.get("trigger_id") ?? "",
