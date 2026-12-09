@@ -136,6 +136,12 @@ export async function setSeverity(
         .bind(incidentId, path)
         .run();
       keptFull = r.meta.changes === 1;
+      if (keptFull) {
+        await db.run(
+          "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+          [uid("iu"), incidentId, "Response kept at Full response: the Engineering Lead is engaged.", inc.status, nowIso()],
+        );
+      }
     }
   }
 
