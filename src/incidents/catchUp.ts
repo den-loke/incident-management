@@ -10,7 +10,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
-import { SEVERITY_LABEL, ROUTING_PATH_LABEL } from "../status/types";
+import { SEVERITY_LABEL, responseLabel, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { RoleStore } from "../roles/store";
 import { neutralizeBroadcasts } from "../slack/escape";
 import { buildRouterSlack } from "../router";
@@ -88,7 +88,7 @@ async function factLines(env: Env, inc: Row, now: number): Promise<string> {
     .join(" · ");
   const lines = [
     `• *${inc.status}*, ${SEVERITY_LABEL[inc.severity as keyof typeof SEVERITY_LABEL] ?? inc.severity}, ${
-      ROUTING_PATH_LABEL[inc.routing_path as keyof typeof ROUTING_PATH_LABEL] ?? inc.routing_path
+      responseLabel(inc.routing_path as RoutingPath, inc.severity as IncidentSeverity)
     }, open for ${ago(now - Date.parse(inc.created_at)).replace(" ago", "")}`,
     `• ${roleLine}`,
   ];

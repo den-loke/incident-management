@@ -5,7 +5,7 @@ import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "..
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { declareIncident } from "../src/incidents/commands";
 import { setRoutingPath } from "../src/incidents/routing";
-import { rolesForPath } from "../src/roles/service";
+import { rolesFor } from "../src/roles/service";
 import { ruleClassify } from "../src/incidents/intent";
 import { dashboardBlocks } from "../src/incidents/dashboard";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
@@ -38,7 +38,7 @@ describe("support-only route (#202)", () => {
     }
   });
   const declare = async (name: string, path?: "internal" | "external" | "support") => {
-    const r = await declareIncident(env as any, name, undefined, undefined, path);
+    const r = await declareIncident(env as any, name, undefined, "sev3", path);
     created.push(r.incidentId);
     return r.incidentId;
   };
@@ -46,7 +46,7 @@ describe("support-only route (#202)", () => {
   it("can be chosen at declare and has only a Customer Support Lead", async () => {
     const id = await declare("Receipt footer typo", "support");
     expect(await routeOf(id)).toBe("support");
-    expect(rolesForPath("support")).toEqual(["customer_support_lead"]);
+    expect(rolesFor("support", "sev3")).toEqual(["customer_support_lead"]);
   });
 
   it("switches mid-incident, notes the timeline, and switches back", async () => {
@@ -54,10 +54,10 @@ describe("support-only route (#202)", () => {
     expect(await setRoutingPath(env as any, id, "support", "U0SUPPORT1")).toBe("changed");
     expect(await routeOf(id)).toBe("support");
     expect(await setRoutingPath(env as any, id, "support")).toBe("unchanged");
-    const note = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE 'Route set%'")
+    const note = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE 'Response set%'")
       .bind(id)
       .first<{ body: string }>();
-    expect(note?.body).toContain("Support only");
+    expect(note?.body).toContain("Support-led · Minor");
     expect(await setRoutingPath(env as any, id, "internal")).toBe("changed");
     expect(await routeOf(id)).toBe("internal");
   });
@@ -97,10 +97,12 @@ describe("support-only route (#202)", () => {
   it("the dashboard shows the route and offers the switch", () => {
     const base = { incidentId: "INC-1", name: "x", status: "investigating" as const, severity: "sev3" as const, holders: {} };
     const internal = JSON.stringify(dashboardBlocks({ ...base, routingPath: "internal" }));
-    expect(internal).toContain("Support only (no Engineering)");
+    expect(internal).toContain("Switch to Support-led");
+    expect(internal).toContain("*Response*\\nFull response");
     expect(internal).toContain("inc_route:support");
     const support = JSON.stringify(dashboardBlocks({ ...base, routingPath: "support" }));
-    expect(support).toContain("Needs Engineering");
+    expect(support).toContain("Switch to Full response");
+    expect(support).toContain("Support-led · Minor");
     expect(support).not.toContain("Take Engineering Lead");
   });
 });

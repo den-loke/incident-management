@@ -8,10 +8,45 @@ import type { Env } from "../env";
 import { agentLabel, agentPlainLabel } from "../slack/escape";
 import { D1Db } from "../status/d1";
 import {
+  RESPONSE_LABEL,
+  RESPONSE_MEANING,
   SEVERITY_LABEL,
+  needsFullResponse,
+  responseFor,
+  responseLabel,
   type IncidentSeverity,
   type IncidentStatus,
+  type RoutingPath,
 } from "../status/types";
+
+/**
+ * The extra channel line when a severity change changes the response (#366).
+ * Raised to SEV1/SEV2 on a Support-led incident: it becomes a Full response and
+ * needs an Engineering Lead. Dropped back to SEV3: it does NOT switch back on
+ * its own (people are engaged); the board offers the switch. Exported for tests.
+ */
+export function responseChangeNotice(
+  path: RoutingPath | null,
+  from: IncidentSeverity | null,
+  to: IncidentSeverity,
+): string | null {
+  const before = responseFor(path, from);
+  const after = responseFor(path, to);
+  if (before === after) return null;
+  const sev = SEVERITY_LABEL[to].split(" ")[0];
+  if (after === "full") {
+    return `:busts_in_silhouette: Now *${responseLabel(path, to)}*. ${sev} needs an Engineering Lead, even for a ${
+      path === "external" ? "partner outage" : "minor incident"
+    }: we may need workarounds. Engineering, please take Engineering Lead.`;
+  }
+  // Nobody took Engineering Lead, so nobody is disengaged by going back.
+  return `:busts_in_silhouette: Back to *${responseLabel(path, to)}*: ${RESPONSE_MEANING.support_led}`;
+}
+
+/** The line when SEV3 keeps a Full response because Engineering is engaged (#366). */
+export function keptFullNotice(): string {
+  return `:busts_in_silhouette: Staying *${RESPONSE_LABEL.full}*: the Engineering Lead is already engaged. Choose *Switch to ${RESPONSE_LABEL.support_led}* on the board if Engineering is no longer needed.`;
+}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -55,10 +90,11 @@ export async function setSeverity(
   // Compare-and-swap: the write only lands if severity is still what we read,
   // so two people changing it at once can't both announce "from X" while one
   // silently overwrites the other. On a lost race, re-read and try again.
-  let inc: { status: IncidentStatus; severity: IncidentSeverity | null } | null = null;
+  type Row = { status: IncidentStatus; severity: IncidentSeverity | null; routing_path: RoutingPath | null };
+  let inc: Row | null = null;
   for (let attempt = 0; ; attempt++) {
-    inc = await db.get<{ status: IncidentStatus; severity: IncidentSeverity | null }>(
-      "SELECT status, severity FROM incidents WHERE id = ?",
+    inc = await db.get<Row>(
+      "SELECT status, severity, routing_path FROM incidents WHERE id = ?",
       [incidentId],
     );
     if (!inc) return "not_found";
@@ -82,6 +118,27 @@ export async function setSeverity(
     ],
   );
 
+  // Back to SEV3 on a partner/minor incident that was a Full response only
+  // because of its severity (#366): don't switch back on its own while an
+  // Engineering Lead is engaged. Keep it Full (route internal); the board
+  // offers "Switch to Support-led".
+  let keptFull = false;
+  const path = inc.routing_path ?? "internal";
+  if (path !== "internal" && needsFullResponse(inc.severity) && !needsFullResponse(severity)) {
+    const el = await db.get<{ slack_user_id: string }>(
+      "SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'",
+      [incidentId],
+    );
+    if (el) {
+      const r = await env.DB.prepare(
+        "UPDATE incidents SET routing_path = 'internal' WHERE id = ? AND routing_path = ? AND status != 'resolved'",
+      )
+        .bind(incidentId, path)
+        .run();
+      keptFull = r.meta.changes === 1;
+    }
+  }
+
   // Refresh the pinned dashboard so the card shows the new severity in place,
   // and say so in the channel: the pinned card alone is easy to miss.
   try {
@@ -92,7 +149,12 @@ export async function setSeverity(
     const by = opts.agent
       ? ` by ${agentLabel(opts.agent)}`
       : user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
-    await announceInChannel(env, incidentId, `:rotating_light: Severity changed${from} to *${SEVERITY_LABEL[severity]}*${by}.`);
+    const extra = keptFull ? keptFullNotice() : responseChangeNotice(path, inc.severity, severity);
+    await announceInChannel(
+      env,
+      incidentId,
+      `:rotating_light: Severity changed${from} to *${SEVERITY_LABEL[severity]}*${by}.${extra ? `\n${extra}` : ""}`,
+    );
   } catch {
     /* non-fatal */
   }

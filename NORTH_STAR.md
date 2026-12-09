@@ -25,7 +25,9 @@ durability beat features.
 3. **Internal status page only.** Statuspage.io is the external *mirror*, never
    replaced. A public/branded customer status page is OUT of scope.
 4. **Two claimable roles**: Engineering Lead (fix + technical calls) and Customer
-   Support Lead (comms + owns severity). No separate Incident Lead.
+   Support Lead (comms + owns severity). No separate Incident Lead. A
+   **Support-led** incident (partner outage or minor, at SEV3) has the Customer
+   Support Lead only; SEV1 and SEV2 are always a **Full response** with both roles.
 5. **Resolve is joint sign-off**: Eng requests → a *different* person confirms.
    Two-person flows enforce only confirmer≠requester — never hard-require an
    unclaimed role (deadlock).

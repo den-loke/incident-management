@@ -104,7 +104,7 @@ describe("role claims follow the routing path (#160)", () => {
     __setRolesSlackClient(() => slack);
     const now = new Date().toISOString();
     await env.DB.prepare(
-      "INSERT INTO incidents (id, name, status, routing_path, created_at) VALUES ('inc_ext', 'Partner down', 'investigating', 'external', ?), ('inc_int', 'Checkout 500s', 'investigating', 'internal', ?)",
+      "INSERT INTO incidents (id, name, status, severity, routing_path, created_at) VALUES ('inc_ext', 'Partner down', 'investigating', 'sev3', 'external', ?), ('inc_int', 'Checkout 500s', 'investigating', 'sev3', 'internal', ?)",
     ).bind(now, now).run();
   });
   afterEach(async () => {
@@ -118,8 +118,10 @@ describe("role claims follow the routing path (#160)", () => {
     expect(out).toEqual({ kind: "not_applicable" });
     expect(await new RoleStore(new D1Db(env.DB)).list("inc_ext")).toHaveLength(0);
     expect(slack.ephemeral).toEqual([
-      { channel: "C_EXT", user: "U_ENG", text: notApplicableText("engineering_lead") },
+      expect.objectContaining({ channel: "C_EXT", user: "U_ENG", text: notApplicableText("engineering_lead") }),
     ]);
+    // It offers to switch to Full response and take the role (#366).
+    expect(JSON.stringify(slack.ephemeral[0].blocks)).toContain("Switch to Full response and take Engineering Lead");
   });
 
   it("refuses any role claim on a resolved incident and leaves the record alone (#238)", async () => {

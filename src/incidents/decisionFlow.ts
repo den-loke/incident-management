@@ -77,24 +77,24 @@ export interface RoutingCriterion {
 export const ROUTING_CRITERIA: RoutingCriterion[] = [
   {
     path: "internal",
-    label: "Internal — page on-call",
+    label: "Full response",
     headline: "It's our systems / our fault.",
     detail:
-      "A problem in software we run. Full response: pages the on-call engineer, both leads, drives to resolution.",
+      "A problem in software we run. Engineering Lead and Support Lead; alerts page the on-call engineer; drives to resolution. SEV1 and SEV2 are always a Full response, whatever the cause.",
   },
   {
     path: "external",
-    label: "External — communicate",
+    label: "Support-led · Partner outage",
     headline: "It's an upstream or partner issue.",
     detail:
-      "A problem in a system we depend on but don't run. We COMMUNICATE, we don't page an engineer to fix it: Support-lead only, no on-call page. Promote to an incident if we need to keep customers informed.",
+      "A problem in a system we depend on but don't run. At SEV3 we COMMUNICATE: Support Lead only, nobody paged. At SEV1 or SEV2 it becomes a Full response (Engineering Lead too), because we may need workarounds.",
   },
   {
     path: "support",
-    label: "Support only — track it",
+    label: "Support-led · Minor",
     headline: "It's ours, but minor and needs no Engineering.",
     detail:
-      "A customer-facing problem Support can handle on its own (a venue setup issue, a known workaround). Tracked and reported like any incident: Support-lead only, no on-call page. Switch to Internal at any time if Engineering is needed.",
+      "A customer-facing problem Support can handle on its own (a venue setup issue, a known workaround). Tracked and reported like any incident: Support Lead only, nobody paged. SEV3 only; switch to Full response at any time if Engineering is needed.",
   },
 ];
 

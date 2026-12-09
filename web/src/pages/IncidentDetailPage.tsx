@@ -25,8 +25,10 @@ import { useState, type ReactNode } from "react";
 import {
   ROLE_LABEL,
 
-  ROUTING_PATH_LABEL,
-  rolesForPath,
+  RESPONSE_MEANING,
+  responseFor,
+  responseLabel,
+  rolesFor,
   type Incident,
   type IncidentMessage,
   type IncidentRole,
@@ -190,7 +192,7 @@ function PropertiesRail({
         <Separator />
         {/* Roles */}
         <div className="space-y-1">
-          {rolesForPath(incident.routing_path).map((role) => {
+          {rolesFor(incident.routing_path, incident.severity).map((role) => {
             const uid = byRole.get(role);
             const mine = uid === viewerId;
             return (
@@ -608,7 +610,9 @@ export function IncidentDetailPage({
             <h1 className="text-xl font-semibold">{incident.name}</h1>
             <div className="flex items-center gap-2">
               <SeverityBadge severity={incident.severity} />
-              <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+              <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
+                {responseLabel(incident.routing_path, incident.severity)}
+              </Badge>
               <IncidentBadge status={incident.status} />
             </div>
           </div>

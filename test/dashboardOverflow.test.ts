@@ -45,7 +45,7 @@ describe("dashboard card overflow menu (#219)", () => {
     fake = new FakeSlackClient(false);
     __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer() });
     __setControlsSlackClient(() => fake);
-    ({ incidentId } = await declareIncident(env as any, "Overflow menu incident"));
+    ({ incidentId } = await declareIncident(env as any, "Overflow menu incident", undefined, "sev3"));
     channel = (await new D1Db(env.DB).get<{ channel: string }>("SELECT channel FROM incident_channels WHERE incident_id = ?", [incidentId]))!.channel;
   });
   afterEach(async () => {

@@ -21,11 +21,41 @@ export const SEVERITY_LABEL: Record<IncidentSeverity, string> = {
 };
 
 export type RoutingPath = "internal" | "external" | "support";
-export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
-  internal: "Internal",
-  external: "External",
-  support: "Support only",
+// Responses (#366), mirrors src/status/types.ts: the response is derived from
+// the routing path and severity; SEV1/SEV2 always get a Full response.
+export type IncidentResponse = "full" | "support_led";
+export const RESPONSE_LABEL: Record<IncidentResponse, string> = {
+  full: "Full response",
+  support_led: "Support-led",
 };
+export const RESPONSE_MEANING: Record<IncidentResponse, string> = {
+  full: "Engineering Lead and Support Lead.",
+  support_led: "Support Lead only, nobody paged.",
+};
+export const ROUTE_REASON_LABEL: Record<RoutingPath, string | null> = {
+  internal: null,
+  external: "Partner outage",
+  support: "Minor",
+};
+export function needsFullResponse(severity: IncidentSeverity | null | undefined): boolean {
+  return severity === "sev1" || severity === "sev2";
+}
+export function responseFor(path: RoutingPath | null | undefined, severity: IncidentSeverity | null | undefined): IncidentResponse {
+  return (path ?? "internal") === "internal" || needsFullResponse(severity) ? "full" : "support_led";
+}
+/** "Full response · Partner outage", "Support-led · Minor", "Full response". */
+export function responseLabel(path: RoutingPath | null | undefined, severity: IncidentSeverity | null | undefined): string {
+  const reason = ROUTE_REASON_LABEL[path ?? "internal"];
+  const label = RESPONSE_LABEL[responseFor(path, severity)];
+  return reason ? `${label} · ${reason}` : label;
+}
+/** The route as chosen (at SEV3), for pickers, filters and reports. */
+export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
+  internal: "Full response",
+  external: "Support-led · Partner outage",
+  support: "Support-led · Minor",
+};
+export const FULL_RESPONSE_REQUIRED = "SEV1 and SEV2 always get a Full response.";
 
 // --- Response teams (GET /api/teams) — linked Slack user groups, or the
 // app-managed fallback list when no Slack group is usable ---
@@ -131,11 +161,11 @@ export const ROLE_LABEL: Record<IncidentRole, string> = {
   customer_support_lead: "Customer Support Lead",
 };
 
-/** The roles an incident on this routing path has, in display order. Mirrors
- * rolesForPath in src/roles/service.ts: external (upstream/partner) incidents
- * only have a Customer Support Lead, as the Slack card shows (#160). */
-export function rolesForPath(path: RoutingPath): IncidentRole[] {
-  return path === "internal" ? ["engineering_lead", "customer_support_lead"] : ["customer_support_lead"];
+/** The roles an incident has, in display order. Mirrors rolesFor in
+ * src/roles/service.ts: a Support-led incident only has a Customer Support
+ * Lead, as the Slack card shows (#160, #366). */
+export function rolesFor(path: RoutingPath, severity: IncidentSeverity | null | undefined): IncidentRole[] {
+  return responseFor(path, severity) === "full" ? ["engineering_lead", "customer_support_lead"] : ["customer_support_lead"];
 }
 
 export interface RoleAssignment {

@@ -290,6 +290,15 @@ Detail on the real gaps:
   as a badge on the incident card. Roles panel gating via `rolesForPath()`. Hard-coded
   set — not a routing-rule builder. (On-call engagement per path + alert-routing hooks
   build on this next.)
+  **Two responses (#366, ✅ SHIPPED):** what people see is the *response*, derived from
+  the stored path and the severity (no migration): **Full response** (Engineering Lead +
+  Support Lead) for `internal`, or ANY incident at SEV1/SEV2; **Support-led** (Support
+  Lead only, nobody paged) for `external`/`support` at SEV3. The path is shown as the
+  *reason* (`Partner outage`, `Minor`). `rolesFor(path, severity)` gates the roles;
+  choosing Support-led at SEV1/SEV2 is refused everywhere; raising a Support-led
+  incident to SEV1/SEV2 says why it now needs an Engineering Lead; dropping back to SEV3
+  stays Full while an Engineering Lead is engaged. One source of names in
+  `src/status/types.ts` (`RESPONSE_LABEL`, `RESPONSE_MEANING`, `ROUTE_REASON_LABEL`).
 
 - **Alert routing.** *Medium.* **✅ SHIPPED (decision layer).** An inbound alert carries
   a `route` (`internal`|`external`, migration 0012; default internal), and a fixed
