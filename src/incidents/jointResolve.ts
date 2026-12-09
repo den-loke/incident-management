@@ -405,3 +405,12 @@ export async function explainConfirmRefusal(
     /* non-fatal */
   }
 }
+
+/** A private, best-effort line to one person in the channel (reaction hints, #350). */
+export async function postReactionHint(env: Env, channelId: string, userId: string, text: string): Promise<void> {
+  try {
+    await buildSlack(env).postEphemeral(channelId, userId, text);
+  } catch {
+    /* non-fatal */
+  }
+}
