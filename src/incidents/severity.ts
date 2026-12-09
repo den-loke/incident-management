@@ -22,8 +22,9 @@ import {
 /**
  * The extra channel line when a severity change changes the response (#366).
  * Raised to SEV1/SEV2 on a Support-led incident: it becomes a Full response and
- * needs an Engineering Lead. Dropped back to SEV3: it does NOT switch back on
- * its own (people are engaged); the board offers the switch. Exported for tests.
+ * needs an Engineering Lead. Dropped back to SEV3 with nobody holding
+ * Engineering Lead: back to Support-led (with an Engineering Lead engaged,
+ * setSeverity keeps it Full instead; see keptFullNotice). Exported for tests.
  */
 export function responseChangeNotice(
   path: RoutingPath | null,
