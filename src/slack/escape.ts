@@ -28,6 +28,19 @@ export function unescapeSlackText(s: string): string {
 }
 
 /**
+ * Undo Slack's `&amp;` in a BODY people typed (update, resolve note, escalation
+ * message) so "A & B" is stored as typed, not as "A &amp; B" (#361). Unlike
+ * unescapeSlackText, `&lt;` and `&gt;` are left alone: bodies go back to Slack
+ * with only neutralizeBroadcasts, and they may carry real `<@U…>` / `<#C…>`
+ * tokens. An `&amp;` that would turn into an entity (a typed "&lt;", sent as
+ * "&amp;lt;") is kept as is, so decoding never creates a `<` or `>` in Slack.
+ * A bare `&` is safe in mrkdwn (web-typed updates already reach Slack that way).
+ */
+export function unescapeSlackAmp(s: string): string {
+  return s.replace(/&amp;(?!(?:lt|gt|amp);)/g, "&");
+}
+
+/**
  * Attribution for anything an agent (MCP) does in an incident channel, so a
  * change nobody in the channel asked for says who made it (#304).
  */

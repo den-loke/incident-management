@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { escapeMrkdwn, neutralizeBroadcasts, unescapeSlackText } from "../src/slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts, unescapeSlackAmp, unescapeSlackText } from "../src/slack/escape";
 import { dashboardText } from "../src/incidents/dashboard";
 import { confirmResolveBlocks } from "../src/incidents/jointResolve";
 
@@ -79,5 +79,14 @@ describe("unescapeSlackText (#359)", () => {
   });
   it("round-trips with escapeMrkdwn", () => {
     for (const t of ["Fish & chips", "<!channel> & co", "a &lt; b"]) expect(unescapeSlackText(escapeMrkdwn(t))).toBe(t);
+  });
+});
+
+describe("unescapeSlackAmp (#361)", () => {
+  it("decodes &amp; only, never creating < or >", () => {
+    expect(unescapeSlackAmp("Fish &amp; chips")).toBe("Fish & chips");
+    expect(unescapeSlackAmp("a &lt;b&gt; c")).toBe("a &lt;b&gt; c");
+    expect(unescapeSlackAmp("typed &amp;lt; and &amp;gt; and &amp;amp;")).toBe("typed &amp;lt; and &amp;gt; and &amp;amp;");
+    expect(unescapeSlackAmp("<@U123> &amp; <#C1|ops>")).toBe("<@U123> & <#C1|ops>");
   });
 });

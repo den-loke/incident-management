@@ -22,7 +22,7 @@ import { answerMention } from "./incidents/answerer";
 import type { SlackClient } from "./clients/slack";
 import { WebApiSlackClient } from "./clients/slack";
 import { FakeSlackClient } from "./clients/fakeSlack";
-import { escapeMrkdwn, unescapeSlackText } from "./slack/escape";
+import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./slack/escape";
 
 // Slack client builder for router-initiated posts (conversational escalate +
 // intent acks). Mirrors the seam in the other services.
@@ -177,7 +177,11 @@ export async function routeSlackEvent(
   if (envelope.type !== "event_callback" || !envelope.event) {
     return { action: "ignored" };
   }
-  const event = envelope.event;
+  // Message text arrives with `&` as `&amp;`; decode it once here so bodies
+  // (updates, resolve notes) are stored as typed (#361). `<`/`>` stay escaped.
+  const event = typeof envelope.event.text === "string"
+    ? { ...envelope.event, text: unescapeSlackAmp(envelope.event.text) }
+    : envelope.event;
   // App Home tab opened → (re)publish the Home view for that user.
   if (event.type === "app_home_opened" && event.user) {
     // Slack sends app_home_opened for the Home, Messages, and About tabs; only

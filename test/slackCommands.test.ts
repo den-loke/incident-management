@@ -202,6 +202,22 @@ describe("channel-scoped commands", () => {
     expect(updates.some((u) => u.body.includes("rolled back the deploy"))).toBe(true);
   });
 
+  it("update stores '&' as typed and still defuses a typed <!channel> (#361)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s");
+    const { text } = await runCommand({
+      text: "update Fish &amp; chips orders back <!channel>",
+      user_id: "U_BOB",
+      channel_id: channelId,
+    });
+    expect(text).toContain("Update posted");
+    const updates = await updateBodies(incidentId);
+    expect(updates.some((u) => u.body.includes("Fish & chips orders back"))).toBe(true);
+    expect(updates.some((u) => u.body.includes("&amp;"))).toBe(false);
+    const out = [...fake.posted.map((p) => p.text), ...fake.postedBlocks.map((p) => p.text + JSON.stringify(p.blocks))].join("\n");
+    expect(out).toContain("Fish & chips orders back");
+    expect(out).not.toMatch(/<!(channel|here|everyone)/);
+  });
+
   it("update in a non-incident channel is refused with guidance", async () => {
     const { text } = await runCommand({
       text: "update nothing here",
