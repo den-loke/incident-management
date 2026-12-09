@@ -11,7 +11,25 @@ export interface SlackMessage {
   blocks?: { type: string; elements?: { action_id?: string; value?: string }[] }[];
 }
 
-export async function slackCall<T>(token: string, method: string, params: Record<string, unknown>): Promise<T> {
+type SlackParams = Record<string, unknown>;
+
+/** True when every param is a string, number or boolean (undefined is dropped), so form encoding can carry it. */
+export function isFlatParams(params: SlackParams): boolean {
+  return Object.values(params).every((v) => v === undefined || typeof v === "string" || typeof v === "number" || typeof v === "boolean");
+}
+
+/**
+ * Call a Slack Web API method. Flat params go form-encoded, because some read
+ * methods (pins.list, conversations.info, conversations.history) reject a JSON
+ * body with `invalid_arguments`. Params with nested values (chat.postMessage
+ * with `blocks`) go as JSON, which those write methods accept.
+ */
+export async function slackCall<T>(token: string, method: string, params: SlackParams): Promise<T> {
+  if (isFlatParams(params)) {
+    const form: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params)) if (v !== undefined) form[k] = String(v);
+    return slackForm<T>(token, method, form);
+  }
   const res = await fetch(`https://slack.com/api/${method}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" },
@@ -22,8 +40,8 @@ export async function slackCall<T>(token: string, method: string, params: Record
   return data;
 }
 
-/** Slack's read methods want form encoding for some params; history works with GET-style form. */
-async function slackForm<T>(token: string, method: string, params: Record<string, string>): Promise<T> {
+/** Form-encoded Slack call. Safe for every method whose params are all strings. */
+export async function slackForm<T>(token: string, method: string, params: Record<string, string>): Promise<T> {
   const res = await fetch(`https://slack.com/api/${method}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/x-www-form-urlencoded" },
@@ -32,6 +50,33 @@ async function slackForm<T>(token: string, method: string, params: Record<string
   const data = (await res.json()) as { ok: boolean; error?: string } & T;
   if (!data.ok) throw new Error(`slack ${method} failed: ${data.error}`);
   return data;
+}
+
+export interface SlackPinnedItem {
+  type: string;
+  channel?: string;
+  created?: number;
+  message?: SlackMessage;
+}
+
+export interface SlackChannelInfo {
+  id: string;
+  name?: string;
+  is_archived?: boolean;
+  topic?: { value: string };
+  purpose?: { value: string };
+}
+
+/** Pinned items in a channel (the incident card shows role holders, which the practice API doesn't return). */
+export async function pins(token: string, channel: string): Promise<SlackPinnedItem[]> {
+  const r = await slackForm<{ items?: SlackPinnedItem[] }>(token, "pins.list", { channel });
+  return r.items ?? [];
+}
+
+/** conversations.info for a channel: name, archived flag, topic and purpose. */
+export async function channelInfo(token: string, channel: string): Promise<SlackChannelInfo> {
+  const r = await slackForm<{ channel: SlackChannelInfo }>(token, "conversations.info", { channel });
+  return r.channel;
 }
 
 export class SlackActor {
@@ -62,6 +107,14 @@ export class SlackActor {
     if (oldest) params.oldest = oldest;
     const r = await slackForm<{ messages: SlackMessage[] }>(this.token, "conversations.history", params);
     return r.messages;
+  }
+  /** Pinned items in the channel (see `pins`). */
+  async pins(channel: string): Promise<SlackPinnedItem[]> {
+    return pins(this.token, channel);
+  }
+  /** Channel name, archived flag, topic and purpose (see `channelInfo`). */
+  async channelInfo(channel: string): Promise<SlackChannelInfo> {
+    return channelInfo(this.token, channel);
   }
   /** Replies in the thread under `ts`, oldest first (conversations.history never returns these). */
   async replies(channel: string, ts: string, limit = 50): Promise<SlackMessage[]> {

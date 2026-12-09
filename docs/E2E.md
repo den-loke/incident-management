@@ -121,3 +121,19 @@ Add a file under `scripts/e2e/scenarios/` that exports a `Scenario`, and registe
 it in `SCENARIOS` in `scripts/e2e/run.ts`. Wrap each user-visible step in
 `ctx.step(...)` so it shows up in the timeline, declare with `declareViaSlack`
 so it's a drill, and assert with `check` and `waitFor`.
+
+## Calling Slack from a scenario
+
+Use the helpers in `scripts/e2e/slack.ts` rather than raw `fetch`:
+
+- `slackCall(token, method, params)` form-encodes the body when every param is a
+  string, number or boolean, and sends JSON only when a param is nested (such
+  as `blocks`). Some read methods (`pins.list`, `conversations.info`) reject a
+  JSON body with `invalid_arguments` even when the token has the scope.
+- `pins(token, channel)` returns the pinned items. The pinned incident card
+  shows the role holders, which the practice API doesn't return.
+- `channelInfo(token, channel)` returns the channel's name, archived flag,
+  topic and purpose.
+
+`SlackActor` has the same `pins(channel)` and `channelInfo(channel)` methods,
+alongside `history` and `replies`.
