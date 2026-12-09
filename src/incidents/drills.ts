@@ -29,6 +29,18 @@ export function isBareDrillTag(name: string): boolean {
   return rest === "";
 }
 
+/**
+ * Longest incident title any door accepts: web, MCP, the practice API and
+ * Slack (`@bot declare`, `/incident declare`, `/incident drill`, the declare
+ * modal) all follow this one rule (#348).
+ */
+export const INCIDENT_NAME_MAX = 200;
+
+/** Reply for a Slack declare whose title is over {@link INCIDENT_NAME_MAX}: says how long it is, and that nothing was declared. */
+export function titleTooLongText(length: number): string {
+  return `That title is ${length} characters; keep it to ${INCIDENT_NAME_MAX} or fewer and put the details in an update once the channel is open. Nothing was declared.`;
+}
+
 /** A drill someone started on purpose ("[DRILL] …"), as opposed to an E2E or practice-API run. */
 export function isDrillModeName(name: string): boolean {
   return /^\s*\[drill\]/i.test(name);

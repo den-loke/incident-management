@@ -31,6 +31,7 @@ import {
   type RoutingPath,
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
+import { INCIDENT_NAME_MAX } from "../incidents/drills";
 import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
 
@@ -331,6 +332,8 @@ export function declareModalView(): unknown {
         element: {
           type: "plain_text_input",
           action_id: DECLARE_NAME_ACTION,
+          // Slack enforces this in the modal: same limit as every other door (#348).
+          max_length: INCIDENT_NAME_MAX,
           placeholder: {
             type: "plain_text",
             text: "e.g. Checkout returning 500s",
