@@ -6,7 +6,7 @@
 // postmortem_action_items + incidents); pure over the Db port.
 
 import type { Db } from "../status/sink";
-import type { IncidentSeverity, IncidentStatus, RoutingPath } from "../status/types";
+import { responseFields, type IncidentResponse, type IncidentSeverity, type IncidentStatus, type RoutingPath } from "../status/types";
 
 export interface FollowUp {
   id: string;
@@ -29,6 +29,9 @@ export interface HistoryIncident {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  /** The response in force: the routing path, raised to Full at SEV1/SEV2 (#376). */
+  response: IncidentResponse;
+  response_label: string;
   created_at: string;
   resolved_at: string | null;
   has_postmortem: boolean;
@@ -133,6 +136,7 @@ export async function listIncidentHistory(
     status: r.status,
     severity: r.severity,
     routing_path: r.routing_path,
+    ...responseFields(r.routing_path, r.severity),
     created_at: r.created_at,
     resolved_at: r.resolved_at,
     has_postmortem: r.has_postmortem > 0,

@@ -260,6 +260,9 @@ export interface HistoryIncident {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  /** The response in force: the routing path, raised to Full at SEV1/SEV2. */
+  response: "full" | "support_led";
+  response_label: string;
   created_at: string;
   resolved_at: string | null;
   has_postmortem: boolean;

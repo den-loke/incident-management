@@ -16,7 +16,7 @@ import { buildReport, periodWindow } from "../reporting/service";
 import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
-import { ROUTING_PATHS, isRoutingPath, type IncidentSeverity, type RoutingPath } from "../status/types";
+import { ROUTING_PATHS, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { isBareDrillTag } from "../incidents/drills";
@@ -194,10 +194,14 @@ export const MCP_TOOLS: ToolDef[] = [
       const opened = await new D1Db(env.DB).get<{ severity: string | null; routing_path: string | null }>(
         "SELECT severity, routing_path FROM incidents WHERE id = ?", [result.incidentId],
       );
+      const openedSeverity = (opened?.severity ?? severity ?? "sev2") as IncidentSeverity;
+      const openedPath = (opened?.routing_path ?? routingPath ?? "internal") as RoutingPath;
       return {
         incident_id: result.incidentId,
-        severity: opened?.severity ?? severity ?? "sev2",
-        routing_path: opened?.routing_path ?? routingPath ?? "internal",
+        severity: openedSeverity,
+        routing_path: openedPath,
+        // The response in force, as the channel shows it (#376).
+        ...responseFields(openedPath, openedSeverity),
         regions: regionsLabel(regions),
       };
     },
@@ -262,7 +266,8 @@ export const MCP_TOOLS: ToolDef[] = [
   },
   {
     name: "set_severity",
-    description: "Change an open incident's severity (sev1 = major, sev2 = partial, sev3 = minor).",
+    description:
+      "Change an open incident's severity (sev1 = major, sev2 = partial, sev3 = minor). The result says which response is now in force (SEV1 and SEV2 always get a Full response) and response_changed when the change moved it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -277,6 +282,9 @@ export const MCP_TOOLS: ToolDef[] = [
         throw new Error("severity must be one of sev1, sev2, sev3");
       }
       const id = await requireOpenIncident(env, args);
+      const before = await new D1Db(env.DB).get<{ severity: IncidentSeverity | null; routing_path: RoutingPath | null }>(
+        "SELECT severity, routing_path FROM incidents WHERE id = ?", [id],
+      );
       const outcome = await setSeverityIfOpen(env, id, severity, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
@@ -284,7 +292,16 @@ export const MCP_TOOLS: ToolDef[] = [
         actor: `mcp:${agentName}`, action: "incident.severity.set", target_type: "incident",
         target_id: id, source: "mcp", detail: { severity },
       });
-      return { incident_id: id, severity };
+      // Say which response is now in force, as the channel notice does (#376).
+      const path = before?.routing_path ?? "internal";
+      const response = responseFields(path, severity);
+      return {
+        incident_id: id,
+        severity,
+        routing_path: path,
+        ...response,
+        response_changed: responseFor(path, before?.severity) !== response.response,
+      };
     },
   },
   {
@@ -373,7 +390,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, has-postmortem, and open-action count. Optional severity/routing_path filters.",
+      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), has-postmortem, and open-action count. Optional severity/routing_path filters.",
     inputSchema: {
       type: "object",
       properties: {
@@ -392,7 +409,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "get_incident",
     description:
-      "One incident's full detail by id (e.g. 'INC-42'): status, severity, routing path, lifecycle timestamps, affected regions and components (lists), derived durations (total / time-to-identify / time-to-resolve in seconds), Slack channel, and its update timeline.",
+      "One incident's full detail by id (e.g. 'INC-42'): status, severity, routing path, the response in force (response: full / support_led, response_label as Slack shows it), lifecycle timestamps, affected regions and components (lists), derived durations (total / time-to-identify / time-to-resolve in seconds), Slack channel, and its update timeline.",
     inputSchema: {
       type: "object",
       properties: { incident_id: { type: "string", description: "Incident id, e.g. 'INC-42'." } },

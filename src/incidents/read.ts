@@ -8,7 +8,7 @@ import { readRegions, regionsLabel } from "../regions";
 import { readComponentIds } from "../incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
-import type { Incident, IncidentUpdate } from "../status/types";
+import { responseFields, type Incident, type IncidentResponse, type IncidentUpdate } from "../status/types";
 import { PostmortemStore } from "../postmortem/store";
 import type { PostmortemWithItems } from "../postmortem/types";
 import { deriveDurationsSeconds } from "./durations";
@@ -19,6 +19,10 @@ export interface IncidentDetail extends Incident {
   channel: string | null;
   /** Link to the channel in our workspace (team id pinned). */
   channel_url: string | null;
+  /** The response in force: the routing path, raised to Full at SEV1/SEV2 (#376). */
+  response: IncidentResponse;
+  /** As Slack and the web UI show it, e.g. "Full response · Minor". */
+  response_label: string;
   /** Affected regions; [] = all regions. */
   regions: string[];
   regions_label: string;
@@ -50,6 +54,7 @@ export async function getIncidentDetail(
   );
   return {
     ...incident,
+    ...responseFields(incident.routing_path, incident.severity),
     // Stored as JSON; [] = all regions.
     regions: readRegions((incident as { regions?: string }).regions),
     regions_label: regionsLabel(readRegions((incident as { regions?: string }).regions)),
