@@ -12,6 +12,7 @@
     <div class="wrap nav-inner">
       <a class="brand" href="#top">incident-management</a>
       <nav>
+        <a href="#uses">Use cases</a>
         <a href="#how">How it works</a>
         <a href="#watch">Watch</a>
         <a href="features.html">Features</a>
@@ -40,6 +41,163 @@
       <figure class="hero-shot">
         <img src="img/pages-statuspage--incident-detail-active.png" alt="The web view of an active SEV1 incident, showing its activity, severity, roles and Slack channel link." width="960" height="1200">
       </figure>
+    </section>
+
+    <!-- USE CASES -->
+    <section id="uses" class="wrap">
+      <h2>Many ways in, one place to run it</h2>
+      <p class="sub">Incidents start wherever someone notices the problem: an agent, a chat, an alert. Swipe or scroll through a few of them (sample data).</p>
+      <nav class="uc-index" aria-label="Use cases">
+        <a href="#uc-agent">AI agent</a>
+        <a href="#uc-chat">Slack chat</a>
+        <a href="#uc-paged">Paged</a>
+        <a href="#uc-alert">Alert</a>
+        <a href="#uc-severity">Severity</a>
+        <a href="#uc-ask">Ask</a>
+        <a href="#uc-soak">Soak</a>
+        <a href="#uc-resolve">Resolve</a>
+        <a href="#uc-report">Reports</a>
+        <a href="#uc-partner">Partner outage</a>
+      </nav>
+      <ol class="uc-track">
+        <li class="uc" id="uc-agent">
+          <div class="screen">
+            <p class="bar">AI assistant</p>
+            <div class="msgs">
+              <p class="m me s1">Checkout errors look high. Can you dig in?</p>
+              <p class="m s2"><span class="tool">your monitoring tools</span>Checkout 5xx hit 18% at 14:02, right after the payments deploy.</p>
+              <p class="m me s3">That's hitting customers. Raise an incident, SEV2.</p>
+              <p class="m s4"><span class="tool">incident-management · raise_incident</span>Opened <strong>INC-42</strong> · SEV2, with a Slack channel.</p>
+            </div>
+          </div>
+          <h3>Investigate with an AI agent, raise it from there</h3>
+          <p>An agent digs through dashboards and logs with its own tools, then opens the incident through the MCP connector, without anyone switching apps.</p>
+        </li>
+
+        <li class="uc" id="uc-chat">
+          <div class="screen">
+            <p class="bar"># payments-team</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Alex</span>Card payments failing for anyone else?</p>
+              <p class="m s2"><span class="who">Priya</span>Yes, 1 in 5 at checkout. That's big.</p>
+              <p class="m s3"><span class="who">Alex</span>@incident declare Card payments failing at checkout</p>
+              <p class="m bot s4"><span class="who">incident</span><strong>INC-43</strong> is open, with its own channel and a pinned dashboard.</p>
+            </div>
+          </div>
+          <h3>From a conversation to an incident</h3>
+          <p>When a chat turns serious, one @-mention declares it. The new channel, its dashboard and its timeline start right there.</p>
+        </li>
+
+        <li class="uc" id="uc-paged">
+          <div class="screen">
+            <p class="bar">Lock screen · 2:14 am</p>
+            <div class="msgs">
+              <p class="m note s1"><span class="who">Paged</span>INC-43 · SEV1 · Card payments failing. Join the channel.</p>
+              <p class="m sys s2">Sam joined #inc-43 · page acknowledged</p>
+              <p class="m bot priv s3"><span class="who">Only visible to you</span>Catch-up: SEV1 for 25 min. Provider timeouts identified. Priya is Engineering Lead. Next update due 2:30.</p>
+              <p class="m s4"><span class="who">Sam</span>On it. Checking the retry config now.</p>
+            </div>
+          </div>
+          <h3>Get paged, get caught up</h3>
+          <p>Escalations go out through Slack, then SMS and voice. Joining the channel acknowledges the page, and a private catch-up tells you what you missed.</p>
+        </li>
+
+        <li class="uc" id="uc-alert">
+          <div class="screen">
+            <p class="bar"># alerts</p>
+            <div class="msgs">
+              <p class="m bot s1"><span class="who">Alert</span>Checkout latency p95 above 3 s for 10 min.</p>
+              <p class="m btns s2"><span class="b press">Create incident</span><span class="b">Add to open incident</span></p>
+              <p class="m bot s3"><span class="who">incident</span><strong>INC-44</strong> opened from this alert.</p>
+            </div>
+          </div>
+          <h3>Alert to incident in one click</h3>
+          <p>Signed webhooks bring alerts in. One button opens the incident, or attaches the alert to one that's already open.</p>
+        </li>
+
+        <li class="uc" id="uc-severity">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Priya</span>@incident this is sev1</p>
+              <p class="m bot s2"><span class="who">incident</span>Severity changed to <strong>SEV1 · Major</strong>. Now a Full response: Engineering, please take Engineering Lead.</p>
+              <p class="m btns s3"><span class="b press">Take Engineering Lead</span></p>
+              <p class="m sys s4">Sam is Engineering Lead</p>
+            </div>
+          </div>
+          <h3>Just say it</h3>
+          <p>Plain words change severity, status and roles. The pinned card and the channel topic stay current on their own.</p>
+        </li>
+
+        <li class="uc" id="uc-ask">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Jordan</span>@incident what's the latest?</p>
+              <p class="m bot s2"><span class="who">incident · in thread</span>Identified: payment provider timeouts. A retry fix is deploying, Sam leads. Last update 6 min ago.</p>
+              <p class="m s3"><span class="who">Jordan</span>Thanks, telling the venues.</p>
+            </div>
+          </div>
+          <h3>Ask, don't scroll</h3>
+          <p>Questions are answered from the incident's own record, in a thread, so the channel stays readable.</p>
+        </li>
+
+        <li class="uc" id="uc-soak">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Sam</span>@incident monitoring until 2h: fix deployed</p>
+              <p class="m bot s2"><span class="who">incident</span>Monitoring until 4:40. Reminders paused until then.</p>
+              <p class="m bot s3"><span class="who">incident · 4:40</span>Check-back: is it still healthy?</p>
+              <p class="m btns s4"><span class="b press">Request resolve</span><span class="b">Extend 24h</span></p>
+            </div>
+          </div>
+          <h3>Watch it, without the noise</h3>
+          <p>A monitoring soak pauses the update reminders, then asks one question at the check-back: resolve, or extend.</p>
+        </li>
+
+        <li class="uc" id="uc-resolve">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m bot s1"><span class="who">incident</span>Sam asked to resolve. Someone else confirms.</p>
+              <p class="m btns s2"><span class="b press">Confirm resolve</span><span class="b">Cancel</span></p>
+              <p class="m sys s3">Priya confirmed · INC-43 resolved</p>
+              <p class="m bot s4"><span class="who">incident</span>Post-mortem draft ready, built from the timeline.</p>
+            </div>
+          </div>
+          <h3>Resolve with two people</h3>
+          <p>One person requests and a different person confirms. The post-mortem drafts itself from the timeline.</p>
+        </li>
+
+        <li class="uc" id="uc-report">
+          <div class="screen">
+            <p class="bar">AI assistant</p>
+            <div class="msgs">
+              <p class="m me s1">How did last month go for incidents?</p>
+              <p class="m s2"><span class="tool">incident-management · get_report</span>6 incidents, 1 SEV1. Median time to resolve 48 min. 4 follow-ups still open.</p>
+              <p class="m me s3">Which follow-ups?</p>
+              <p class="m s4"><span class="tool">incident-management · list_follow_ups</span>Add retry limits to the payments client, plus 3 more.</p>
+            </div>
+          </div>
+          <h3>Reports for people and agents</h3>
+          <p>The web view has insights and history. Agents can pull the same reports and the follow-up backlog through MCP.</p>
+        </li>
+
+        <li class="uc" id="uc-partner">
+          <div class="screen">
+            <p class="bar"># support</p>
+            <div class="msgs">
+              <p class="m bot s1"><span class="who">Partner status</span>Payment provider reports degraded performance.</p>
+              <p class="m bot s2"><span class="who">Partner status</span>Create incident opens it as Support-led · Partner outage, nobody paged.</p>
+              <p class="m btns s3"><span class="b press">Create incident</span></p>
+              <p class="m sys s4">Jordan is Customer Support Lead</p>
+            </div>
+          </div>
+          <h3>Partner outages, handled by Support</h3>
+          <p>When an upstream provider goes down, Support gets a notice and can run it without waking Engineering.</p>
+        </li>
+      </ol>
     </section>
 
     <!-- HOW IT WORKS -->
