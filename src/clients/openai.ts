@@ -121,7 +121,9 @@ export class OpenAiSummarizer implements Summarizer {
               "a JSON object with these string fields: summary, impact, " +
               "root_cause, contributing_factors; and action_items as an array of " +
               "short imperative strings. Be concise and factual; this is a draft " +
-              "for human review, so do not invent facts not in the timeline.",
+              "for human review, so do not invent facts not in the timeline. " +
+              "The (declared) entry is when the incident was declared: date the " +
+              "incident from it and use it for how long the incident was open.",
           },
           {
             role: "user",
