@@ -543,12 +543,12 @@ export default {
         if (!payload.length) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } }, 400);
         const out = [];
         for (const req of payload) {
-          const res = await dispatchMcp(env, req, agent.agent_name);
+          const res = await dispatchMcp(env, req, agent.agent_name, agent.id);
           if (res) out.push(res);
         }
         return json(out);
       }
-      const res = await dispatchMcp(env, payload, agent.agent_name);
+      const res = await dispatchMcp(env, payload, agent.agent_name, agent.id);
       return res ? json(res) : new Response(null, { status: 202 });
     }
 

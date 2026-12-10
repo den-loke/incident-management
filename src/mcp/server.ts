@@ -20,7 +20,7 @@ import { ROUTING_PATHS, isRoutingPath, responseFields, responseFor, type Inciden
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { isBareDrillTag } from "../incidents/drills";
-import { recordAudit } from "../audit/log";
+import { recordAudit, type AuditEntry } from "../audit/log";
 import { agentLabel, neutralizeBroadcasts } from "../slack/escape";
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -33,7 +33,18 @@ interface JsonRpcRequest {
   params?: Record<string, unknown>;
 }
 
-type ToolHandler = (env: Env, args: Record<string, unknown>, agentName: string) => Promise<unknown>;
+type ToolHandler = (env: Env, args: Record<string, unknown>, agentName: string, tokenId: string | null) => Promise<unknown>;
+
+/**
+ * Record an MCP action in the audit log with the id of the token that made the
+ * call (#328). Several active tokens may share one agent name, so the id is what
+ * ties an audit row to one credential. The id is the token's row id (shown on the
+ * agents page), never the secret itself.
+ */
+function recordMcpAudit(env: Env, tokenId: string | null, entry: AuditEntry): Promise<void> {
+  if (!tokenId) return recordAudit(env, entry);
+  return recordAudit(env, { ...entry, detail: { ...(entry.detail ?? {}), agent_token_id: tokenId } });
+}
 
 interface ToolDef {
   name: string;
@@ -165,7 +176,7 @@ export const MCP_TOOLS: ToolDef[] = [
       },
       required: ["name"],
     },
-    handler: async (env, args, agentName) => {
+    handler: async (env, args, agentName, tokenId) => {
       const name = typeof args.name === "string" ? args.name.trim() : "";
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
       if (isBareDrillTag(name)) throw new Error("name must say what is wrong, not only a drill tag like [E2E]");
@@ -185,7 +196,7 @@ export const MCP_TOOLS: ToolDef[] = [
           note: `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}; no new incident was opened.`,
         };
       }
-      await recordAudit(env, {
+      await recordMcpAudit(env, tokenId, {
         actor: `mcp:${agentName}`, action: "incident.declare", target_type: "incident",
         target_id: result.incidentId, source: "mcp", detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions },
       });
@@ -218,12 +229,12 @@ export const MCP_TOOLS: ToolDef[] = [
       },
       required: ["incident_id", "body"],
     },
-    handler: async (env, args, agentName) => {
+    handler: async (env, args, agentName, tokenId) => {
       const id = await requireOpenIncident(env, args);
       const body = agentText(args.body, "body", 4000);
       if (!body) throw new Error("body is required");
       if (!(await postIncidentUpdateIfOpen(env, id, `${agentLabel(agentName)}: ${body}`))) throw resolvedError(id);
-      await recordAudit(env, {
+      await recordMcpAudit(env, tokenId, {
         actor: `mcp:${agentName}`, action: "incident.update.post", target_type: "incident",
         target_id: id, source: "mcp", detail: { status: null },
       });
@@ -243,7 +254,7 @@ export const MCP_TOOLS: ToolDef[] = [
       },
       required: ["incident_id", "status"],
     },
-    handler: async (env, args, agentName) => {
+    handler: async (env, args, agentName, tokenId) => {
       const status = args.status;
       if (!(AGENT_SETTABLE_STATUSES as readonly unknown[]).includes(status)) {
         throw new Error(`status must be one of ${AGENT_SETTABLE_STATUSES.join(", ")} (resolve is human-only)`);
@@ -257,7 +268,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const label = agentLabel(agentName);
       const body = note ? `${label}: ${note}` : `Status set to *${status as string}* by ${label}.`;
       if (!(await postIncidentUpdateIfOpen(env, id, body, status as AgentSettableStatus))) throw resolvedError(id);
-      await recordAudit(env, {
+      await recordMcpAudit(env, tokenId, {
         actor: `mcp:${agentName}`, action: "incident.update.post", target_type: "incident",
         target_id: id, source: "mcp", detail: { status },
       });
@@ -276,7 +287,7 @@ export const MCP_TOOLS: ToolDef[] = [
       },
       required: ["incident_id", "severity"],
     },
-    handler: async (env, args, agentName) => {
+    handler: async (env, args, agentName, tokenId) => {
       const severity = args.severity;
       if (severity !== "sev1" && severity !== "sev2" && severity !== "sev3") {
         throw new Error("severity must be one of sev1, sev2, sev3");
@@ -288,7 +299,7 @@ export const MCP_TOOLS: ToolDef[] = [
       const outcome = await setSeverityIfOpen(env, id, severity, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordAudit(env, {
+      await recordMcpAudit(env, tokenId, {
         actor: `mcp:${agentName}`, action: "incident.severity.set", target_type: "incident",
         target_id: id, source: "mcp", detail: { severity },
       });
@@ -316,13 +327,13 @@ export const MCP_TOOLS: ToolDef[] = [
       },
       required: ["incident_id", "regions"],
     },
-    handler: async (env, args, agentName) => {
+    handler: async (env, args, agentName, tokenId) => {
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
       const outcome = await setRegionsIfOpen(env, id, regions, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordAudit(env, {
+      await recordMcpAudit(env, tokenId, {
         actor: `mcp:${agentName}`, action: "incident.regions.set", target_type: "incident",
         target_id: id, source: "mcp", detail: { regions },
       });
@@ -341,13 +352,13 @@ export const MCP_TOOLS: ToolDef[] = [
       },
       required: ["incident_id", "components"],
     },
-    handler: async (env, args, agentName) => {
+    handler: async (env, args, agentName, tokenId) => {
       const components = await parseComponentIds(env, args.components, true);
       const id = await requireOpenIncident(env, args);
       const outcome = await setIncidentComponents(env, id, components, agentName);
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordAudit(env, {
+      await recordMcpAudit(env, tokenId, {
         actor: `mcp:${agentName}`, action: "incident.components.set", target_type: "incident",
         target_id: id, source: "mcp", detail: { components },
       });
@@ -467,7 +478,7 @@ function rpcError(id: JsonRpcRequest["id"], code: number, message: string) {
 
 /** Dispatch one JSON-RPC request against the MCP surface. Returns the response
  * object, or null for a notification (no id → no reply). */
-export async function dispatchMcp(env: Env, input: unknown, agentName: string): Promise<object | null> {
+export async function dispatchMcp(env: Env, input: unknown, agentName: string, tokenId: string | null = null): Promise<object | null> {
   // Anything that is not a request object with a method (null, a number, a
   // nested array, {}) is an Invalid Request, not a crash (#303).
   if (typeof input !== "object" || input === null || Array.isArray(input)) return rpcError(null, -32600, "invalid request");
@@ -500,7 +511,7 @@ export async function dispatchMcp(env: Env, input: unknown, agentName: string): 
       if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) return rpcError(req.id, -32602, "arguments must be an object");
       const args = rawArgs as Record<string, unknown>;
       try {
-        const data = await tool.handler(env, args, agentName);
+        const data = await tool.handler(env, args, agentName, tokenId);
         // MCP tool result: content array. We return the JSON as text content.
         return rpcResult(req.id, {
           content: [{ type: "text", text: JSON.stringify(data) }],
