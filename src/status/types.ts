@@ -98,6 +98,17 @@ export function responseLabel(
   const label = RESPONSE_LABEL[responseFor(path, severity)];
   return reason ? `${label} · ${reason}` : label;
 }
+/**
+ * The response in force, as fields an API or agent result can carry (#376):
+ * `response` is "full" / "support_led", `response_label` is what Slack and the
+ * web UI show, e.g. "Full response · Partner outage".
+ */
+export function responseFields(
+  path: RoutingPath | null | undefined,
+  severity: IncidentSeverity | null | undefined,
+): { response: IncidentResponse; response_label: string } {
+  return { response: responseFor(path, severity), response_label: responseLabel(path, severity) };
+}
 /** The route as chosen (at SEV3), e.g. for pickers and reports. */
 export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
   internal: RESPONSE_LABEL.full,

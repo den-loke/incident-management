@@ -171,6 +171,39 @@ describe("MCP live-response tools", () => {
       .toEqual({ severity: "sev1", routing_path: "external" });
   });
 
+  it("tool results say which response is in force: SEV1/SEV2 are Full whatever the path (#376)", async () => {
+    const r = await call("raise_incident", { name: "mcplive minor support-led", severity: "sev3", routing_path: "support" });
+    expect(r.isError).toBe(false);
+    const minor = JSON.parse(r.content[0].text) as { incident_id: string };
+    raised.push(minor.incident_id);
+    expect(minor).toMatchObject({ routing_path: "support", response: "support_led", response_label: "Support-led · Minor" });
+
+    const up = await call("set_severity", { incident_id: minor.incident_id, severity: "sev2" });
+    expect(up.isError).toBe(false);
+    expect(JSON.parse(up.content[0].text)).toEqual({
+      incident_id: minor.incident_id, severity: "sev2", routing_path: "support",
+      response: "full", response_label: "Full response · Minor", response_changed: true,
+    });
+    const again = await call("set_severity", { incident_id: minor.incident_id, severity: "sev1" });
+    expect(JSON.parse(again.content[0].text)).toMatchObject({ response: "full", response_changed: false });
+
+    const got = await call("get_incident", { incident_id: minor.incident_id });
+    expect(JSON.parse(got.content[0].text)).toMatchObject({
+      severity: "sev1", routing_path: "support", response: "full", response_label: "Full response · Minor",
+    });
+    const draft = await call("get_draft_report_data", { incident_id: minor.incident_id });
+    expect(JSON.parse(draft.content[0].text).incident).toMatchObject({ response: "full" });
+    const listed = await call("list_incidents", { routing_path: "support", limit: 500 });
+    const row = (JSON.parse(listed.content[0].text) as { incidents: { id: string; response: string }[] }).incidents
+      .find((i) => i.id === minor.incident_id);
+    expect(row).toMatchObject({ response: "full", response_label: "Full response · Minor" });
+
+    const partner = await call("raise_incident", { name: "mcplive sev1 partner outage", severity: "sev1", routing_path: "external" });
+    const p = JSON.parse(partner.content[0].text) as { incident_id: string };
+    raised.push(p.incident_id);
+    expect(p).toMatchObject({ routing_path: "external", response: "full", response_label: "Full response · Partner outage" });
+  });
+
   it("set_status supplies an attributed note when no note is provided", async () => {
     const id = await raise();
     // raise() reuses one incident: start from another status so this is a real change (#318).
@@ -235,7 +268,7 @@ describe("MCP live-response tools", () => {
     const before = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first<{ severity: string }>();
     const r = await call("set_severity", { incident_id: id, severity, actor: "human-spoof" });
     expect(r.isError).toBe(false);
-    expect(JSON.parse(r.content[0].text)).toEqual({ incident_id: id, severity });
+    expect(JSON.parse(r.content[0].text)).toMatchObject({ incident_id: id, severity, response: "full" });
     expect(await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first()).toEqual({ severity });
     const row = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY rowid DESC").bind(id)
       .first<{ body: string }>();
