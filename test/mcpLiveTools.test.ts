@@ -1,6 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { D1Db } from "../src/status/d1";
+import { RoleStore } from "../src/roles/store";
 import { resolveIncident } from "../src/incidents/commands";
 import { createAgentToken, revokeAgentToken } from "../src/mcp/agentTokens";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
@@ -82,7 +83,7 @@ afterEach(() => {
 afterAll(async () => {
   __setUsergroupClient(null);
   for (const id of raised) {
-    for (const t of ["incident_updates", "incident_channels", "incident_messages"]) {
+    for (const t of ["incident_updates", "incident_channels", "incident_messages", "incident_roles"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
     }
     await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
@@ -202,6 +203,35 @@ describe("MCP live-response tools", () => {
     const p = JSON.parse(partner.content[0].text) as { incident_id: string };
     raised.push(p.incident_id);
     expect(p).toMatchObject({ routing_path: "external", response: "full", response_label: "Full response · Partner outage" });
+  });
+
+  it("set_severity to SEV3 reports the kept Full response when an Engineering Lead is engaged (#380)", async () => {
+    for (const start of ["external", "support"] as const) {
+      const r = await call("raise_incident", { name: `mcplive kept full ${start}`, severity: "sev2", routing_path: start });
+      expect(r.isError).toBe(false);
+      const { incident_id } = JSON.parse(r.content[0].text) as { incident_id: string };
+      raised.push(incident_id);
+      await new RoleStore(new D1Db(env.DB)).assign(incident_id, "engineering_lead", "U0MCPLIVE_ENG");
+
+      const down = await call("set_severity", { incident_id, severity: "sev3" });
+      expect(down.isError).toBe(false);
+      expect(JSON.parse(down.content[0].text)).toEqual({
+        incident_id, severity: "sev3", routing_path: "internal",
+        response: "full", response_label: "Full response", response_changed: false,
+      });
+      const got = await call("get_incident", { incident_id });
+      expect(JSON.parse(got.content[0].text)).toMatchObject({ routing_path: "internal", response: "full" });
+    }
+  });
+
+  it("set_severity to SEV3 with nobody as Engineering Lead reports the drop to Support-led (#380)", async () => {
+    const r = await call("raise_incident", { name: "mcplive drop to support-led", severity: "sev2", routing_path: "external" });
+    const { incident_id } = JSON.parse(r.content[0].text) as { incident_id: string };
+    raised.push(incident_id);
+    const down = await call("set_severity", { incident_id, severity: "sev3" });
+    expect(JSON.parse(down.content[0].text)).toMatchObject({
+      routing_path: "external", response: "support_led", response_changed: true,
+    });
   });
 
   it("set_status supplies an attributed note when no note is provided", async () => {
