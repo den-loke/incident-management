@@ -293,14 +293,20 @@ export const MCP_TOOLS: ToolDef[] = [
         target_id: id, source: "mcp", detail: { severity },
       });
       // Say which response is now in force, as the channel notice does (#376).
-      const path = before?.routing_path ?? "internal";
+      // Re-read the route: dropping to SEV3 with an Engineering Lead engaged
+      // keeps the Full response by moving the route to internal (#366, #380).
+      const after = await new D1Db(env.DB).get<{ routing_path: RoutingPath | null }>(
+        "SELECT routing_path FROM incidents WHERE id = ?", [id],
+      );
+      const beforePath = before?.routing_path ?? "internal";
+      const path = after?.routing_path ?? beforePath;
       const response = responseFields(path, severity);
       return {
         incident_id: id,
         severity,
         routing_path: path,
         ...response,
-        response_changed: responseFor(path, before?.severity) !== response.response,
+        response_changed: responseFor(beforePath, before?.severity) !== response.response,
       };
     },
   },
