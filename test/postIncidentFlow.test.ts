@@ -133,4 +133,20 @@ describe("post-incident flow (derived checklist)", () => {
     const body = (await res.json()) as { items: unknown[]; complete: boolean };
     expect(body.items.length).toBe(5);
   });
+  it("the resolved step says who signed off when the confirmed request is on record (#378)", async () => {
+    await incident("PIF-SO", "resolved");
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, confirmed_by, confirmed_at) VALUES ('PIF-SO', 'U0PIFREQ', 'web:U0PIFOK', '2026-09-01T01:00:00.000Z')",
+    ).run();
+    await env.DB.prepare("INSERT INTO slack_users (slack_user_id, display_name) VALUES ('U0PIFREQ', 'Eng Person')").run();
+    try {
+      const flow = await buildPostIncidentFlow(new D1Db(env.DB), "PIF-SO", "resolved");
+      expect(flow.items.find((i) => i.key === "resolved")!.detail).toBe(
+        "Resolved via the two-person sign-off: requested by Eng Person, confirmed by U0PIFOK.",
+      );
+    } finally {
+      await env.DB.prepare("DELETE FROM incident_resolution_requests WHERE incident_id = 'PIF-SO'").run();
+      await env.DB.prepare("DELETE FROM slack_users WHERE slack_user_id = 'U0PIFREQ'").run();
+    }
+  });
 });
