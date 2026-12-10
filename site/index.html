@@ -12,6 +12,7 @@
     <div class="wrap nav-inner">
       <a class="brand" href="#top">incident-management</a>
       <nav>
+        <a href="#quiet">Out of the way</a>
         <a href="#uses">Use cases</a>
         <a href="#how">How it works</a>
         <a href="#watch">Watch</a>
@@ -43,23 +44,51 @@
       </figure>
     </section>
 
+    <!-- OUT OF THE WAY -->
+    <section id="quiet" class="band">
+      <div class="wrap split">
+        <div>
+          <h2>Helpful when you want it, out of the way when you don't</h2>
+          <p class="sub">Woken at 3am, you just want to jump on and fix it. You don't have to learn or use the tool to do that. It helps as much or as little as you want.</p>
+        </div>
+        <ul class="checks">
+          <li><strong>Work your way.</strong> Talk, investigate and fix the way you already do. The timeline, timers, channel topic and pinned card keep themselves current in the background.</li>
+          <li><strong>It listens, so you don't have to write it up.</strong> Everything said in the channel goes on the record. The summary, timeline and post-mortem draft are ready at the end.</li>
+          <li><strong>Help on request.</strong> Ask for a summary, a catch-up or the latest status whenever you want one, and ignore it when you don't.</li>
+          <li><strong>Only a few steps need a person:</strong> paging someone, the two-person resolve, and approving what customers see.</li>
+          <li><strong>Nudges, not gates.</strong> Update reminders stay short, and ignoring them never blocks anything.</li>
+        </ul>
+      </div>
+    </section>
+
     <!-- USE CASES -->
     <section id="uses" class="wrap">
       <h2>Many ways in, one place to run it</h2>
-      <p class="sub">Incidents start wherever someone notices the problem: an agent, a chat, an alert. Swipe or scroll through a few of them (sample data).</p>
-      <nav class="uc-index" aria-label="Use cases">
-        <a href="#uc-agent">AI agent</a>
-        <a href="#uc-chat">Slack chat</a>
-        <a href="#uc-paged">Paged</a>
-        <a href="#uc-alert">Alert</a>
-        <a href="#uc-severity">Severity</a>
-        <a href="#uc-ask">Ask</a>
-        <a href="#uc-soak">Soak</a>
-        <a href="#uc-resolve">Resolve</a>
-        <a href="#uc-report">Reports</a>
-        <a href="#uc-partner">Partner outage</a>
-      </nav>
-      <ol class="uc-track">
+      <p class="sub">Incidents start wherever someone notices the problem: an agent, a chat, an alert. Pick one, or step through them with the arrows (sample data).</p>
+      <div class="uc-car" role="region" aria-label="Use cases">
+        <input class="uc-r" type="radio" name="uc" id="r-agent" checked>
+        <input class="uc-r" type="radio" name="uc" id="r-chat">
+        <input class="uc-r" type="radio" name="uc" id="r-paged">
+        <input class="uc-r" type="radio" name="uc" id="r-alert">
+        <input class="uc-r" type="radio" name="uc" id="r-severity">
+        <input class="uc-r" type="radio" name="uc" id="r-ask">
+        <input class="uc-r" type="radio" name="uc" id="r-soak">
+        <input class="uc-r" type="radio" name="uc" id="r-resolve">
+        <input class="uc-r" type="radio" name="uc" id="r-report">
+        <input class="uc-r" type="radio" name="uc" id="r-partner">
+        <div class="uc-tabs">
+          <label for="r-agent">AI agent</label>
+          <label for="r-chat">Slack chat</label>
+          <label for="r-paged">Paged</label>
+          <label for="r-alert">Alert</label>
+          <label for="r-severity">Severity</label>
+          <label for="r-ask">Ask</label>
+          <label for="r-soak">Soak</label>
+          <label for="r-resolve">Resolve</label>
+          <label for="r-report">Reports</label>
+          <label for="r-partner">Partner outage</label>
+        </div>
+        <ol class="uc-track">
         <li class="uc" id="uc-agent">
           <div class="screen">
             <p class="bar">AI assistant</p>
@@ -70,8 +99,15 @@
               <p class="m s4"><span class="tool">incident-management · raise_incident</span>Opened <strong>INC-42</strong> · SEV2, with a Slack channel.</p>
             </div>
           </div>
-          <h3>Investigate with an AI agent, raise it from there</h3>
-          <p>An agent digs through dashboards and logs with its own tools, then opens the incident through the MCP connector, without anyone switching apps.</p>
+          <div class="uc-text">
+            <h3>Investigate with an AI agent, raise it from there</h3>
+            <p>An agent digs through dashboards and logs with its own tools, then opens the incident through the MCP connector, without anyone switching apps.</p>
+            <div class="uc-nav">
+              <label for="r-partner" aria-label="Previous use case">←</label>
+              <span>1 / 10</span>
+              <label for="r-chat" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-chat">
@@ -84,8 +120,15 @@
               <p class="m bot s4"><span class="who">incident</span><strong>INC-43</strong> is open, with its own channel and a pinned dashboard.</p>
             </div>
           </div>
-          <h3>From a conversation to an incident</h3>
-          <p>When a chat turns serious, one @-mention declares it. The new channel, its dashboard and its timeline start right there.</p>
+          <div class="uc-text">
+            <h3>From a conversation to an incident</h3>
+            <p>When a chat turns serious, one @-mention declares it. The new channel, its dashboard and its timeline start right there.</p>
+            <div class="uc-nav">
+              <label for="r-agent" aria-label="Previous use case">←</label>
+              <span>2 / 10</span>
+              <label for="r-paged" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-paged">
@@ -98,8 +141,15 @@
               <p class="m s4"><span class="who">Sam</span>On it. Checking the retry config now.</p>
             </div>
           </div>
-          <h3>Get paged, get caught up</h3>
-          <p>Escalations go out through Slack, then SMS and voice. Joining the channel acknowledges the page, and a private catch-up tells you what you missed.</p>
+          <div class="uc-text">
+            <h3>Get paged, get caught up</h3>
+            <p>Escalations go out through Slack, then SMS and voice. Joining the channel acknowledges the page, and a private catch-up tells you what you missed.</p>
+            <div class="uc-nav">
+              <label for="r-chat" aria-label="Previous use case">←</label>
+              <span>3 / 10</span>
+              <label for="r-alert" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-alert">
@@ -111,8 +161,15 @@
               <p class="m bot s3"><span class="who">incident</span><strong>INC-44</strong> opened from this alert.</p>
             </div>
           </div>
-          <h3>Alert to incident in one click</h3>
-          <p>Signed webhooks bring alerts in. One button opens the incident, or attaches the alert to one that's already open.</p>
+          <div class="uc-text">
+            <h3>Alert to incident in one click</h3>
+            <p>Signed webhooks bring alerts in. One button opens the incident, or attaches the alert to one that's already open.</p>
+            <div class="uc-nav">
+              <label for="r-paged" aria-label="Previous use case">←</label>
+              <span>4 / 10</span>
+              <label for="r-severity" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-severity">
@@ -125,8 +182,15 @@
               <p class="m sys s4">Sam is Engineering Lead</p>
             </div>
           </div>
-          <h3>Just say it</h3>
-          <p>Plain words change severity, status and roles. The pinned card and the channel topic stay current on their own.</p>
+          <div class="uc-text">
+            <h3>Just say it</h3>
+            <p>Plain words change severity, status and roles. The pinned card and the channel topic stay current on their own.</p>
+            <div class="uc-nav">
+              <label for="r-alert" aria-label="Previous use case">←</label>
+              <span>5 / 10</span>
+              <label for="r-ask" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-ask">
@@ -138,8 +202,15 @@
               <p class="m s3"><span class="who">Jordan</span>Thanks, telling the venues.</p>
             </div>
           </div>
-          <h3>Ask, don't scroll</h3>
-          <p>Questions are answered from the incident's own record, in a thread, so the channel stays readable.</p>
+          <div class="uc-text">
+            <h3>Ask, don't scroll</h3>
+            <p>Questions are answered from the incident's own record, in a thread, so the channel stays readable.</p>
+            <div class="uc-nav">
+              <label for="r-severity" aria-label="Previous use case">←</label>
+              <span>6 / 10</span>
+              <label for="r-soak" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-soak">
@@ -152,8 +223,15 @@
               <p class="m btns s4"><span class="b press">Request resolve</span><span class="b">Extend 24h</span></p>
             </div>
           </div>
-          <h3>Watch it, without the noise</h3>
-          <p>A monitoring soak pauses the update reminders, then asks one question at the check-back: resolve, or extend.</p>
+          <div class="uc-text">
+            <h3>Watch it, without the noise</h3>
+            <p>A monitoring soak pauses the update reminders, then asks one question at the check-back: resolve, or extend.</p>
+            <div class="uc-nav">
+              <label for="r-ask" aria-label="Previous use case">←</label>
+              <span>7 / 10</span>
+              <label for="r-resolve" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-resolve">
@@ -166,8 +244,15 @@
               <p class="m bot s4"><span class="who">incident</span>Post-mortem draft ready, built from the timeline.</p>
             </div>
           </div>
-          <h3>Resolve with two people</h3>
-          <p>One person requests and a different person confirms. The post-mortem drafts itself from the timeline.</p>
+          <div class="uc-text">
+            <h3>Resolve with two people</h3>
+            <p>One person requests and a different person confirms. The post-mortem drafts itself from the timeline.</p>
+            <div class="uc-nav">
+              <label for="r-soak" aria-label="Previous use case">←</label>
+              <span>8 / 10</span>
+              <label for="r-report" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-report">
@@ -180,8 +265,15 @@
               <p class="m s4"><span class="tool">incident-management · list_follow_ups</span>Add retry limits to the payments client, plus 3 more.</p>
             </div>
           </div>
-          <h3>Reports for people and agents</h3>
-          <p>The web view has insights and history. Agents can pull the same reports and the follow-up backlog through MCP.</p>
+          <div class="uc-text">
+            <h3>Reports for people and agents</h3>
+            <p>The web view has insights and history. Agents can pull the same reports and the follow-up backlog through MCP.</p>
+            <div class="uc-nav">
+              <label for="r-resolve" aria-label="Previous use case">←</label>
+              <span>9 / 10</span>
+              <label for="r-partner" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
 
         <li class="uc" id="uc-partner">
@@ -194,10 +286,18 @@
               <p class="m sys s4">Jordan is Customer Support Lead</p>
             </div>
           </div>
-          <h3>Partner outages, handled by Support</h3>
-          <p>When an upstream provider goes down, Support gets a notice and can run it without waking Engineering.</p>
+          <div class="uc-text">
+            <h3>Partner outages, handled by Support</h3>
+            <p>When an upstream provider goes down, Support gets a notice and can run it without waking Engineering.</p>
+            <div class="uc-nav">
+              <label for="r-report" aria-label="Previous use case">←</label>
+              <span>10 / 10</span>
+              <label for="r-agent" aria-label="Next use case">→</label>
+            </div>
+          </div>
         </li>
       </ol>
+      </div>
     </section>
 
     <!-- HOW IT WORKS -->

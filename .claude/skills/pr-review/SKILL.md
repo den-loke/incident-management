@@ -47,6 +47,10 @@ From `NORTH_STAR.md`. Flag these as **blocking**:
   migration in `wrangler.jsonc` must be repeated in every named env (`test`, and
   any others). Non-secret config is a `var`; only credentials are secrets.
 - **UI is black/white ShadCN, borderless.** No side borders, ever.
+- **Out of the way when not wanted** (invariant 9). A new required field,
+  mandatory step or blocking prompt in a responder's path is blocking, unless
+  it is escalation, the joint resolve or the customer-facing approval. Help
+  (summaries, answers, suggestions) must be optional and ignorable.
 
 ## 3. Security checklist
 

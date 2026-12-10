@@ -37,6 +37,18 @@ durability beat features.
 8. **Named wrangler envs don't inherit** top-level config — repeat
    durable_objects/assets/migrations/triggers/vars per env. Non-secret config is a
    `var`; only real credentials are secrets.
+9. **Helpful when wanted, out of the way when not.** Someone woken at 3am just
+   wants to jump on and fix it. Responders never have to use the tool to work an
+   incident: they talk, investigate and fix the way they already do, and the
+   record, timers, topic and automations keep running in the background. It
+   listens to the channel and does the bookkeeping for them, so the timeline,
+   summaries and post-mortem draft are ready at the end instead of being written
+   up afterwards. The only steps that need a person are escalating (paging
+   someone), the joint resolve, and approving what customers see. Everything else
+   (summaries, catch-ups, answers, suggestions) is help on request; reminders and
+   nudges stay short, and ignoring them never blocks anything. Never add a
+   required field, mandatory step or blocking prompt that stands between a
+   responder and the fix.
 
 ## Current state (update as you ship)
 
