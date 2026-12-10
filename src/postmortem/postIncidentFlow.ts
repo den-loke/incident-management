@@ -78,7 +78,7 @@ export async function buildPostIncidentFlow(
       key: "resolved",
       label: "Incident resolved",
       state: done(resolved),
-      detail: resolved ? "Resolved via the two-person sign-off." : "Not yet resolved.",
+      detail: resolved ? await signoffDetail(db, incidentId) : "Not yet resolved.",
     },
     {
       key: "drafted",
@@ -106,4 +106,29 @@ export async function buildPostIncidentFlow(
     complete: checklist.every((c) => c.state === "done"),
     items: checklist,
   };
+}
+
+/**
+ * "Resolved via the two-person sign-off" plus who signed off, when the confirmed
+ * request is on record (#378). Names come from the cached Slack directory; an
+ * unknown id is shown as is. Falls back to the plain line (an older incident, or
+ * one resolved another way).
+ */
+async function signoffDetail(db: Db, incidentId: string): Promise<string> {
+  const plain = "Resolved via the two-person sign-off.";
+  try {
+    const req = await db.get<{ requested_by: string; confirmed_by: string | null }>(
+      "SELECT requested_by, confirmed_by FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NOT NULL",
+      [incidentId],
+    );
+    if (!req?.confirmed_by) return plain;
+    const name = async (actor: string): Promise<string> => {
+      const id = actor.replace(/^web:/, "");
+      const row = await db.get<{ display_name: string }>("SELECT display_name FROM slack_users WHERE slack_user_id = ?", [id]);
+      return row?.display_name ?? id;
+    };
+    return `Resolved via the two-person sign-off: requested by ${await name(req.requested_by)}, confirmed by ${await name(req.confirmed_by)}.`;
+  } catch {
+    return plain;
+  }
 }

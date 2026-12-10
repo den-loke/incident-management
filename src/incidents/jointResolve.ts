@@ -48,6 +48,26 @@ export async function getResolutionRequest(
   );
 }
 
+/**
+ * Record a resolve sign-off step on the incident timeline (incident_updates), so
+ * the web page and the post-mortem show what Slack shows: who requested resolve,
+ * a cancelled request and by whom, and who confirmed (#378). Written at the
+ * incident's current status. Best-effort: never fails the sign-off itself.
+ */
+async function recordSignoffStep(env: Env, incidentId: string, body: string): Promise<void> {
+  try {
+    const inc = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+    if (!inc) return;
+    await env.DB.prepare(
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+    )
+      .bind(`iu_${crypto.randomUUID()}`, incidentId, body, inc.status, new Date().toISOString())
+      .run();
+  } catch {
+    /* non-fatal */
+  }
+}
+
 /** Build the Slack confirm-resolve button panel. */
 export function confirmResolveBlocks(requestedBy: string, note?: string | null): unknown[] {
   const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
@@ -125,6 +145,11 @@ export async function requestResolve(
     if (open) await closeSupersededCard(env, incidentId, open);
   }
   const current = await getResolutionRequest(env, incidentId);
+  await recordSignoffStep(
+    env,
+    incidentId,
+    `Resolve requested by ${mentionOf(requestedBy)}${note ? `: ${note}` : "."}`,
+  );
   try {
     const slack = buildSlack(env);
     const ts = await slack.postBlocks(
@@ -231,6 +256,13 @@ export async function confirmResolve(
     .bind(confirmedBy, incidentId, req.requested_at)
     .run();
   if (!claimed.meta?.changes) return { ok: false, reason: "no_request" };
+  // Who signed off goes on the timeline before the final "resolved" entry. Kept
+  // out of the resolve body itself: that body is proposed to Statuspage.
+  await recordSignoffStep(
+    env,
+    incidentId,
+    `Resolve confirmed by ${mentionOf(confirmedBy)} (requested by ${mentionOf(req.requested_by)}).`,
+  );
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
   await resolveIncident(env, incidentId, req.note ?? undefined);
@@ -355,6 +387,13 @@ export async function cancelResolveRequest(
     .bind(incidentId, req.requested_at)
     .run();
   if (!removed.meta?.changes) return false;
+  await recordSignoffStep(
+    env,
+    incidentId,
+    "by" in reason
+      ? `Resolve request by ${mentionOf(req.requested_by)} cancelled by ${mentionOf(reason.by)}.`
+      : `Resolve request by ${mentionOf(req.requested_by)} cancelled: the status moved to ${reason.status} after it was made.`,
+  );
 
   try {
     const db = new D1Db(env.DB);

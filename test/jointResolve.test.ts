@@ -319,4 +319,44 @@ describe("joint sign-off resolve", () => {
     expect(posted).toContain("<@U0CPTK92RAL>");
     expect(posted).not.toContain("web:U0CPTK92RAL");
   });
+  it("the timeline records the request, a cancellation, and who signed off (#378)", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Sign-off history on the timeline");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0SUPPORT", "merchant informed");
+    // A double click adds no second entry.
+    await requestResolve(env as any, id, ch, "U0SUPPORT", "merchant informed");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    expect((await click("U0ENGLEAD", ch, reqMsg.ts, "cancel_resolve")).status).toBe(200);
+    await requestResolve(env as any, id, ch, "U0ENGLEAD");
+    expect(await confirmResolve(env as any, id, "web:U0MANAGER")).toEqual({ ok: true });
+
+    const rows = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY created_at",
+      [id],
+    );
+    const bodies = rows.map((r) => r.body);
+    expect(bodies.filter((b) => b.startsWith("Resolve requested by <@U0SUPPORT>")).length).toBe(1);
+    expect(bodies).toContain("Resolve requested by <@U0SUPPORT>: merchant informed");
+    expect(bodies).toContain("Resolve request by <@U0SUPPORT> cancelled by <@U0ENGLEAD>.");
+    expect(bodies).toContain("Resolve requested by <@U0ENGLEAD>.");
+    expect(bodies).toContain("Resolve confirmed by <@U0MANAGER> (requested by <@U0ENGLEAD>).");
+    // The resolve body itself (proposed to Statuspage) carries no names.
+    expect(bodies).toContain("Incident resolved.");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("a status change that voids a request is on the timeline (#378)", async () => {
+    const id = await declare("Voided request on the timeline");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U0MANAGER", "holding");
+    expect(await postIncidentUpdate(env as any, id, "it came back", "investigating")).toBe(true);
+    const rows = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [id],
+    );
+    expect(rows.some((r) => r.body.startsWith("Resolve request by <@U0MANAGER> cancelled: the status moved to"))).toBe(true);
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
 });
