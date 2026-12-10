@@ -142,6 +142,8 @@ function declarerLabel(actor: string): string | null {
   if (m) return m[1] === "unknown" ? null : `<@${m[1]}>`;
   const mcp = actor.match(/^mcp:(.+)$/);
   if (mcp) return `${mcp[1]} (agent)`;
+  const practice = actor.match(/^practice:(.+)$/);
+  if (practice) return `the ${practice[1]} practice persona`;
   if (actor === "system" || actor.startsWith("system:")) return "the system";
   return actor || null;
 }

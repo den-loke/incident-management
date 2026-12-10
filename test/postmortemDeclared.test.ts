@@ -7,7 +7,7 @@ import { FakeSummarizer } from "../src/clients/fakeOpenai";
 // so the draft dates the incident from the declare, not the first message.
 describe("post-mortem draft input includes the declare (#388)", () => {
   let summarizer: FakeSummarizer;
-  const ids = ["inc_388_a", "inc_388_b"];
+  const ids = ["inc_388_a", "inc_388_b", "inc_388_c"];
   beforeEach(() => {
     summarizer = new FakeSummarizer();
     __setPostmortemSummarizer(() => summarizer);
@@ -59,6 +59,19 @@ describe("post-mortem draft input includes the declare (#388)", () => {
     });
     expect(timeline.filter((t) => t.status === "declared")).toHaveLength(1);
     expect(timeline[1].body).toBe("Looking into it");
+  });
+
+  it("names a practice persona plainly", async () => {
+    await seed("inc_388_c", "sev3", "support");
+    await env.DB.prepare(
+      "INSERT INTO audit_log (id, at, actor, action, target_type, target_id, detail, source) VALUES ('al_388_c', '2026-12-10T18:11:13.100Z', 'practice:manager', 'incident.declare', 'incident', 'inc_388_c', ?, 'system')",
+    )
+      .bind(JSON.stringify({ name: "Cache down", severity: "sev3", routing_path: "support" }))
+      .run();
+    await generatePostmortemDraft(env as any, "inc_388_c");
+    expect(summarizer.postmortemCalls.at(-1)!.timeline[0].body).toBe(
+      "Incident declared by the manager practice persona as SEV3 (Support-led · Minor).",
+    );
   });
 
   it("falls back to the incident's own fields when the declare wasn't audited", async () => {
