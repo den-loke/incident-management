@@ -149,18 +149,53 @@ details code { background: var(--band); padding: 0.1em 0.35em; border-radius: 6p
 
 /* Use-case carousel: CSS only (the site ships no JavaScript). Each card loops a
    short scripted chat; messages appear in order (s1..s5) and the loop resets. */
-.uc-index { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
-.uc-index a { background: var(--band); padding: 6px 12px; border-radius: 999px; text-decoration: none; font-size: 14px; color: var(--muted); }
-.uc-index a:hover { color: var(--fg); }
-.uc-track {
-  list-style: none; margin: 24px 0 0; padding: 0 0 14px;
-  display: grid; grid-auto-flow: column; grid-auto-columns: min(86%, 340px); gap: 16px;
-  overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-}
-.uc { scroll-snap-align: start; scroll-margin-top: 84px; min-width: 0; }
-.uc h3 { margin-top: 16px; }
-.uc > p { color: var(--muted); font-size: 15px; }
+/* One slide at a time. Hidden radios hold the selection (no JavaScript on this
+   site); the tabs and the arrows are labels for them, so nothing scrolls the
+   page. A slide shown again restarts its animation from the first message. */
+.uc-car { margin-top: 28px; position: relative; }
+.uc-r { position: absolute; top: 0; left: 0; margin: 0; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.uc-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.uc-tabs label { background: var(--band); padding: 6px 12px; border-radius: 999px; font-size: 14px; color: var(--muted); cursor: pointer; user-select: none; }
+.uc-tabs label:hover { color: var(--fg); }
+@media (max-width: 720px) { .uc-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px 4px; } .uc-tabs label { white-space: nowrap; } }
+#r-agent:checked ~ .uc-tabs label[for="r-agent"],
+#r-chat:checked ~ .uc-tabs label[for="r-chat"],
+#r-paged:checked ~ .uc-tabs label[for="r-paged"],
+#r-alert:checked ~ .uc-tabs label[for="r-alert"],
+#r-severity:checked ~ .uc-tabs label[for="r-severity"],
+#r-ask:checked ~ .uc-tabs label[for="r-ask"],
+#r-soak:checked ~ .uc-tabs label[for="r-soak"],
+#r-resolve:checked ~ .uc-tabs label[for="r-resolve"],
+#r-report:checked ~ .uc-tabs label[for="r-report"],
+#r-partner:checked ~ .uc-tabs label[for="r-partner"] { background: var(--btn-bg); color: var(--btn-fg); }
+#r-agent:focus-visible ~ .uc-tabs label[for="r-agent"],
+#r-chat:focus-visible ~ .uc-tabs label[for="r-chat"],
+#r-paged:focus-visible ~ .uc-tabs label[for="r-paged"],
+#r-alert:focus-visible ~ .uc-tabs label[for="r-alert"],
+#r-severity:focus-visible ~ .uc-tabs label[for="r-severity"],
+#r-ask:focus-visible ~ .uc-tabs label[for="r-ask"],
+#r-soak:focus-visible ~ .uc-tabs label[for="r-soak"],
+#r-resolve:focus-visible ~ .uc-tabs label[for="r-resolve"],
+#r-report:focus-visible ~ .uc-tabs label[for="r-report"],
+#r-partner:focus-visible ~ .uc-tabs label[for="r-partner"] { outline: 2px solid var(--fg); outline-offset: 2px; }
+.uc-track { list-style: none; margin: 24px 0 0; padding: 0; }
+.uc { display: none; gap: 24px; }
+#r-agent:checked ~ .uc-track #uc-agent,
+#r-chat:checked ~ .uc-track #uc-chat,
+#r-paged:checked ~ .uc-track #uc-paged,
+#r-alert:checked ~ .uc-track #uc-alert,
+#r-severity:checked ~ .uc-track #uc-severity,
+#r-ask:checked ~ .uc-track #uc-ask,
+#r-soak:checked ~ .uc-track #uc-soak,
+#r-resolve:checked ~ .uc-track #uc-resolve,
+#r-report:checked ~ .uc-track #uc-report,
+#r-partner:checked ~ .uc-track #uc-partner { display: grid; }
+@media (min-width: 860px) { .uc { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 40px; align-items: center; } }
+.uc h3 { font-size: clamp(1.25rem, 2.2vw, 1.6rem); margin-bottom: 10px; }
+.uc-text > p { color: var(--muted); }
+.uc-nav { display: flex; align-items: center; gap: 14px; margin-top: 24px; color: var(--muted); font-size: 14px; }
+.uc-nav label { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--band); color: var(--fg); font-size: 18px; cursor: pointer; user-select: none; }
+.uc-nav label:hover { background: var(--btn-bg); color: var(--btn-fg); }
 .screen { background: var(--band); border-radius: var(--radius); padding: 14px; height: 380px; overflow: hidden; display: flex; flex-direction: column; }
 .screen .bar { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msgs { display: flex; flex-direction: column; gap: 8px; }
