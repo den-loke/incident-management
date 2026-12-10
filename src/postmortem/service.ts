@@ -6,6 +6,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
+import { isIncidentSeverity, isRoutingPath, responseLabel } from "../status/types";
 import { PostmortemStore } from "./store";
 import type { PostmortemDraft, PostmortemWithItems } from "./types";
 import type { Summarizer, TimelineEntry } from "../clients/openai";
@@ -71,7 +72,11 @@ export async function generatePostmortemDraft(
       ? []
       : [{ body: `Planned maintenance window "${w.title}" ended.`, status: "maintenance", created_at: w.ends_at }]),
   ]);
+  // The declare itself (#388): when, at what severity and by whom, so the draft
+  // dates the incident from the declare instead of the first later message.
+  const declared = await declaredEntry(db, incident);
   const timeline: TimelineEntry[] = [
+    declared,
     ...maintenance,
     ...updates.map((u) => ({ body: u.body, status: u.status, created_at: u.created_at })),
     ...messages.map((m) => ({
@@ -98,6 +103,49 @@ export async function generatePostmortemDraft(
   // saved while the model was thinking is kept too.
   const existing = opts.keepExisting ? await store.get(incidentId) : null;
   return store.saveDraft(incidentId, existing ? mergeIntoExisting(existing, fresh) : fresh);
+}
+
+/**
+ * "Incident declared by <@U1> as SEV2 (Full response)." at `created_at`.
+ * Severity and route come from the declare's audit row (what it was declared
+ * as, before any later change), else from the incident as it is now.
+ * Placed first in the timeline input; the stable sort keeps it ahead of
+ * anything stamped at the same moment.
+ */
+export async function declaredEntry(db: D1Db, incident: Incident): Promise<TimelineEntry> {
+  const row = await db
+    .get<{ actor: string; detail: string | null }>(
+      "SELECT actor, detail FROM audit_log WHERE action = 'incident.declare' AND target_type = 'incident' AND target_id = ? ORDER BY at ASC LIMIT 1",
+      [incident.id],
+    )
+    .catch(() => null);
+  let detail: Record<string, unknown> = {};
+  try {
+    detail = row?.detail ? (JSON.parse(row.detail) as Record<string, unknown>) : {};
+  } catch {
+    detail = {};
+  }
+  // A declare with no severity/route chosen used the defaults (SEV2, internal).
+  const severity = isIncidentSeverity(detail.severity) ? detail.severity : row ? "sev2" : incident.severity;
+  const route = isRoutingPath(detail.routing_path) ? detail.routing_path : row ? "internal" : incident.routing_path;
+  const who = row ? declarerLabel(row.actor) : null;
+  return {
+    body: `Incident declared${who ? ` by ${who}` : ""} as ${severity.toUpperCase()} (${responseLabel(route, severity)}).`,
+    status: "declared",
+    created_at: incident.created_at,
+  };
+}
+
+/** Audit actor → how the timeline names people: Slack users as mentions. */
+function declarerLabel(actor: string): string | null {
+  const m = actor.match(/^(?:web|slack):(.+)$/);
+  if (m) return m[1] === "unknown" ? null : `<@${m[1]}>`;
+  const mcp = actor.match(/^mcp:(.+)$/);
+  if (mcp) return `${mcp[1]} (agent)`;
+  const practice = actor.match(/^practice:(.+)$/);
+  if (practice) return `the ${practice[1]} practice persona`;
+  if (actor === "system" || actor.startsWith("system:")) return "the system";
+  return actor || null;
 }
 
 /** Keep everything already in `existing`; take from `fresh` only what is missing. */
