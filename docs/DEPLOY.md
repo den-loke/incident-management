@@ -239,8 +239,10 @@ secret any more: the old `MCP_TOKEN` secret is gone and is ignored if still set.
 
 A token stops working as soon as the person who created it leaves the
 Engineering team (or the workspace), and comes back if they rejoin. Revoke a
-token on the same page to kill it for good. Every incident an agent raises is
-audited as `mcp:<agent name>`.
+token on the same page to kill it for good. Every action an agent takes is
+audited as `mcp:<agent name>`, with the token's id (`agent_token_id`) in the
+row's detail. Two active tokens may share a name; the agents page warns when
+you create one and shows each token's short id, which the audit log shows too.
 
 ## Practice API (test env only, optional)
 

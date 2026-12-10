@@ -14,6 +14,7 @@ import { __setUsergroupClient } from "../src/teams/service";
 const CREATOR = "U_MCPLIVE_CREATOR";
 const AGENT = "mcplive-agent";
 let TOKEN = "";
+let TOKEN_ID = "";
 let slack: FakeSlackClient;
 const raised: string[] = [];
 
@@ -69,7 +70,9 @@ const mutations = [
 
 beforeAll(async () => {
   engineeringMember();
-  TOKEN = (await createAgentToken(env as any, AGENT, CREATOR)).token;
+  const created = await createAgentToken(env as any, AGENT, CREATOR);
+  TOKEN = created.token;
+  TOKEN_ID = created.agent.id;
 });
 beforeEach(() => {
   engineeringMember();
@@ -120,7 +123,7 @@ describe("MCP live-response tools", () => {
     expect(row!.status).toBe("identified");
     expect(await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first()).toEqual({ status: "identified" });
     expect(slack.posted.some((m) => m.text === row!.body)).toBe(true);
-    expect(await audit(id, "incident.update.post")).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp", detail: '{"status":null}' });
+    expect(await audit(id, "incident.update.post")).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp", detail: JSON.stringify({ status: null, agent_token_id: TOKEN_ID }) });
   });
 
   it.each(["investigating", "identified", "monitoring"])("set_status accepts %s and audits the token identity", async (status) => {
@@ -138,7 +141,7 @@ describe("MCP live-response tools", () => {
     expect(slack.posted.some((m) => m.text.includes(row!.body) && m.text.includes("Status "))).toBe(true);
     const a = await audit(id, "incident.update.post");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
-    expect(JSON.parse(a!.detail)).toEqual({ status });
+    expect(JSON.parse(a!.detail)).toEqual({ status, agent_token_id: TOKEN_ID });
   });
 
   it("raise_incident takes regions and set_regions changes them, audited to the token identity", async () => {
@@ -153,7 +156,7 @@ describe("MCP live-response tools", () => {
     expect(await env.DB.prepare("SELECT regions FROM incidents WHERE id = ?").bind(id).first()).toEqual({ regions: '["au","us"]' });
     const a = await audit(id, "incident.regions.set");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
-    expect(JSON.parse(a!.detail)).toEqual({ regions: ["au", "us"] });
+    expect(JSON.parse(a!.detail)).toEqual({ regions: ["au", "us"], agent_token_id: TOKEN_ID });
     expect((await call("set_regions", { incident_id: id, regions: ["mars"] })).isError).toBe(true);
   });
 
@@ -307,7 +310,7 @@ describe("MCP live-response tools", () => {
     else expect(row?.body ?? "").not.toContain("Severity set to");
     const a = await audit(id, "incident.severity.set");
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
-    expect(JSON.parse(a!.detail)).toEqual({ severity });
+    expect(JSON.parse(a!.detail)).toEqual({ severity, agent_token_id: TOKEN_ID });
   });
 
   it.each([
@@ -363,6 +366,32 @@ describe("MCP live-response tools", () => {
       expect(await res.json()).toMatchObject({ error: { code: -32602 } });
     }
     expect(await snapshot(id)).toEqual(before);
+  });
+
+  it("two active tokens with the same name are told apart in the audit log by token id (#328)", async () => {
+    const twin = await createAgentToken(env as any, AGENT, CREATOR);
+    let id = "";
+    try {
+      expect(twin.agent.id).not.toBe(TOKEN_ID);
+      id = await raise();
+      const first = await request("post_update", { incident_id: id, body: "From the first token" });
+      expect(first.status).toBe(200);
+      const second = await request("post_update", { incident_id: id, body: "From the second token" }, twin.token);
+      expect(second.status).toBe(200);
+      const rows = (await env.DB.prepare("SELECT actor, detail FROM audit_log WHERE target_id = ? AND action = 'incident.update.post' ORDER BY rowid")
+        .bind(id).all<{ actor: string; detail: string }>()).results;
+      expect(rows.map((r) => r.actor)).toEqual([`mcp:${AGENT}`, `mcp:${AGENT}`]);
+      expect(rows.map((r) => JSON.parse(r.detail).agent_token_id)).toEqual([TOKEN_ID, twin.agent.id]);
+      // The id is the token's row id, never the secret.
+      for (const r of rows) {
+        expect(r.detail).not.toContain(TOKEN);
+        expect(r.detail).not.toContain(twin.token);
+      }
+    } finally {
+      await revokeAgentToken(env as any, twin.agent.id);
+      // Close it so a later raise() in this file isn't deduped onto this incident.
+      if (id) await resolveIncident(env as any, id, "Resolved by the test");
+    }
   });
 
   it.each(["missing", "invalid", "revoked", "offboarded", "membership-unavailable"])(

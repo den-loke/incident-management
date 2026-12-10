@@ -9,6 +9,7 @@ import { fmt } from "@/lib/format";
 import { Link } from "@/lib/router";
 import { Select } from "@/components/ui/form";
 import { uname } from "@/lib/utils";
+import { shortTokenId } from "@/components/McpAgentSettings";
 
 // Human labels for the audit action verbs (hard-coded — the action set is fixed).
 const ACTION_LABEL: Record<string, string> = {
@@ -162,7 +163,11 @@ export function AuditSection({ names }: { names?: Record<string, string> }) {
                   <span className="font-medium">{actionLabel(e.action)}</span>
                   <Target e={e} names={names} />
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                    {actorLabel(e.actor, names)} · {fmt(e.at)}
+                    {actorLabel(e.actor, names)}
+                    {typeof e.detail?.agent_token_id === "string" && (
+                      <> · token <code title="Agent token id, as listed on the agents page">{shortTokenId(e.detail.agent_token_id)}</code></>
+                    )}
+                    {" "}· {fmt(e.at)}
                     <Badge variant="outline" className="ml-2">{e.source}</Badge>
                   </div>
                 </div>

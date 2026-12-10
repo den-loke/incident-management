@@ -205,7 +205,7 @@ export async function askQuestion(
           output = `error: tool ${call.function.name} is not available`;
         } else {
           try {
-            const data = await tool.handler(env, args, "ask");
+            const data = await tool.handler(env, args, "ask", null);
             const ids = new Set<string>();
             incidentIdsIn(args, ids);
             incidentIdsIn(data, ids);

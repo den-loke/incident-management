@@ -10,6 +10,14 @@ import { Input } from "@/components/ui/form";
 type Agent = { id: string; agent_name: string; created_by: string; created_at: string };
 type ListResponse = { agents: Agent[]; user_names: Record<string, string>; can_manage: boolean };
 
+/** Short token id shown next to an agent's name and on its audit rows (#328). */
+export function shortTokenId(id: string): string {
+  return id.slice(0, 8);
+}
+
+/** Names compare trimmed and case-insensitively, like a person reading the audit log would. */
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /** MCP agent tokens: list for everyone, create/revoke for Engineering. */
 export function McpAgentSettings() {
   const [data, setData] = useState<ListResponse>({ agents: [], user_names: {}, can_manage: false });
@@ -47,6 +55,8 @@ export function McpAgentSettings() {
   }
 
   const who = (id: string) => data.user_names[id] ?? id;
+  // Duplicate names stay allowed (#328): warn, but never block the mint.
+  const sameNamed = name.trim() ? data.agents.filter((a) => sameName(a.agent_name, name)) : [];
 
   return (
     <section className="space-y-5">
@@ -69,6 +79,12 @@ export function McpAgentSettings() {
           <label className="sr-only" htmlFor="agent-name">Agent name</label>
           <Input id="agent-name" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Agent name, e.g. Claude on my laptop" className="max-w-sm" />
           <Button type="submit" disabled={busy}>{busy ? "…" : "Create token"}</Button>
+          {sameNamed.length > 0 && (
+            <p role="status" className="basis-full text-sm text-muted-foreground">
+              {sameNamed.length === 1 ? "Another active token is" : `${sameNamed.length} other active tokens are`} already called “{sameNamed[0].agent_name.trim()}”.
+              The audit log will show both under this name, told apart by the short token id. You can still create it.
+            </p>
+          )}
         </form>
       ) : (
         <p className="text-sm text-muted-foreground">
@@ -90,7 +106,10 @@ export function McpAgentSettings() {
                 {i > 0 && <Separator />}
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{agent.agent_name}</p>
+                    <p className="truncate text-sm font-medium">
+                      {agent.agent_name}{" "}
+                      <code className="ml-1 text-xs font-normal text-muted-foreground" title="Token id, recorded on every audit row this token makes">{shortTokenId(agent.id)}</code>
+                    </p>
                     <p className="text-xs text-muted-foreground">Created by {who(agent.created_by)} · {fmt(agent.created_at)}</p>
                   </div>
                   {data.can_manage && <Button variant="ghost" size="sm" onClick={() => void revoke(agent)}>Revoke</Button>}
