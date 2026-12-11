@@ -79,6 +79,7 @@ const LABEL_SOURCES: Record<string, { table: string; column: string }> = {
   maintenance: { table: "maintenance_windows", column: "title" },
   mcp_agent: { table: "mcp_agent_tokens", column: "agent_name" },
   alert: { table: "oncall_alerts", column: "title" },
+  action_item: { table: "postmortem_action_items", column: "description" },
 };
 
 async function resolveLabels(db: D1Db, rows: AuditRow[]): Promise<Map<string, string>> {
