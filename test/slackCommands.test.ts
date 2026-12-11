@@ -298,6 +298,40 @@ describe("channel-scoped commands", () => {
     );
     expect(req).toMatchObject({ requested_by: "U_BOB", note: "mitigated, monitoring" });
   });
+
+  it.each([
+    ["status monitoring {B} images back after CDN purge"],
+    ["status identified: root cause is in {B}"],
+    ["status monitoring until 24h: {B} fix deployed"],
+    ["resolve {B} is fixed, sync caught up"],
+  ])("%s in A's channel changes nothing and points at B's channel (#394)", async (template) => {
+    const a = await declareVia("Checkout 500s");
+    const b = await declareVia("Sync lag");
+    const { text } = await runCommand({ text: template.replace("{B}", b.incidentId), user_id: "U_BOB", channel_id: a.channelId });
+    expect(text).toContain(`This channel is for ${a.incidentId}, and that names ${b.incidentId}`);
+    expect(text).toContain(`<#${b.channelId}>`);
+    expect(text).toContain("`/incident update <text>`");
+    for (const id of [a.incidentId, b.incidentId]) {
+      expect((await updateBodies(id)).some((u) => u.status === "identified" || u.status === "monitoring")).toBe(false);
+      const req = await new D1Db(env.DB).get("SELECT 1 FROM incident_resolution_requests WHERE incident_id = ?", [id]);
+      expect(req).toBeNull();
+    }
+  });
+
+  it("status and resolve still act when the note names only this incident or an unknown id (#394)", async () => {
+    const a = await declareVia("Checkout 500s");
+    const own = await runCommand({ text: `status identified ${a.incidentId} root cause found`, user_id: "U_BOB", channel_id: a.channelId });
+    expect(own.text).toContain("Status → *identified*");
+    const unknown = await runCommand({ text: "resolve fixed, see INC-99999 in the old tracker", user_id: "U_BOB", channel_id: a.channelId });
+    expect(unknown.text).toContain("different person needs to confirm");
+  });
+
+  it("update may name another incident (#394 leaves update alone)", async () => {
+    const a = await declareVia("Checkout 500s");
+    const b = await declareVia("Sync lag");
+    const { text } = await runCommand({ text: `update same root cause as ${b.incidentId}`, user_id: "U_BOB", channel_id: a.channelId });
+    expect(text).toContain("Update posted");
+  });
 });
 
 describe("/incident escalate", () => {
