@@ -111,6 +111,16 @@ export async function buildReport(
 }
 
 /** Map a period token (7d/30d/90d/all) to an ISO [from, to) window ending now. */
+/** The report periods we understand; anything else is treated as 30d. */
+export const REPORT_PERIODS = ["7d", "30d", "90d", "all"] as const;
+export type ReportPeriod = (typeof REPORT_PERIODS)[number];
+
+/** Map a caller-supplied period to the one the report actually uses (unknown → "30d"),
+ *  so anything derived from it (e.g. the CSV file name) only ever sees a known value (#396). */
+export function normalizePeriod(period: string | null | undefined): ReportPeriod {
+  return (REPORT_PERIODS as readonly string[]).includes(period ?? "") ? (period as ReportPeriod) : "30d";
+}
+
 export function periodWindow(
   period: string,
   now: Date = new Date(),

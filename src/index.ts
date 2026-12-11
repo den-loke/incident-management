@@ -37,7 +37,7 @@ import { PostmortemStore } from "./postmortem/store";
 import { generatePostmortemDraft } from "./postmortem/service";
 import { buildPostIncidentFlow } from "./postmortem/postIncidentFlow";
 import { buildIssueTracker } from "./clients/jira";
-import { buildReport, periodWindow, reportToCsv } from "./reporting/service";
+import { buildReport, normalizePeriod, periodWindow, reportToCsv } from "./reporting/service";
 import { buildInsights } from "./reporting/insights";
 import { listFollowUps, listIncidentHistory } from "./reporting/followups";
 import { runOncallScheduled } from "./oncall/cron";
@@ -1148,7 +1148,8 @@ export default {
     if (request.method === "GET" && url.pathname === "/api/reports") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const period = url.searchParams.get("period") ?? "30d";
+      // Only a known period reaches the report and the CSV file name header (#396).
+      const period = normalizePeriod(url.searchParams.get("period"));
       const { from, to } = periodWindow(period);
       const report = await buildReport(new D1Db(env.DB), from, to);
       if (url.searchParams.get("format") === "csv") {
