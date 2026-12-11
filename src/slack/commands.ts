@@ -331,6 +331,8 @@ async function handleStatus(
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
+  const elsewhere = await wrongIncidentNamed(env, note, incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
   // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
   if (status === "monitoring" && isUnreadableSoak(note)) {
     return ephemeral(
@@ -381,6 +383,19 @@ async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promis
   return ephemeral(`${incidentId} is already ${ROUTING_PATH_LABEL[to]}.`);
 }
 
+/**
+ * A state-changing slash command typed in one incident's channel whose note
+ * names a DIFFERENT, known incident was most likely meant for that one: the
+ * reply that points at the right channel, or undefined to carry on. The same
+ * rule as @mention commands (#323); `/incident update` is exempt because an
+ * update body naming another incident is normal (#394).
+ */
+async function wrongIncidentNamed(env: Env, note: string, incidentId: string): Promise<string | undefined> {
+  const { otherIncidentNamed, wrongChannelText } = await import("../router");
+  const other = await otherIncidentNamed(new D1Db(env.DB), note, incidentId);
+  return other ? wrongChannelText(incidentId, other, "`/incident update <text>`") : undefined;
+}
+
 /** `/incident resolve [note]` — request resolution (joint sign-off). */
 async function handleResolve(
   payload: SlashPayload,
@@ -391,6 +406,8 @@ async function handleResolve(
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
+  const elsewhere = await wrongIncidentNamed(env, note, incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
   ctx.waitUntil(
     (async () => {
       await requestResolve(env, incidentId, payload.channel_id, payload.user_id, note || undefined);

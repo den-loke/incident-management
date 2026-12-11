@@ -481,11 +481,11 @@ export function mentionedIncidentIds(text: string): string[] {
 
 /**
  * The first known incident, other than this channel's own, that the text names
- * (#323). Undefined when it names none, only its own, or only ids that are not
- * incidents with a channel (a ticket key that happens to look like one must not
+ * (#323; the slash commands use it too, #394). Undefined when it names none,
+ * only its own, or only ids that are not incidents with a channel (a ticket key that happens to look like one must not
  * block a command).
  */
-async function otherIncidentNamed(
+export async function otherIncidentNamed(
   db: D1Db,
   text: string,
   ownIncidentId: string,
@@ -503,11 +503,15 @@ async function otherIncidentNamed(
 }
 
 /** Reply to a command typed in one incident's channel that names another incident (#323). */
-export function wrongChannelText(ownIncidentId: string, other: { incidentId: string; channel: string }): string {
+export function wrongChannelText(
+  ownIncidentId: string,
+  other: { incidentId: string; channel: string },
+  updateForm = "`update: <text>`",
+): string {
   return (
     `This channel is for ${ownIncidentId}, and that names ${other.incidentId}, so I didn't change anything. ` +
     `For ${other.incidentId}, use <#${other.channel}>. ` +
-    `If you meant ${ownIncidentId}, send it again without the other id, or as \`update: <text>\` to post an update that mentions ${other.incidentId}.`
+    `If you meant ${ownIncidentId}, send it again without the other id, or as ${updateForm} to post an update that mentions ${other.incidentId}.`
   );
 }
 
