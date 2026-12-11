@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
-import { buildReport, periodWindow, reportToCsv } from "../src/reporting/service";
+import { buildReport, normalizePeriod, periodWindow, reportToCsv } from "../src/reporting/service";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import type { Report } from "../src/reporting/service";
 
@@ -95,5 +95,25 @@ describe("reporting", () => {
     expect(csvRes.status).toBe(200);
     expect(csvRes.headers.get("content-type")).toContain("text/csv");
     expect(csvRes.headers.get("content-disposition")).toContain("attachment");
+    expect(csvRes.headers.get("content-disposition")).toContain('filename="incident-report-all.csv"');
+  });
+
+  it("normalizePeriod keeps known periods and maps anything else to 30d (#396)", () => {
+    for (const p of ["7d", "30d", "90d", "all"]) expect(normalizePeriod(p)).toBe(p);
+    for (const p of [null, undefined, "", "bogus", 'x"y', "x\ny", "✓", "ALL"]) expect(normalizePeriod(p)).toBe("30d");
+  });
+
+  it("builds the CSV file name only from a known period (#396)", async () => {
+    const s = makeSession({ user_id: "U1", team_id: TEAM, name: "Den" });
+    const cookie = `${SESSION_COOKIE}=${await signSession(s, SECRET)}`;
+    for (const raw of ["bogus", 'x"y', "x%0Ay", "%E2%9C%93"]) {
+      const res = await SELF.fetch(`https://x/api/reports?format=csv&period=${raw}`, { headers: { Cookie: cookie } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toBe('attachment; filename="incident-report-30d.csv"');
+      await res.text();
+    }
+    const ok = await SELF.fetch("https://x/api/reports?format=csv&period=7d", { headers: { Cookie: cookie } });
+    expect(ok.headers.get("content-disposition")).toBe('attachment; filename="incident-report-7d.csv"');
+    await ok.text();
   });
 });
