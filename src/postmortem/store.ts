@@ -139,6 +139,11 @@ export class PostmortemStore {
     return (await this.get(incidentId))!;
   }
 
+  /** Whether an action item with this id exists (#391). */
+  async actionItemExists(itemId: string): Promise<boolean> {
+    return !!(await this.db.get("SELECT id FROM postmortem_action_items WHERE id = ?", [itemId]));
+  }
+
   /** Toggle / set an action item's done state. */
   async setActionItemDone(itemId: string, done: boolean): Promise<void> {
     await this.db.run(

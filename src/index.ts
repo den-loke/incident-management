@@ -1361,17 +1361,16 @@ export default {
         if (v !== null && !(typeof v === "string" && !Number.isNaN(Date.parse(v)))) return json({ error: "bad_due_at" }, 400);
         patch.due_at = v === null ? null : new Date(v as string).toISOString();
       }
+      // An unknown item is a 404 whatever is being changed (#391): done,
+      // a bare POST, or owner/due. Checked once, before anything is written.
+      if (!(await store.actionItemExists(itemId))) return json({ error: "not_found" }, 404);
       if (b && typeof b.done === "boolean") await store.setActionItemDone(itemId, b.done);
       else if (!Object.keys(patch).length) await store.setActionItemDone(itemId, false); // legacy: bare POST reopened
-      if (Object.keys(patch).length && !(await store.setActionItemOwnerDue(itemId, patch))) {
-        return json({ error: "not_found" }, 404);
-      }
-      // Only a real item is audited; an unknown id on the done path is #391.
+      if (Object.keys(patch).length) await store.setActionItemOwnerDue(itemId, patch);
       // A bare POST reopens the item (legacy), so it is audited as done: false.
       const done = b && typeof b.done === "boolean" ? b.done : Object.keys(patch).length ? undefined : false;
       const changed = { ...patch, ...(done === undefined ? {} : { done }) };
-      const itemKnown = await new D1Db(env.DB).get("SELECT id FROM postmortem_action_items WHERE id = ?", [itemId]);
-      if (itemKnown && Object.keys(changed).length) {
+      if (Object.keys(changed).length) {
         await recordAudit(env, {
           actor: `web:${session.user_id}`,
           action: "postmortem.action_item.update",
