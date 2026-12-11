@@ -94,7 +94,7 @@ describe("web writes are audited (#390)", () => {
     expect(ai[0]).toMatchObject({ target_type: "action_item", target_id: item!.id });
     expect(JSON.parse(ai[0].detail!)).toEqual({ done: true });
 
-    await call("POST", `/api/postmortem-action-items/${ITEM}`, { done: true });
+    expect((await call("POST", `/api/postmortem-action-items/${ITEM}`, { done: true })).status).toBe(404);
     expect(await rows("postmortem.action_item.update")).toHaveLength(1);
   });
 });

@@ -188,6 +188,19 @@ describe("post-mortem API", () => {
     expect(after.action_items[0].done).toBe(true);
   });
 
+  it("an unknown action item is a 404 whatever is changed (#391)", async () => {
+    const c = await cookie();
+    for (const body of [{ done: true }, { done: false }, {}, { owner: "x" }, { due_at: "2026-12-20T00:00:00Z" }]) {
+      const res = await req("POST", "/api/postmortem-action-items/no-such-item", c, body);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "not_found" });
+    }
+    const audits = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'postmortem.action_item.update' AND target_id = 'no-such-item'",
+    ).first<{ n: number }>();
+    expect(audits?.n).toBe(0);
+  });
+
   it("publishing again changes nothing: same published time, one audit entry (#308)", async () => {
     const c = await cookie();
     const id = await declareAndResolve(c);
