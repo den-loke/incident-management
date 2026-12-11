@@ -556,7 +556,11 @@ export default {
     if (request.method === "POST" && ackMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const out = await ackAlert(env, decodeURIComponent(ackMatch[1]), `web:${session.user_id}`);
+      const alertId = decodeURIComponent(ackMatch[1]);
+      const out = await ackAlert(env, alertId, `web:${session.user_id}`);
+      if (out.result === "acked") {
+        await recordAudit(env, { actor: `web:${session.user_id}`, action: "alert.ack", target_type: "alert", target_id: alertId });
+      }
       return json(out);
     }
 
@@ -569,7 +573,16 @@ export default {
         return json({ error: "alert_recovered", message: "This alert already recovered. Declare an incident if it's still a problem." }, 409);
       }
       const res = await promoteAlertToIncident(env, alertId, `web:${session.user_id}`);
-      if (res) return json(res);
+      if (res) {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "alert.promote",
+          target_type: "alert",
+          target_id: alertId,
+          detail: { incident_id: res.incidentId },
+        });
+        return json(res);
+      }
       // Null is either an unknown alert or a promotion still in flight elsewhere.
       const known = await new D1Db(env.DB).get<{ id: string }>("SELECT id FROM oncall_alerts WHERE id = ?", [alertId]);
       return known ? json({ error: "promotion_in_progress" }, 409) : json({ error: "not_found" }, 404);
@@ -609,7 +622,11 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       const res = await syncRosterFromEngineering(env);
-      return res.reason ? json(res, 400) : json(res);
+      if (res.reason) return json(res, 400);
+      if (res.added.length) {
+        await recordAudit(env, { actor: `web:${session.user_id}`, action: "oncall.responders.sync", detail: { added: res.added } });
+      }
+      return json(res);
     }
     if (request.method === "POST" && url.pathname === "/api/oncall/responders") {
       const session = await getSession(request, env);
@@ -623,6 +640,13 @@ export default {
           name: typeof body?.name === "string" ? body.name : undefined,
           phone: typeof body?.phone === "string" ? body.phone : null,
         });
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "oncall.responder.add",
+          target_type: "user",
+          target_id: r.id,
+          detail: { name: r.name },
+        });
         return json(r, 201);
       } catch (e) {
         return json({ error: String((e as Error).message) }, 400);
@@ -633,7 +657,13 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const body = await readJson(request);
       const ids = Array.isArray(body?.ids) ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string") : [];
-      return json({ responders: await reorderResponders(env, ids) });
+      const responders = await reorderResponders(env, ids);
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "oncall.responders.reorder",
+        detail: { order: responders.map((x) => x.id) },
+      });
+      return json({ responders });
     }
     const responderMatch = url.pathname.match(/^\/api\/oncall\/responders\/([^/]+)$/);
     if (responderMatch) {
@@ -642,16 +672,32 @@ export default {
       const id = decodeURIComponent(responderMatch[1]);
       if (request.method === "PATCH") {
         const body = await readJson(request);
-        const r = await updateResponder(env, id, {
+        const edit = {
           name: typeof body?.name === "string" ? body.name : undefined,
           phone: body?.phone === null ? null : typeof body?.phone === "string" ? body.phone : undefined,
           active: typeof body?.active === "boolean" ? body.active : undefined,
+        };
+        const r = await updateResponder(env, id, edit);
+        if (!r) return json({ error: "not_found" }, 404);
+        // Audit only what was applied, not every key that was sent.
+        const changed: Record<string, unknown> = Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined));
+        // A phone number is personal: record that it changed, not the number.
+        if ("phone" in changed) changed.phone = changed.phone === null ? "cleared" : "changed";
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "oncall.responder.update",
+          target_type: "user",
+          target_id: id,
+          detail: changed,
         });
-        return r ? json(r) : json({ error: "not_found" }, 404);
+        return json(r);
       }
       if (request.method === "DELETE") {
         const res = await removeResponder(env, id);
-        if (res.removed) return json({ ok: true });
+        if (res.removed) {
+          await recordAudit(env, { actor: `web:${session.user_id}`, action: "oncall.responder.remove", target_type: "user", target_id: id });
+          return json({ ok: true });
+        }
         return json({ error: res.reason ?? "failed" }, res.reason === "not_found" ? 404 : 409);
       }
     }
@@ -679,6 +725,13 @@ export default {
       if (!known) return json({ error: "unknown_responder" }, 400);
       if (known.active !== 1) return json({ error: "inactive_responder" }, 400);
       const id = await setOverride(env, responder, startsAt, endsAt);
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "oncall.override.set",
+        target_type: "user",
+        target_id: responder,
+        detail: { shift_id: id, starts_at: new Date(startsAt).toISOString(), ends_at: new Date(endsAt).toISOString() },
+      });
       return json({ id }, 201);
     }
 
@@ -747,8 +800,11 @@ export default {
     if (request.method === "POST" && maintCancelMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const ok = await cancelMaintenance(env, decodeURIComponent(maintCancelMatch[1]));
-      return ok ? json({ ok: true }) : json({ error: "not_found" }, 404);
+      const windowId = decodeURIComponent(maintCancelMatch[1]);
+      const ok = await cancelMaintenance(env, windowId);
+      if (!ok) return json({ error: "not_found" }, 404);
+      await recordAudit(env, { actor: `web:${session.user_id}`, action: "maintenance.cancel", target_type: "maintenance", target_id: windowId });
+      return json({ ok: true });
     }
 
     // --- Incident management (write), gated behind a Slack session. ---
@@ -1225,6 +1281,7 @@ export default {
           // Strings, or {id, description} so a reworded item keeps its owner/due (#291).
           action_items: items.map(pmItem).filter((x) => x !== null),
         });
+        await recordAudit(env, { actor: `web:${session.user_id}`, action: "postmortem.save", target_type: "incident", target_id: incidentId });
         return json(pm);
       }
     }
@@ -1308,6 +1365,20 @@ export default {
       else if (!Object.keys(patch).length) await store.setActionItemDone(itemId, false); // legacy: bare POST reopened
       if (Object.keys(patch).length && !(await store.setActionItemOwnerDue(itemId, patch))) {
         return json({ error: "not_found" }, 404);
+      }
+      // Only a real item is audited; an unknown id on the done path is #391.
+      // A bare POST reopens the item (legacy), so it is audited as done: false.
+      const done = b && typeof b.done === "boolean" ? b.done : Object.keys(patch).length ? undefined : false;
+      const changed = { ...patch, ...(done === undefined ? {} : { done }) };
+      const itemKnown = await new D1Db(env.DB).get("SELECT id FROM postmortem_action_items WHERE id = ?", [itemId]);
+      if (itemKnown && Object.keys(changed).length) {
+        await recordAudit(env, {
+          actor: `web:${session.user_id}`,
+          action: "postmortem.action_item.update",
+          target_type: "action_item",
+          target_id: itemId,
+          detail: changed,
+        });
       }
       return json({ ok: true });
     }

@@ -139,7 +139,9 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   @-mentions, ✅/❌ reactions) are audited as `slack:<user>`, and system actions
   (alert create/auto-resolve, on-call pages, maintenance start/finish, stakeholder
   reminders, automatic summaries, shift generation) as `system:<component>`, with
-  no schema change (#96).
+  no schema change (#96). Web maintenance cancels, on-call overrides and roster
+  edits, web alert ack/promote, post-mortem draft saves and follow-up changes are
+  audited too (#390).
 - ✅ **Structured post-incident editor** — the post-mortem editor was already
   sectioned (Summary / Impact / Root cause / Contributing factors + action items);
   added per-section static help text, an embedded read-only incident timeline under
