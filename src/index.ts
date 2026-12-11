@@ -672,15 +672,15 @@ export default {
       const id = decodeURIComponent(responderMatch[1]);
       if (request.method === "PATCH") {
         const body = await readJson(request);
-        const r = await updateResponder(env, id, {
+        const edit = {
           name: typeof body?.name === "string" ? body.name : undefined,
           phone: body?.phone === null ? null : typeof body?.phone === "string" ? body.phone : undefined,
           active: typeof body?.active === "boolean" ? body.active : undefined,
-        });
+        };
+        const r = await updateResponder(env, id, edit);
         if (!r) return json({ error: "not_found" }, 404);
-        const changed = Object.fromEntries(
-          Object.entries({ name: body?.name, phone: body?.phone, active: body?.active }).filter(([, v]) => v !== undefined),
-        );
+        // Audit only what was applied, not every key that was sent.
+        const changed: Record<string, unknown> = Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined));
         // A phone number is personal: record that it changed, not the number.
         if ("phone" in changed) changed.phone = changed.phone === null ? "cleared" : "changed";
         await recordAudit(env, {
@@ -1367,7 +1367,9 @@ export default {
         return json({ error: "not_found" }, 404);
       }
       // Only a real item is audited; an unknown id on the done path is #391.
-      const changed = { ...patch, ...(b && typeof b.done === "boolean" ? { done: b.done } : {}) };
+      // A bare POST reopens the item (legacy), so it is audited as done: false.
+      const done = b && typeof b.done === "boolean" ? b.done : Object.keys(patch).length ? undefined : false;
+      const changed = { ...patch, ...(done === undefined ? {} : { done }) };
       const itemKnown = await new D1Db(env.DB).get("SELECT id FROM postmortem_action_items WHERE id = ?", [itemId]);
       if (itemKnown && Object.keys(changed).length) {
         await recordAudit(env, {
