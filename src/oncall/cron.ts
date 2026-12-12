@@ -15,6 +15,7 @@ import { reconcileMaintenance } from "../maintenance/service";
 import { sweepActionItemNudges } from "../postmortem/nudges";
 import { sweepStakeholderReminders } from "../incidents/reminders";
 import { sweepEscalationNudges } from "../incidents/escalate";
+import { sweepUnclaimedLeadPages } from "../incidents/leadPage";
 import { buildRouterSlack } from "../router";
 
 // Cron expressions declared in wrangler.jsonc [triggers].
@@ -43,6 +44,9 @@ export async function runOncallScheduled(
       await sweepStakeholderReminders(env);
       // Unanswered person-to-person escalations: one note naming who is on call (#279).
       await sweepEscalationNudges(env, buildRouterSlack(env)).catch(() => ({ nudged: 0 }));
+      // SEV1/SEV2 partner or minor incident still without an Engineering Lead
+      // after its window: page Engineering on-call once (#368).
+      await sweepUnclaimedLeadPages(env).catch(() => ({ paged: 0 }));
       // Overdue post-mortem follow-ups: DM the owner (#275). Self-throttled.
       await sweepActionItemNudges(env);
       // Partner status-page monitor: piggyback on the 1-min sweep but poll only

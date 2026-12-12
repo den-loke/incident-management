@@ -301,6 +301,14 @@ Detail on the real gaps:
   incident to SEV1/SEV2 says why it now needs an Engineering Lead; dropping back to SEV3
   stays Full while an Engineering Lead is engaged. One source of names in
   `src/status/types.ts` (`RESPONSE_LABEL`, `RESPONSE_MEANING`, `ROUTE_REASON_LABEL`).
+  **Unclaimed Engineering Lead page (#368, ✅ SHIPPED):** a partner or minor incident
+  that is a Full response only because it is SEV1/SEV2, still with no Engineering Lead
+  after the severity's window (SEV1 5 min, SEV2 10 min), pages Engineering on-call once
+  through the normal escalation ladder (Slack, then SMS and voice via Twilio when
+  configured). Cron sweep `sweepUnclaimedLeadPages` (`src/incidents/leadPage.ts`),
+  one row per incident in `incident_lead_pages` (migration 0045); the page's alert
+  (`source = 'lead_unclaimed'`) stops climbing once someone takes Engineering Lead. A
+  drill pages the drill on-call (#317).
 
 - **Alert routing.** *Medium.* **✅ SHIPPED (decision layer).** An inbound alert carries
   a `route` (`internal`|`external`, migration 0012; default internal), and a fixed
