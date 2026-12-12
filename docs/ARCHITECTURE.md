@@ -208,6 +208,17 @@ bodies; `test/architecture.test.ts` enforces it.
 - Auth applies to **dashboard/web-UI routes only**. Webhook routes authenticate
   independently by HMAC signature (Slack) / API token (Recall) and never touch
   OIDC.
+- **The session check happens once, in the router** (`src/http/router.ts`,
+  #421). Every HTTP route is a row in an ordered table, one file per area in
+  `src/http/routes/`: `authed(...)` rows answer 401 before their handler runs
+  without a session, `open(...)` rows are public and authenticate themselves
+  (signed webhooks, the MCP bearer token, the sign-in pages, and the
+  feature-request and practice families). First match wins; a handler may
+  return `null` to decline, and a request no route takes falls through to the
+  legacy redirect, the JSON 404 for `/api/*`, then the SPA. `src/index.ts` keeps
+  only the Durable Object exports, `fetch` → router and `scheduled`.
+  `test/httpRouter.test.ts` lists every public route, so making a route public
+  is a deliberate test change.
 - `AUTH_MODE=bypass` (E2E deployment + test runner) stubs a Slack session with a
   fake user in the configured `team_id`. See §9.
 

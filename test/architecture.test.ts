@@ -38,7 +38,7 @@ describe("architecture", () => {
     const outside = /\b(buildIssueTracker|buildStatuspageSink)\(/;
     const outsideOk = new Set([
       "../src/clients/jira.ts", // defines buildIssueTracker
-      "../src/index.ts", // only asks whether Jira is configured (`!== null`), never sends
+      "../src/http/routes/postmortem.ts", // only asks whether Jira is configured (`!== null`), never sends
     ]);
     const offenders = Object.entries(sources)
       .filter(
@@ -54,12 +54,15 @@ describe("architecture", () => {
     // `readJson` coerced or dropped a wrong-typed field; nothing may bring it back.
     expect(Object.entries(sources).filter(([, text]) => /\breadJson\(/.test(text)).map(([p]) => p)).toEqual([]);
     expect(sources["../src/requests/api.ts"]).not.toMatch(/request\.(json|text|formData)\(\)/);
-    // In src/index.ts only two kinds of route read the raw body: the signed
-    // Slack/Twilio webhooks (signatures are over the exact bytes, via .text())
-    // and the MCP endpoint, which answers JSON-RPC parse errors itself.
-    const index = sources["../src/index.ts"];
-    expect(index.match(/request\.json\(\)/g) ?? []).toHaveLength(1);
-    expect(index).not.toMatch(/request\.formData\(\)/);
+    // In the HTTP routes (src/http/routes, #421) only two kinds of route read
+    // the raw body: the signed Slack/alert webhooks (signatures are over the
+    // exact bytes, via .text()) and the MCP endpoint, which answers JSON-RPC
+    // parse errors itself.
+    const http = Object.entries(sources).filter(([p]) => p === "../src/index.ts" || p.startsWith("../src/http/routes/"));
+    expect(http.length).toBeGreaterThan(5);
+    expect(http.filter(([, t]) => /request\.json\(\)/.test(t)).map(([p]) => p)).toEqual(["../src/http/routes/mcp.ts"]);
+    expect(sources["../src/http/routes/mcp.ts"].match(/request\.json\(\)/g) ?? []).toHaveLength(1);
+    expect(http.filter(([, t]) => /request\.formData\(\)/.test(t)).map(([p]) => p)).toEqual([]);
   });
 
   it("only the incident store (and the internal sink) write the incidents row (#417)", () => {
