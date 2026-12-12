@@ -1,5 +1,11 @@
 /// <reference types="@cloudflare/workers-types" />
 import { configureSeverityScheme, severitySchemeView } from "./status/severityScheme";
+import {
+  parseDefinitionEdits,
+  refreshSeverityDefinitions,
+  saveSeverityDefinitions,
+  severityDefinitionsView,
+} from "./status/severityDefinitions";
 import { isRegionId, parseRegions, setIncidentRegions } from "./regions";
 import { parseComponentIds, refreshCardQuietly, setIncidentComponents } from "./incidentComponents";
 import type { Env } from "./env";
@@ -260,6 +266,10 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ status: "ok" });
     }
+
+    // The team's severity definitions (#383) for the pickers built below
+    // (Slack modals, MCP schemas). Cached; reloads at most every 30 s.
+    await refreshSeverityDefinitions(env);
 
     // The workspace's severity scheme (#381): labels and which tiers can be
     // picked, for the web app to render. Not sensitive, so no session needed.
@@ -1230,6 +1240,29 @@ export default {
       const limit = Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.floor(limitRaw) : undefined;
       const entries = await listAudit(env, { targetId, limit });
       return json({ entries });
+    }
+
+    // --- Severity definitions (#383): what each tier means for this team.
+    // Any signed-in member can read and edit them; edits are audited and never
+    // touch existing incidents. ---
+    if (url.pathname === "/api/severity-definitions" && (request.method === "GET" || request.method === "PUT")) {
+      const session = await getSession(request, env);
+      if (!session) return json({ error: "unauthorized" }, 401);
+      if (request.method === "GET") return json(severityDefinitionsView());
+      const parsed = parseDefinitionEdits(await readJson(request));
+      if ("error" in parsed) return json({ error: parsed.error }, 400);
+      const actor = `web:${session.user_id}`;
+      const changed = await saveSeverityDefinitions(env, parsed.edits, actor);
+      for (const c of changed) {
+        await recordAudit(env, {
+          actor,
+          action: "severity_definition.update",
+          target_type: "severity",
+          target_id: c.severity,
+          detail: { short: c.short, full: c.full, before_short: c.before.short, before_full: c.before.full },
+        });
+      }
+      return json(severityDefinitionsView());
     }
 
     // --- Decision flow (session-gated). Static, hard-coded LOKE criteria. ---

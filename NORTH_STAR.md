@@ -16,9 +16,12 @@ durability beat features.
 
 ## Invariants (do NOT violate — these are decisions, not preferences)
 
-1. **Single-tenant, hard-coded process.** No config surfaces / builders / settings
-   screens. Fields, severities, roles, workflows, templates, checklists are
-   hard-coded. Configurability is incident.io SaaS thinking that does not apply.
+1. **Single-tenant, works with no setup.** The tool works fully with no setup. A
+   few optional settings may exist, each with a sensible default, and nobody has
+   to visit them to use it (today: the severity definitions, #383). Fields,
+   severities, roles, workflows, templates and checklists stay hard-coded: no
+   builders, no per-tenant tables. Configurability is incident.io SaaS thinking
+   that does not apply.
 2. **Serverless Cloudflare stack.** Workers + Durable Objects (one per incident,
    owns the 15-min alarm) + D1 (source of truth) + cron triggers. No always-on
    process; time-driven work is cron-driven, never a live timer.

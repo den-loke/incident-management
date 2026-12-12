@@ -10,7 +10,8 @@
 // commands, and the web UI all drive one path. One fixed button set — not a
 // configurable action builder.
 
-import { pickerLabel, selectableSeverities } from "../status/severityScheme";
+import { selectableSeverities } from "../status/severityScheme";
+import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -201,13 +202,13 @@ export function severityModalView(incidentId: string): unknown {
       element: {
         type: "static_select",
         action_id: SEV_SELECT_ACTION,
-        // The scheme's tiers, each marked Engineering or Support (#381).
-        options: selectableSeverities().map((s) => ({
-          text: { type: "plain_text", text: pickerLabel(s) },
-          value: s,
-        })),
+        // The scheme's tiers, each marked Engineering or Support (#381),
+        // with the team's short definition under each (#383).
+        options: selectableSeverities().map(slackSeverityOption),
       },
     },
+    // The full definition of each tier (#383).
+    ...slackDefinitionsContext(),
   ]);
 }
 

@@ -258,7 +258,7 @@ test, not the backbone.
 | `DEPLOYMENT_ENV` | Deployment marker var: `test` or `production` (set per env in `wrangler.jsonc`). Only exact `test` permits the practice API and time compression; unset = both disabled | ✅ var |
 | `PRACTICE_API_TOKEN` | Bearer token for the practice API at `/api/practice/*`. Set as a secret on the **test** env only, never production; unset = practice API disabled | ⬜ test env only |
 | `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod | ⬜ (E2E only) |
-| `SEVERITY_SCHEME` | Severity naming: `sev` (SEV1–SEV3, default), `p0` (P0–P3) or `p1` (P1–P4). Ranks are stored as `sev1`–`sev4` whatever the scheme; the P schemes add a fourth, lowest tier that behaves like the third. Set in `wrangler.jsonc` vars | ⬜ (optional) |
+| `SEVERITY_SCHEME` | Severity naming: `sev` (SEV1–SEV3, default), `p0` (P0–P3) or `p1` (P1–P4). Ranks are stored as `sev1`–`sev4` whatever the scheme; the P schemes add a fourth, lowest tier that behaves like the third. Set in `wrangler.jsonc` vars. What each tier *means* is not a var: it is the optional Severity definitions page (`/severity-definitions`, table `severity_definitions`, defaults in `src/status/severityDefinitions.ts`, #383) | ⬜ (optional) |
 | `TIME_SCALE` | Test-only response-timer divisor, default 1; configured as `60` in `env.test` only | ⬜ (test only) |
 
 **Test time compression:** `src/timeScale.ts` divides the incident DO update-alarm

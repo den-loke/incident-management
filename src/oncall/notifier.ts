@@ -12,7 +12,7 @@ import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
 import type { TwilioClient } from "../clients/twilio";
 import { RestTwilioClient } from "../clients/twilio";
-import { alertDescription, type AlertRow } from "./alerts";
+import { slackAlertDescription, type AlertRow } from "./alerts";
 import type { Responder } from "./rotation";
 import { escapeMrkdwn } from "../slack/escape";
 
@@ -108,7 +108,7 @@ function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] 
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `${mention} :test_tube: *Drill page${sev}, not a real alert* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Escalation level ${level}. Click Ack to acknowledge._`,
+          text: `${mention} :test_tube: *Drill page${sev}, not a real alert* — ${escapeMrkdwn(alert.title)}\n${slackAlertDescription(alert.body)}\n_Escalation level ${level}. Click Ack to acknowledge._`,
         },
       },
       {
@@ -130,7 +130,7 @@ function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] 
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Escalation level ${level}. Click Ack to acknowledge._`,
+        text: `${mention} :rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}\n${slackAlertDescription(alert.body)}\n_Escalation level ${level}. Click Ack to acknowledge._`,
       },
     },
     {
@@ -304,7 +304,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${escapeMrkdwn(alertDescription(alert.body) ?? "")}\n_Routed external: not paging on-call. ${partnerOpensAs(alert.severity)}_`,
+        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${slackAlertDescription(alert.body)}\n_Routed external: not paging on-call. ${partnerOpensAs(alert.severity)}_`,
       },
     },
     {
@@ -497,8 +497,8 @@ export async function refreshAlertMessages(
   } else {
     lines.push(`:rotating_light: *Alert${sev}* — ${escapeMrkdwn(alert.title)}`);
   }
-  const description = alertDescription(alert.body);
-  if (description) lines.push(escapeMrkdwn(description));
+  const description = slackAlertDescription(alert.body);
+  if (description) lines.push(description);
   const notes: string[] = [];
   if (alert.refire_count && alert.refire_count > 0 && alert.last_fired_at) {
     const times = alert.refire_count === 1 ? "once" : `${alert.refire_count} times`;

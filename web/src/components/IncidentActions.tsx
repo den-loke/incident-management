@@ -23,6 +23,7 @@ import {
   type IncidentStatus,
   type RoutingPath,
   SEVERITY_TIERS,
+  severityDefinition,
 } from "@/types";
 
 const OPEN_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
@@ -67,7 +68,8 @@ export function DeclareIncidentDialog({
     if (!open || flow) return;
     api.fetchDecisionFlow().then(setFlow).catch(() => {});
   }, [open, flow]);
-  const sevHint = flow?.severity.find((c) => c.severity === severity)?.headline;
+  // The team's own definition of the tier (#383), else the decision guide's headline.
+  const sevHint = severityDefinition(severity) ?? flow?.severity.find((c) => c.severity === severity)?.headline;
   const routeHint = flow?.routing.find((r) => r.path === routingPath)?.headline;
 
   function reset() {
@@ -136,7 +138,7 @@ export function DeclareIncidentDialog({
           <Field label="Severity" hint={sevHint}>
             <Select value={severity} onChange={(e) => setSeverity(e.target.value)}>
               {SEVERITY_TIERS.map((t) => (
-                <option key={t.value} value={t.value}>{`${t.label} · ${t.marker}`}</option>
+                <option key={t.value} value={t.value} title={t.full}>{`${t.label} · ${t.marker}`}</option>
               ))}
             </Select>
           </Field>
@@ -333,10 +335,12 @@ export function IncidentActions({
           className="h-8 w-auto"
           value={severity}
           disabled={busy}
+          aria-label="Severity"
+          title={severityDefinition(severity)}
           onChange={(e) => changeSeverity(e.target.value)}
         >
           {SEVERITY_TIERS.map((t) => (
-            <option key={t.value} value={t.value}>{`${t.label} · ${t.marker}`}</option>
+            <option key={t.value} value={t.value} title={t.full}>{`${t.label} · ${t.marker}`}</option>
           ))}
         </Select>
         {routingPath ? (

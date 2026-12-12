@@ -10,6 +10,7 @@
 // with individual, revocable tokens; no resolve or close action is exposed.
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
+import { definitionsForAgents } from "../status/severityDefinitions";
 import { REGIONS, isRegionId, parseRegions, regionsLabel, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -148,14 +149,29 @@ function acceptedSeverities(): string[] {
   return severityScheme() === "sev" ? stored : [...selectableSeverities().map(severityCode), ...stored];
 }
 
-/** The severity argument's schema, built for the scheme in force. */
-const SEVERITY_SCHEMA = {
+/** The severity filter's schema, built for the scheme in force. */
+const SEVERITY_FILTER_SCHEMA = {
   type: "string",
   get enum() {
     return acceptedSeverities();
   },
   get description() {
     return `Severity, worst first: ${selectableSeverities().map((s) => `${severityCode(s)} = ${SEVERITY_LABEL[s].split(" · ")[1].toLowerCase()} (${tierMarker(s)})`).join(", ")}. Engineering tiers always get a Full response.`;
+  },
+};
+
+/**
+ * The severity argument when choosing one (raise_incident, set_severity): the
+ * scale plus the team's own definition of each tier (#383), so agents pick
+ * the tier the team would.
+ */
+const SEVERITY_SCHEMA = {
+  type: "string",
+  get enum() {
+    return acceptedSeverities();
+  },
+  get description() {
+    return `Severity, worst first. Pick the tier whose definition fits. ${definitionsForAgents()} Engineering tiers always get a Full response.`;
   },
 };
 
@@ -458,7 +474,7 @@ export const MCP_TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        severity: SEVERITY_SCHEMA,
+        severity: SEVERITY_FILTER_SCHEMA,
         routing_path: { type: "string", enum: ["internal", "external", "support"] },
         limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: "Max rows (default 100, at most 500)." },
       },

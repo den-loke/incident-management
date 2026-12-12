@@ -10,6 +10,7 @@ import { Link } from "@/lib/router";
 import { Select } from "@/components/ui/form";
 import { uname } from "@/lib/utils";
 import { shortTokenId } from "@/components/McpAgentSettings";
+import { SEVERITY_LABEL, type IncidentSeverity } from "@/types";
 
 // Human labels for the audit action verbs (hard-coded — the action set is fixed).
 const ACTION_LABEL: Record<string, string> = {
@@ -68,6 +69,7 @@ const ACTION_LABEL: Record<string, string> = {
   "postmortem.save": "Saved the post-mortem draft",
   "postmortem.action_item.update": "Updated a follow-up",
   "mcp_agent_token.create": "Created an MCP agent token",
+  "severity_definition.update": "Edited a severity definition",
   "mcp_agent_token.revoke": "Revoked an MCP agent token",
   "partner.status": "Partner status changed",
   "postmortem.publish": "Published the post-mortem",
@@ -99,6 +101,7 @@ function Target({ e, names }: { e: AuditEntry; names?: Record<string, string> })
   let label = e.target_label;
   if (!label && e.target_type === "team") label = e.target_id.charAt(0).toUpperCase() + e.target_id.slice(1);
   if (!label && e.target_type === "user") label = uname(e.target_id, names).replace(/^@/, "");
+  if (!label && e.target_type === "severity" && e.target_id in SEVERITY_LABEL) label = SEVERITY_LABEL[e.target_id as IncidentSeverity];
   if (!label && typeof e.detail?.agent_name === "string") label = e.detail.agent_name;
   if (!label && typeof e.detail?.title === "string") label = e.detail.title;
   // Removed items have no title left; say so instead of showing an id.

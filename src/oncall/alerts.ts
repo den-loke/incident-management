@@ -70,6 +70,33 @@ export function alertDescription(body: string | null | undefined): string | unde
   return clean || undefined;
 }
 
+/**
+ * Longest alert description (after mrkdwn escaping) we put in a Slack message
+ * (#408). Slack refuses a section block over 3,000 characters and the send
+ * fails outright, so a long body (stack trace, query output) would post
+ * nothing at all. This leaves room for the title line and the footer.
+ */
+export const MAX_SLACK_ALERT_DESCRIPTION = 2500;
+
+/**
+ * The alert's description, escaped for mrkdwn and capped for a Slack section
+ * block (#408). Empty when there is none. The stored alert keeps the full body.
+ * Capped after escaping so `&amp;` and friends count, and never cut mid-entity.
+ */
+export function slackAlertDescription(body: string | null | undefined): string {
+  const description = alertDescription(body);
+  if (!description) return "";
+  const escaped = escapeMrkdwn(description);
+  const chars = Array.from(escaped);
+  if (chars.length <= MAX_SLACK_ALERT_DESCRIPTION) return escaped;
+  const cut = chars
+    .slice(0, MAX_SLACK_ALERT_DESCRIPTION - 1)
+    .join("")
+    .replace(/&[a-z]{0,3}$/, "") // a half-kept &amp; / &lt; / &gt;
+    .trimEnd();
+  return `${cut}…`;
+}
+
 export type IngestOutcome =
   | { result: "created"; alert: AlertRow } // genuinely new firing → slice 3 pages
   | { result: "deduped"; alert: AlertRow } // folded into an existing open alert
