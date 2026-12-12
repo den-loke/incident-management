@@ -294,6 +294,14 @@ export function partnerOpensAs(severity: string | null | undefined): string {
     : `Create incident opens it as ${label}: ${sev.toUpperCase()} needs an Engineering Lead.`;
 }
 
+/**
+ * The "nobody was paged" footer of an external notice. Shared by the first post
+ * and the re-fire refresh so the two cannot drift (#411).
+ */
+export function externalRoutedNote(severity: string | null | undefined): string {
+  return `Routed external: not paging on-call. ${partnerOpensAs(severity)}`;
+}
+
 export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void> {
   const channel = env.ONCALL_FALLBACK_CHANNEL;
   if (!channel) return; // nowhere to post; no-op (never errors).
@@ -304,7 +312,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${slackAlertDescription(alert.body)}\n_Routed external: not paging on-call. ${partnerOpensAs(alert.severity)}_`,
+        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${slackAlertDescription(alert.body)}\n_${externalRoutedNote(alert.severity)}_`,
       },
     },
     {
@@ -500,6 +508,9 @@ export async function refreshAlertMessages(
   const description = slackAlertDescription(alert.body);
   if (description) lines.push(description);
   const notes: string[] = [];
+  // Until someone acks or promotes it, an external notice keeps saying nobody
+  // was paged, even after a re-fire (#411).
+  if (external && !ack && !inc) notes.push(externalRoutedNote(alert.severity));
   if (alert.refire_count && alert.refire_count > 0 && alert.last_fired_at) {
     const times = alert.refire_count === 1 ? "once" : `${alert.refire_count} times`;
     notes.push(`Fired again ${times}, last at ${slackTime(alert.last_fired_at)}.`);
