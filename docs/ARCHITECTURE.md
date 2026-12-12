@@ -6,7 +6,10 @@ Modeled loosely on incident.io, but deliberately narrow: we do **not** build our
 own status-page product (we mirror to statuspage.io), and we ship only the
 integrations we need, starting with the essentials.
 
-**Status:** architecture decided (2026-09-02). Not yet implemented.
+**Status:** built and running on the test environment (decided 2026-09-02). Since the
+2026-12 consolidation, incident writes go through `src/incidents/store.ts` and web
+routes through `src/http/router.ts`; see `docs/architecture-reviews/` for the
+weekly reviews.
 
 ---
 
@@ -40,10 +43,10 @@ more vendors, weaker guarantees).
 | Inbound webhooks (Slack / Statuspage / Recall) | **Worker** (HTTP) | Verify signature, ack `200` in < 3s, hand off. Public HTTPS endpoint, no socket to hold. |
 | Per-incident state + logic | **Durable Object** (one per incident) | Single-threaded actor ⇒ serialized writes; holds incident state; owns the timers. Hibernates when idle. |
 | "Every 15 min" progress update | **DO Alarms** | Per-incident timer, survives restarts, at-least-once, fires unattended. |
-| Retry-heavy multi-step flows | **Workflows** | Durable steps w/ built-in retry + sleep. Recall `507`×10, Statuspage `429` backoff, incident close-out. |
+| Retry-heavy multi-step flows | **Workflows** (not in use; future) | Durable steps w/ built-in retry + sleep. Not bound in `wrangler.jsonc`: retry and backoff (Statuspage `429`, reminders, close-out) live in DO alarms and the 1-minute cron instead. |
 | Incident data / audit log / internal status | **D1** (SQLite) | Incidents, updates, components, transcripts, event log. |
-| Agentic summarization | **OpenAI** via `fetch` | Called from DO/Workflow to derive updates from Slack context. |
-| Transcript-event buffering | **Queues** (optional) | Absorb Recall real-time bursts, feed the DO. |
+| Agentic summarization | **OpenAI** via `fetch` | Called from the DO or Worker to derive updates from Slack context. |
+| Transcript-event buffering | **Queues** (not in use; future) | Absorb Recall real-time bursts, feed the DO. Not bound in `wrangler.jsonc`. |
 | Dashboard auth | **Sign in with Slack (OIDC)** | See §7. |
 
 **Mental model: one Durable Object *is* one incident.** The front Worker routes
@@ -336,7 +339,9 @@ policy durations; elapsed ages and stored timestamps remain real wall-clock time
 ## 11. Decided vs open
 
 **Decided (2026-09-02):**
-- Platform: Cloudflare-native (Workers, DO + Alarms, Workflows, D1, Queues).
+- Platform: Cloudflare-native (Workers, DO + Alarms, D1, cron triggers). Workflows and
+  Queues were planned but are not in use: retry and backoff live in DO alarms and the
+  1-minute cron.
 - Single Slack workspace per installation.
 - Slack HTTP Events API in (HMAC/Web Crypto), Web API out, `cloudflared` tunnel for local dev.
 - One Durable Object per incident, owns the 15-min alarm.
