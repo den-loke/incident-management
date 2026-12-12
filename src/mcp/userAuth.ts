@@ -263,6 +263,8 @@ export async function verifyAssertion(
   if (claims.client_id !== expect.clientId) return { ok: false, reason: "assertion client_id does not match the request" };
   if (typeof claims.sub !== "string" || !claims.sub) return { ok: false, reason: "assertion has no sub" };
   if (typeof claims.exp !== "number" || claims.exp + SKEW_S <= expect.nowS) return { ok: false, reason: "assertion has expired" };
+  // Assertions are short-lived; one valid for more than a day is refused.
+  if (claims.exp > expect.nowS + 86_400) return { ok: false, reason: "assertion expiry is too far ahead" };
   if (typeof claims.iat !== "number" || claims.iat - SKEW_S > expect.nowS) return { ok: false, reason: "assertion is issued in the future" };
   if (typeof claims.jti !== "string" || !claims.jti) return { ok: false, reason: "assertion has no jti" };
   if (claims.resource !== undefined && (typeof claims.resource !== "string" || !sameResource(claims.resource, expect.resource))) {
@@ -332,8 +334,10 @@ export async function handleTokenRequest(
   if (!cfg) return refuse("invalid_grant", "per-user sign-in is not enabled on this server");
   const type = request.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("application/x-www-form-urlencoded")) return refuse("invalid_request", "use application/x-www-form-urlencoded");
+  const maxBody = MAX_ASSERTION_CHARS + 2048;
+  if (Number(request.headers.get("content-length") ?? 0) > maxBody) return refuse("invalid_request", "request is too large");
   const raw = await request.text();
-  if (raw.length > MAX_ASSERTION_CHARS + 2048) return refuse("invalid_request", "request is too large");
+  if (raw.length > maxBody) return refuse("invalid_request", "request is too large");
   const form = new URLSearchParams(raw);
 
   if (form.get("grant_type") !== JWT_BEARER_GRANT) return refuse("unsupported_grant_type", `grant_type must be ${JWT_BEARER_GRANT}`);
@@ -395,12 +399,17 @@ export async function handleTokenRequest(
   });
 }
 
-/** Resolve an access token issued above to the person it was issued for, while it is unexpired. */
+/**
+ * Resolve an access token issued above to the person it was issued for, while
+ * it is unexpired AND per-user sign-in is still on with the same pinned issuer:
+ * unsetting either setting, or changing the issuer, cuts off tokens already issued.
+ */
 export async function authenticateUserToken(env: Env, token: string): Promise<{ slackUserId: string; sub: string } | null> {
-  if (!token.startsWith("imcpu_")) return null;
+  const cfg = emaConfig(env);
+  if (!cfg || !token.startsWith("imcpu_")) return null;
   const row = await new D1Db(env.DB).get<{ slack_user_id: string; sub: string }>(
-    "SELECT slack_user_id, sub FROM mcp_user_tokens WHERE token_hash = ? AND expires_at > ?",
-    [await sha256Hex(token), new Date().toISOString()],
+    "SELECT slack_user_id, sub FROM mcp_user_tokens WHERE token_hash = ? AND issuer = ? AND expires_at > ?",
+    [await sha256Hex(token), cfg.issuer, new Date().toISOString()],
   );
   return row ? { slackUserId: row.slack_user_id, sub: row.sub } : null;
 }

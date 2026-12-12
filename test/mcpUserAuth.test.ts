@@ -4,6 +4,7 @@ import {
   __setEmaFetch,
   __setEmailLookup,
   emailInDomain,
+  authenticateUserToken,
   emaConfig,
   handleTokenRequest,
   sameResource,
@@ -279,6 +280,25 @@ describe("per-user MCP sign-in through Claude (#382)", () => {
     expect((await mcp(agent.token, { jsonrpc: "2.0", id: 1, method: "ping" })).status).toBe(200);
   });
 
+  it("switching sign-in off, or changing the issuer, cuts off tokens already issued", async () => {
+    const { access_token } = await (await exchange(await sign(claims()))).json<any>();
+    expect(await authenticateUserToken(env as any, access_token)).toMatchObject({ slackUserId: PERSON });
+    expect(await authenticateUserToken({ ...env, MCP_ALLOWED_EMAIL_DOMAIN: "" } as any, access_token)).toBeNull();
+    expect(await authenticateUserToken({ ...env, MCP_EMA_ISSUER: "" } as any, access_token)).toBeNull();
+    expect(await authenticateUserToken({ ...env, MCP_EMA_ISSUER: "https://identity.anthropic.com/issuers/rotated" } as any, access_token)).toBeNull();
+  });
+
+  it("refuses an assertion valid for more than a day, and an oversized request before reading it", async () => {
+    const far = await exchange(await sign(claims({ exp: Math.floor(Date.now() / 1000) + 3 * 86_400 })));
+    expect((await far.json<any>()).error_description).toBe("assertion expiry is too far ahead");
+    const big = await SELF.fetch(`${ORIGIN}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "content-length": "999999" },
+      body: "x".repeat(20_000),
+    });
+    expect((await big.json<any>()).error_description).toBe("request is too large");
+  });
+
   it("is off, with nothing published, when the issuer or domain isn't configured", async () => {
     const off = { ...env, MCP_ALLOWED_EMAIL_DOMAIN: "" } as any;
     expect(emaConfig(off)).toBeNull();
@@ -299,10 +319,11 @@ describe("per-user MCP sign-in through Claude (#382)", () => {
     expect(sameResource("https://x.example/mcp2", "https://x.example/mcp")).toBe(false);
   });
 
-  it("an agent named like a person's mention can't pass as that person", () => {
+  it("an agent named like a person's mention can't pass as that person, in Slack or on the timeline", () => {
     const spoof = "<@U0EMATEST1> (via Claude)";
     expect(changeByLabel(spoof)).not.toContain("<@U0EMATEST1>");
     expect(changeByLabel(spoof)).toContain("(agent)");
+    expect(changeByPlainLabel(spoof)).toBe("@U0EMATEST1 (via Claude) (agent)");
     expect(changeByPlainLabel({ slackUserId: "U0EMATEST1" })).toBe("<@U0EMATEST1> (via Claude)");
     expect(changeByLabel({ slackUserId: "<!channel>" })).toBe("someone (via Claude)");
   });
