@@ -18,8 +18,6 @@ import { recordAudit } from "../audit/log";
 import { resolveNames } from "../slack/directory";
 import { escapeMrkdwn } from "../slack/escape";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import {
   STATUS_LABEL,
   boardUrl,
@@ -34,15 +32,13 @@ import {
   validateRequest,
   type RequestStatus,
 } from "./service";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRequestsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("requests", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("requests", env);
 }
 
 function json(body: unknown, status = 200): Response {

@@ -15,18 +15,19 @@ import { smartModel } from "../ai/models";
 import { FakeSummarizer } from "../clients/fakeOpenai";
 import { listIncidentMessages } from "../incidents/messages";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 // Test seam mirroring the DO's: tests register a fake summarizer here so the
 // service never calls OpenAI. Bypass mode also uses a fake.
-let summarizerOverride: ((env: Env) => Summarizer) | undefined;
 export function __setPostmortemSummarizer(f: ((env: Env) => Summarizer) | undefined): void {
-  summarizerOverride = f;
+  setClientOverride("postmortemSummarizer", f);
 }
 
 export function buildPostmortemSummarizer(env: Env): Summarizer {
-  if (summarizerOverride) return summarizerOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSummarizer();
-  return new OpenAiSummarizer(env.OPENAI_API_KEY, smartModel(env));
+  return buildClient<Summarizer>("postmortemSummarizer", env, {
+    fake: () => new FakeSummarizer(),
+    real: () => new OpenAiSummarizer(env.OPENAI_API_KEY, smartModel(env)),
+  });
 }
 
 /**

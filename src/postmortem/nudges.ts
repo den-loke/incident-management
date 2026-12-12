@@ -7,20 +7,16 @@ import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { auditSystem } from "../audit/log";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 export const NUDGE_GAP_MS = 3 * 24 * 60 * 60 * 1000;
 export const MAX_NUDGES = 3;
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setNudgeSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("postmortemNudges", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("postmortemNudges", env);
 }
 
 interface Row {
