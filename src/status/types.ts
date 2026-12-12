@@ -21,19 +21,29 @@ export function isIncidentStatus(v: unknown): v is IncidentStatus {
   return typeof v === "string" && (INCIDENT_STATUSES as readonly string[]).includes(v);
 }
 
-// Fixed severity scale (single-tenant — not configurable). Orthogonal to status.
-export const INCIDENT_SEVERITIES = ["sev1", "sev2", "sev3"] as const;
+// Stored severity ranks (worst first). A workspace shows them through one of a
+// few preset schemes (#381, src/status/severityScheme.ts): SEV1–3 (default),
+// P0–P3 or P1–P4. sev4 is the lowest tier of the P schemes; it behaves like
+// sev3 (minor) and reads as SEV3 in the SEV scheme.
+export const INCIDENT_SEVERITIES = ["sev1", "sev2", "sev3", "sev4"] as const;
 export type IncidentSeverity = (typeof INCIDENT_SEVERITIES)[number];
+/**
+ * Display label per stored rank, for the workspace's scheme. Defaults to the
+ * SEV1–3 scheme; configureSeverityScheme() rewrites the values in place at
+ * the Worker's entry points, so every caller indexing it shows the right scale.
+ */
 export const SEVERITY_LABEL: Record<IncidentSeverity, string> = {
   sev1: "SEV1 · Major",
   sev2: "SEV2 · Partial",
   sev3: "SEV3 · Minor",
+  sev4: "SEV3 · Minor",
 };
 /** Rank for comparisons (higher = worse). */
 export const SEVERITY_RANK: Record<IncidentSeverity, number> = {
   sev1: 3,
   sev2: 2,
   sev3: 1,
+  sev4: 0,
 };
 
 /** Type guard: is this an incident severity string? */

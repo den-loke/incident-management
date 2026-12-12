@@ -4,6 +4,7 @@
 // items). Builds on the reporting metrics; this adds the breakdowns + trend a
 // dashboard shows. See ROADMAP.md → "Insights = dashboards". Pure over the Db port.
 
+import { selectableSeverities, severityScheme } from "../status/severityScheme";
 import type { Db } from "../status/sink";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 
@@ -26,7 +27,7 @@ export interface Insights {
   from: string;
   to: string;
   total_opened: number;
-  by_severity: Bucket[]; // sev1, sev2, sev3 (fixed order)
+  by_severity: Bucket[]; // sev1..sev4 (fixed order, worst first)
   by_routing_path: Bucket[]; // internal, external
   by_month: MonthPoint[]; // chronological, opened+resolved per month in window
   open_action_items: number;
@@ -43,7 +44,6 @@ interface IncidentRow {
   identified_at: string | null;
 }
 
-const SEVERITIES: IncidentSeverity[] = ["sev1", "sev2", "sev3"];
 const PATHS: RoutingPath[] = ["internal", "external", "support"];
 
 function secondsBetween(a: string, b: string): number {
@@ -133,7 +133,11 @@ export async function buildInsights(db: Db, from: string, to: string): Promise<I
     from,
     to,
     total_opened: opened.length,
-    by_severity: bucketBy(opened, SEVERITIES, (r) => r.severity),
+    // One bucket per tier the scheme shows (#381). The SEV scheme has no
+    // fourth tier, so a stored sev4 counts as SEV3 there.
+    by_severity: bucketBy(opened, [...selectableSeverities()], (r) =>
+      severityScheme() === "sev" && r.severity === "sev4" ? "sev3" : r.severity,
+    ),
     by_routing_path: bucketBy(opened, PATHS, (r) => r.routing_path),
     by_month,
     open_action_items: backlogRow?.n ?? 0,

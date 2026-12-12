@@ -185,7 +185,7 @@ describe("MCP live-response tools", () => {
     const up = await call("set_severity", { incident_id: minor.incident_id, severity: "sev2" });
     expect(up.isError).toBe(false);
     expect(JSON.parse(up.content[0].text)).toEqual({
-      incident_id: minor.incident_id, severity: "sev2", routing_path: "support",
+      incident_id: minor.incident_id, severity: "sev2", severity_label: "SEV2 · Partial", routing_path: "support",
       response: "full", response_label: "Full response · Minor", response_changed: true,
     });
     const again = await call("set_severity", { incident_id: minor.incident_id, severity: "sev1" });
@@ -219,7 +219,7 @@ describe("MCP live-response tools", () => {
       const down = await call("set_severity", { incident_id, severity: "sev3" });
       expect(down.isError).toBe(false);
       expect(JSON.parse(down.content[0].text)).toEqual({
-        incident_id, severity: "sev3", routing_path: "internal",
+        incident_id, severity: "sev3", severity_label: "SEV3 · Minor", routing_path: "internal",
         response: "full", response_label: "Full response", response_changed: false,
       });
       const got = await call("get_incident", { incident_id });

@@ -10,6 +10,7 @@
 // commands, and the web UI all drive one path. One fixed button set — not a
 // configurable action builder.
 
+import { pickerLabel, selectableSeverities } from "../status/severityScheme";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -21,7 +22,6 @@ import { requestResolve } from "./jointResolve";
 import { setSeverity } from "./severity";
 import {
   INCIDENT_SEVERITIES,
-  SEVERITY_LABEL,
   type IncidentSeverity,
   type IncidentStatus,
 } from "../status/types";
@@ -201,8 +201,9 @@ export function severityModalView(incidentId: string): unknown {
       element: {
         type: "static_select",
         action_id: SEV_SELECT_ACTION,
-        options: INCIDENT_SEVERITIES.map((s) => ({
-          text: { type: "plain_text", text: SEVERITY_LABEL[s] },
+        // The scheme's tiers, each marked Engineering or Support (#381).
+        options: selectableSeverities().map((s) => ({
+          text: { type: "plain_text", text: pickerLabel(s) },
           value: s,
         })),
       },

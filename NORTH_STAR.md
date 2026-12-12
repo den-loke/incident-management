@@ -57,7 +57,7 @@ durability beat features.
   registered, Slack app wired, Events URL verified, channel creation confirmed.
 - **Shipped to main**: Slack incident engine, OIDC + React/ShadCN web UI, web
   incident management, post-mortems, reporting, claimable roles, joint-resolve,
-  Jira export, severity (SEV1/2/3), Slack↔web deep links, reaction accept/reject,
+  Jira export, severity (SEV1/2/3 by default, or P0–P3 / P1–P4 via one deploy variable), Slack↔web deep links, reaction accept/reject,
   sequential INC-<n> ids, Slack App Home tab + stakeholder subscriptions,
   `/incident` slash commands, and an **incident-controls panel** (all actions —
   update / status / escalate / severity / request-resolve — as Slack buttons +

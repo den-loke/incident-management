@@ -58,6 +58,7 @@
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
         "DEPLOYMENT_ENV": "test",
+        "SEVERITY_SCHEME": "sev",
         "TIME_SCALE": "60",
         "APP_BASE_URL": "https://incident-management-test.lokeglobal.workers.dev",
         "SLACK_CLIENT_ID": "11966909474212.11974798087254",
@@ -105,6 +106,7 @@
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
         "DEPLOYMENT_ENV": "production",
+        "SEVERITY_SCHEME": "sev",
         "APP_BASE_URL": "https://incident-management.lokeglobal.workers.dev",
         "OPENAI_MODEL_FAST": "gpt-6-luna",
         "OPENAI_MODEL_SMART": "gpt-6.2-sol",

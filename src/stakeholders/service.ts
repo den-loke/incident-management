@@ -12,6 +12,7 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
+import { pickerLabel, selectableSeverities } from "../status/severityScheme";
 import { REGIONS, parseRegions, readRegions, regionsLabel } from "../regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -348,11 +349,12 @@ export function declareModalView(): unknown {
           type: "static_select",
           action_id: DECLARE_SEV_ACTION,
           initial_option: {
-            text: { type: "plain_text", text: SEVERITY_LABEL.sev2 },
+            text: { type: "plain_text", text: pickerLabel("sev2") },
             value: "sev2",
           },
-          options: INCIDENT_SEVERITIES.map((s) => ({
-            text: { type: "plain_text", text: SEVERITY_LABEL[s] },
+          // The scheme's tiers, each marked Engineering or Support (#381).
+          options: selectableSeverities().map((s) => ({
+            text: { type: "plain_text", text: pickerLabel(s) },
             value: s,
           })),
         },

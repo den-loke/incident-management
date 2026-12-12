@@ -22,6 +22,7 @@ import {
   type IncidentSeverity,
   type IncidentStatus,
   type RoutingPath,
+  SEVERITY_TIERS,
 } from "@/types";
 
 const OPEN_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
@@ -134,9 +135,9 @@ export function DeclareIncidentDialog({
         <div className="space-y-1.5">
           <Field label="Severity" hint={sevHint}>
             <Select value={severity} onChange={(e) => setSeverity(e.target.value)}>
-              <option value="sev1">SEV1 · Major</option>
-              <option value="sev2">SEV2 · Partial</option>
-              <option value="sev3">SEV3 · Minor</option>
+              {SEVERITY_TIERS.map((t) => (
+                <option key={t.value} value={t.value}>{`${t.label} · ${t.marker}`}</option>
+              ))}
             </Select>
           </Field>
           <p className="text-xs text-muted-foreground">
@@ -334,9 +335,9 @@ export function IncidentActions({
           disabled={busy}
           onChange={(e) => changeSeverity(e.target.value)}
         >
-          <option value="sev1">SEV1 · Major</option>
-          <option value="sev2">SEV2 · Partial</option>
-          <option value="sev3">SEV3 · Minor</option>
+          {SEVERITY_TIERS.map((t) => (
+            <option key={t.value} value={t.value}>{`${t.label} · ${t.marker}`}</option>
+          ))}
         </Select>
         {routingPath ? (
           <Select
