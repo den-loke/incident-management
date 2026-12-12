@@ -4,6 +4,7 @@ import {
   BellRing,
   Bot,
   Compass,
+  Gauge,
   ListChecks,
   ScrollText,
   Siren,
@@ -30,7 +31,8 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-// Simpler than incident.io: no settings pages (our config is hard-coded).
+// Simpler than incident.io: the process is hard-coded; the few optional
+// settings (severity definitions, #383) all work untouched.
 export const NAV: NavItem[] = [
   { path: "/", label: "Status", group: "Respond", icon: Activity },
   { path: "/incidents", label: "Incidents", group: "Respond", icon: Siren },
@@ -40,6 +42,7 @@ export const NAV: NavItem[] = [
   { path: "/insights", label: "Insights", group: "Learn", icon: BarChart3 },
   { path: "/decision-guide", label: "Decision guide", group: "Learn", icon: Compass },
   { path: "/teams", label: "Teams", group: "Set up", icon: Users },
+  { path: "/severity-definitions", label: "Severity definitions", group: "Set up", icon: Gauge },
   { path: "/audit", label: "Audit log", group: "Set up", icon: ScrollText },
   { path: "/mcp-agents", label: "MCP agents", group: "Set up", icon: Bot },
   { path: "/requests", label: "Feature requests", group: "Feedback", icon: Lightbulb },

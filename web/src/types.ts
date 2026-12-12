@@ -33,6 +33,9 @@ export interface SeverityTier {
   label: string;
   marker: "Engineering" | "Support";
   selectable: boolean;
+  /** The team's definition of this tier (#383), once loaded: one line, and the full text. */
+  short?: string;
+  full?: string;
 }
 export interface SeveritySchemeView {
   scheme: "sev" | "p0" | "p1";
@@ -54,6 +57,46 @@ export function applySeverityScheme(view: SeveritySchemeView | null | undefined)
     if (t.value in SEVERITY_LABEL) SEVERITY_LABEL[t.value] = t.code;
   }
   SEVERITY_TIERS.splice(0, SEVERITY_TIERS.length, ...view.tiers.filter((t) => t.selectable));
+}
+
+/** One tier on the severity definitions settings page (#383). */
+export interface SeverityDefinitionTier {
+  value: IncidentSeverity;
+  code: string;
+  label: string;
+  marker: "Engineering" | "Support";
+  short: string;
+  full: string;
+  default_short: string;
+  default_full: string;
+  customized: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+export interface SeverityDefinitionsView {
+  short_max: number;
+  full_max: number;
+  tiers: SeverityDefinitionTier[];
+}
+
+/**
+ * Attach the team's severity definitions (#383) to SEVERITY_TIERS in place, so
+ * every picker can show them. Called at startup and after an edit.
+ */
+export function applySeverityDefinitions(view: SeverityDefinitionsView | null | undefined): void {
+  if (!view || !Array.isArray(view.tiers)) return;
+  for (const d of view.tiers) {
+    const t = SEVERITY_TIERS.find((x) => x.value === d.value);
+    if (t) {
+      t.short = d.short;
+      t.full = d.full;
+    }
+  }
+}
+
+/** The full definition of a tier, if loaded (#383). */
+export function severityDefinition(sev: string): string | undefined {
+  return SEVERITY_TIERS.find((t) => t.value === sev)?.full;
 }
 
 export type RoutingPath = "internal" | "external" | "support";
