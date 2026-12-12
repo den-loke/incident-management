@@ -1,0 +1,312 @@
+/// <reference types="@cloudflare/workers-types" />
+// Incidents for the web app: the status payload, one incident, and every write.
+// Writes reuse the SAME Incident DO command path as Slack (declareIncident /
+// postIncidentUpdate / resolve), so web and Slack never diverge.
+import { isRegionId, parseRegions, setIncidentRegions } from "../../regions";
+import { refreshCardQuietly, setIncidentComponents } from "../../incidentComponents";
+import { loadIncidentView, loadStatus } from "../../ui/statusPage";
+import { agoText, declareIncident, postIncidentUpdate } from "../../incidents/commands";
+import { isBareDrillTag } from "../../incidents/drills";
+import { requestResolve, confirmResolve } from "../../incidents/jointResolve";
+import { setSeverity } from "../../incidents/severity";
+import { createJiraForIncident, linkExistingJira } from "../../incidents/externalLinks";
+import { recordAudit } from "../../audit/log";
+import { isIncidentSeverity, isRoutingPath } from "../../status/types";
+import { resolveNames } from "../../slack/directory";
+import { Body, refuse } from "../validate";
+import {
+  collectUserIds,
+  componentsOf,
+  incidentChannel,
+  incidentExists,
+  isClaimableRole,
+  isIncidentStatus,
+  json,
+  WEB_NAME_MAX,
+  WEB_TEXT_MAX,
+} from "../respond";
+import { authed, type Route } from "../router";
+
+export const incidentRoutes: Route[] = [
+  // --- Status JSON for the SPA. ---
+  authed("GET", "/api/status", async ({ env, session }) => {
+    const data = await loadStatus(env, session);
+    const user_names = await resolveNames(env, collectUserIds(data));
+    return json({ ...data, user_names });
+  }),
+
+  // --- One incident by id, for detail pages of incidents older than the
+  // status payload's recent window (#154). ---
+  authed("GET", /^\/api\/incidents\/([^/]+)$/, async ({ env, params }) => {
+    const incident = await loadIncidentView(env, decodeURIComponent(params[1]));
+    if (!incident) return json({ error: "not_found" }, 404);
+    const user_names = await resolveNames(env, collectUserIds(incident));
+    return json({ incident, user_names });
+  }),
+
+  authed("POST", "/api/incidents", async ({ request, env, session }) => {
+    // Same limits and strictness as the MCP and practice routes (#312): a
+    // bad value is refused, not dropped on the way to a default.
+    const b = await Body.from(request);
+    const name = b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX });
+    // A name that is only a drill tag ("[E2E]") is no name at all (#347).
+    if (!name || isBareDrillTag(name)) refuse("name_required");
+    const note = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    const severity = b.oneOf("severity", isIncidentSeverity, "invalid_severity");
+    const routingPath = b.oneOf("routing_path", isRoutingPath, "invalid_routing_path");
+    const regions = parseRegions(b.list("regions", isRegionId, "invalid_regions"));
+    const components = await componentsOf(env, b);
+    // {drill: true} starts a drill (#317); {page: true} with it also pages the drill on-call.
+    const drill = b.boolean("drill", "invalid_drill") === true;
+    const page = b.boolean("page", "invalid_page") === true;
+    if (page && !drill) refuse("page_needs_drill", { message: "Only a drill can page the drill on-call." });
+    const result = await declareIncident(env, name, note, severity, routingPath, {
+      declaredBy: session.user_id,
+      regions,
+      dedupe: true,
+      drill,
+    });
+    // Same title declared moments ago and still open: say so instead of
+    // opening a second incident (#147). The form stays open, so a different
+    // title declares a separate one.
+    if (result.duplicate) {
+      const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.`;
+      return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
+    }
+    if (components.length > 0) {
+      const { setDeclaredField } = await import("../../incidents/store");
+      await setDeclaredField(env, result.incidentId, "components", JSON.stringify(components));
+      await refreshCardQuietly(env, result.incidentId);
+    }
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.declare",
+      target_type: "incident",
+      target_id: result.incidentId,
+      detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions, components, ...(drill ? { drill: true } : {}) },
+    });
+    if (drill && page) {
+      const { pageDrillOnCall } = await import("../../incidents/drillPage");
+      const paged = await pageDrillOnCall(env, result.incidentId, `web:${session.user_id}`);
+      return json({ ...result, drill_page: paged.result }, 201);
+    }
+    return json(result, 201);
+  }),
+
+  // POST /api/incidents/:id/drill/page — page the drill on-call for a drill (#317).
+  authed("POST", /^\/api\/incidents\/([^/]+)\/drill\/page$/, async ({ env, session, params }) => {
+    const { pageDrillOnCall, drillPageText } = await import("../../incidents/drillPage");
+    const outcome = await pageDrillOnCall(env, decodeURIComponent(params[1]), `web:${session.user_id}`);
+    if (outcome.result === "paged") return json({ ok: true, alert_id: outcome.alertId, target: outcome.target }, 201);
+    if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
+    return json({ error: outcome.result, message: drillPageText(outcome).replace(/^:test_tube: /, "") }, 409);
+  }),
+
+  // PUT /api/incidents/:id/regions {regions: ["au", …]} — [] = all regions.
+  authed("PUT", /^\/api\/incidents\/([^/]+)\/regions$/, async ({ request, env, session, params }) => {
+    const listed = (await Body.from(request)).list("regions", isRegionId, "invalid_regions");
+    if (!listed) refuse("invalid_regions");
+    const id = decodeURIComponent(params[1]);
+    const regions = parseRegions(listed);
+    // Open incidents only, like severity, route and components (#312); the setter refuses a resolved one.
+    const outcome = await setIncidentRegions(env, id, regions, session.user_id);
+    if (outcome === "not_found") return json({ error: "not_found" }, 404);
+    if (outcome === "resolved") return json({ error: "resolved" }, 409);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.regions.set",
+      target_type: "incident",
+      target_id: id,
+      detail: { regions },
+    });
+    return json({ ok: true, regions });
+  }),
+
+  // PUT /api/incidents/:id/components {components: ["cmp_…"]} — [] = none marked (#231). Open incidents only.
+  authed("PUT", /^\/api\/incidents\/([^/]+)\/components$/, async ({ request, env, session, params }) => {
+    const components = await componentsOf(env, await Body.from(request));
+    const id = decodeURIComponent(params[1]);
+    const outcome = await setIncidentComponents(env, id, components);
+    if (outcome === "not_found") return json({ error: "not_found" }, 404);
+    if (outcome === "resolved") return json({ error: "resolved" }, 409);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.components.set",
+      target_type: "incident",
+      target_id: id,
+      detail: { components },
+    });
+    return json({ ok: true, components });
+  }),
+
+  // POST /api/incidents/:id/roles {role} — the signed-in person claims (or takes over) a role,
+  // same as the Slack claim buttons.
+  authed("POST", /^\/api\/incidents\/([^/]+)\/roles$/, async ({ request, env, session, params }) => {
+    const role = (await Body.from(request)).oneOf("role", isClaimableRole, "invalid_role") ?? refuse("invalid_role");
+    const id = decodeURIComponent(params[1]);
+    const chan = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ?").bind(id).first<{ channel: string }>();
+    const exists = await env.DB.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").bind(id).first();
+    if (!exists) return json({ error: "not_found" }, 404);
+    const { claimRole } = await import("../../roles/service");
+    const outcome = await claimRole(env, id, chan?.channel ?? "", role, session.user_id);
+    if (outcome.kind === "resolved") return json({ error: "resolved" }, 409);
+    if (outcome.kind === "not_applicable") return json({ error: "not_applicable" }, 400);
+    if (outcome.kind !== "unchanged") {
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.role.claim",
+        target_type: "incident",
+        target_id: id,
+        detail: { role, outcome: outcome.kind },
+      });
+    }
+    return json({ ok: true, outcome: outcome.kind });
+  }),
+
+  // PUT /api/incidents/:id/routing {routing_path} — switch route (#202).
+  authed("PUT", /^\/api\/incidents\/([^/]+)\/routing$/, async ({ request, env, session, params }) => {
+    const routingPath = (await Body.from(request)).oneOf("routing_path", isRoutingPath, "invalid_routing_path") ?? refuse("invalid_routing_path");
+    const id = decodeURIComponent(params[1]);
+    const { setRoutingPath } = await import("../../incidents/routing");
+    const outcome = await setRoutingPath(env, id, routingPath, `web:${session.user_id}`);
+    if (outcome === "not_found") return json({ error: "not_found" }, 404);
+    if (outcome === "resolved") return json({ error: "resolved" }, 409);
+    if (outcome === "full_required") {
+      const { FULL_RESPONSE_REQUIRED } = await import("../../status/types");
+      return json({ error: "full_response_required", message: FULL_RESPONSE_REQUIRED }, 409);
+    }
+    if (outcome === "changed") {
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.route.set",
+        target_type: "incident",
+        target_id: id,
+        detail: { routing_path: routingPath },
+      });
+    }
+    return json({ ok: true, routing_path: routingPath });
+  }),
+
+  authed("PUT", /^\/api\/incidents\/([^/]+)\/severity$/, async ({ request, env, session, params }) => {
+    const severity = (await Body.from(request)).oneOf("severity", isIncidentSeverity, "invalid_severity") ?? refuse("invalid_severity");
+    const outcome = await setSeverity(env, decodeURIComponent(params[1]), severity, session.user_id);
+    if (outcome === "resolved") return json({ error: "resolved" }, 409);
+    if (outcome === "changed") {
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.severity.set",
+        target_type: "incident",
+        target_id: decodeURIComponent(params[1]),
+        detail: { severity },
+      });
+    }
+    return outcome === "not_found" ? json({ error: "not_found" }, 404) : json({ ok: true });
+  }),
+
+  authed("POST", /^\/api\/incidents\/([^/]+)\/updates$/, async ({ request, env, session, params }) => {
+    const b = await Body.from(request);
+    const text = b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX });
+    if (!text) refuse("body_required");
+    // An unknown status is refused, not posted as a plain update (#312).
+    const status = b.oneOf("status", isIncidentStatus, "invalid_status");
+    // Resolving is a two-person sign-off (invariant 5): an update can't do it.
+    if (status === "resolved") {
+      return json({ error: "use_resolve_request", message: "Request resolve instead; a different person confirms it." }, 400);
+    }
+    if (!(await incidentExists(env, decodeURIComponent(params[1])))) {
+      return json({ error: "not_found" }, 404);
+    }
+    // Name the signed-in person, exactly as the Slack paths do (#311):
+    // "<@U>: text" for a plain update, "... by <@U>: text" for a status change.
+    const by = `<@${session.user_id}>`;
+    const posted = status
+      ? await postIncidentUpdate(env, decodeURIComponent(params[1]), text, status, { by })
+      : await postIncidentUpdate(env, decodeURIComponent(params[1]), `${by}: ${text}`);
+    if (!posted) {
+      return json({ error: "resolved" }, 409);
+    }
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.update.post",
+      target_type: "incident",
+      target_id: decodeURIComponent(params[1]),
+      detail: { status: status ?? null },
+    });
+    return json({ ok: true });
+  }),
+
+  authed("POST", /^\/api\/incidents\/([^/]+)\/resolve$/, async ({ request, env, session, params }) => {
+    const note = (await Body.from(request)).string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    const incidentId = decodeURIComponent(params[1]);
+    if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
+    // Joint sign-off: this REQUESTS resolution; a different person confirms.
+    const channel = await incidentChannel(env, incidentId);
+    const req = await requestResolve(
+      env,
+      incidentId,
+      channel ?? "",
+      `web:${session.user_id}`,
+      note,
+    );
+    if (!req) return json({ error: "resolved" }, 409);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.resolve.request",
+      target_type: "incident",
+      target_id: incidentId,
+    });
+    return json(req);
+  }),
+
+  authed("POST", /^\/api\/incidents\/([^/]+)\/resolve\/confirm$/, async ({ env, session, params }) => {
+    const outcome = await confirmResolve(
+      env,
+      decodeURIComponent(params[1]),
+      `web:${session.user_id}`,
+    );
+    if (!outcome.ok) {
+      const status = outcome.reason === "same_person" ? 409 : 404;
+      return json({ error: outcome.reason }, status);
+    }
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.resolve.confirm",
+      target_type: "incident",
+      target_id: decodeURIComponent(params[1]),
+    });
+    return json({ ok: true });
+  }),
+
+  // --- Jira: create-from-incident + link-existing. ---
+  authed("POST", /^\/api\/incidents\/([^/]+)\/jira$/, async ({ env, session, params }) => {
+    const incidentId = decodeURIComponent(params[1]);
+    const outcome = await createJiraForIncident(env, incidentId, `web:${session.user_id}`);
+    if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
+    if (outcome.result === "unconfigured") return json({ error: "jira_unconfigured" }, 409);
+    if (outcome.result === "drill") return json({ error: "drill", message: "Drills never create Jira issues." }, 409);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.jira.create",
+      target_type: "incident",
+      target_id: incidentId,
+      detail: { key: outcome.link.external_key },
+    });
+    return json(outcome.link, 201);
+  }),
+
+  authed("POST", /^\/api\/incidents\/([^/]+)\/jira\/link$/, async ({ request, env, session, params }) => {
+    const incidentId = decodeURIComponent(params[1]);
+    const key = (await Body.from(request)).string("key", "invalid_key") ?? "";
+    const outcome = await linkExistingJira(env, incidentId, key, `web:${session.user_id}`);
+    if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
+    if (outcome.result === "invalid_key") return json({ error: "invalid_key" }, 400);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "incident.jira.link",
+      target_type: "incident",
+      target_id: incidentId,
+      detail: { key: outcome.link.external_key },
+    });
+    return json(outcome.link, 201);
+  }),
+];
