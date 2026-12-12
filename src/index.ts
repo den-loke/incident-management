@@ -546,7 +546,8 @@ export default {
           const res = await dispatchMcp(env, req, agent.agent_name, agent.id);
           if (res) out.push(res);
         }
-        return json(out);
+        // A batch of only notifications gets no reply at all, like a single one (#400).
+        return out.length ? json(out) : new Response(null, { status: 202 });
       }
       const res = await dispatchMcp(env, payload, agent.agent_name, agent.id);
       return res ? json(res) : new Response(null, { status: 202 });

@@ -493,7 +493,14 @@ export async function dispatchMcp(env: Env, input: unknown, agentName: string, t
     const id = typeof req.id === "string" || typeof req.id === "number" ? req.id : null;
     return rpcError(id, -32600, "invalid request: method is required");
   }
+  // A request with no id is a notification: it still runs (a tools/call
+  // notification still posts its update) but never gets a reply (#327, #400).
   const isNotification = req.id === undefined || req.id === null;
+  const reply = await answerMcp(env, req, agentName, tokenId);
+  return isNotification ? null : reply;
+}
+
+async function answerMcp(env: Env, req: JsonRpcRequest, agentName: string, tokenId: string | null): Promise<object | null> {
   switch (req.method) {
     case "initialize":
       return rpcResult(req.id, {
@@ -531,7 +538,6 @@ export async function dispatchMcp(env: Env, input: unknown, agentName: string, t
       }
     }
     default:
-      if (isNotification) return null;
       return rpcError(req.id, -32601, `method not found: ${req.method}`);
   }
 }
