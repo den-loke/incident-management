@@ -11,7 +11,7 @@
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
 import { definitionsForAgents } from "../status/severityDefinitions";
-import { REGIONS, isRegionId, parseRegions, regionsLabel, type RegionId } from "../regions";
+import { REGIONS, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
@@ -20,7 +20,8 @@ import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
-import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
+import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
+import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";
 import { recordAudit, type AuditEntry } from "../audit/log";
 import { agentLabel, changeByLabel, neutralizeBroadcasts, type ChangeBy } from "../slack/escape";
@@ -358,7 +359,8 @@ export const MCP_TOOLS: ToolDef[] = [
       const before = await new D1Db(env.DB).get<{ severity: IncidentSeverity | null; routing_path: RoutingPath | null }>(
         "SELECT severity, routing_path FROM incidents WHERE id = ?", [id],
       );
-      const outcome = await setSeverityIfOpen(env, id, severity, callerBy(caller));
+      // Same setter as web and Slack (#417): a guarded write that refuses a resolved incident.
+      const outcome = await setSeverity(env, id, severity, undefined, { agent: callerBy(caller) });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordMcpAudit(env, caller, {
@@ -399,7 +401,7 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, caller) => {
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
-      const outcome = await setRegionsIfOpen(env, id, regions, callerBy(caller));
+      const outcome = await setIncidentRegions(env, id, regions, undefined, { agent: callerBy(caller) });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
       await recordMcpAudit(env, caller, {

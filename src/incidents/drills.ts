@@ -9,6 +9,7 @@
 // (test env only, via the practice API).
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
+import { deleteDrillStatement, keepDrillUntil, markIncidentDrill } from "./store";
 import type { SlackClient } from "../clients/slack";
 
 const DRILL_PREFIX = /^\s*\[(e2e|drill|test)\]/i;
@@ -74,7 +75,7 @@ export const DRILL_BANNER =
 
 /** Flag an incident as a drill. Idempotent. */
 export async function markDrill(env: Env, incidentId: string): Promise<void> {
-  await new D1Db(env.DB).run("UPDATE incidents SET is_drill = 1 WHERE id = ?", [incidentId]);
+  await markIncidentDrill(env, incidentId);
 }
 
 export interface KeepResult {
@@ -95,9 +96,7 @@ export async function keepDrills(env: Env, ids: string[], days = 7): Promise<Kee
     if (!row) result.unknown_ids.push(id);
     else if (row.is_drill !== 1) result.non_drill_ids.push(id);
     else {
-      const updated = await env.DB.prepare("UPDATE incidents SET keep_until = ? WHERE id = ? AND is_drill = 1")
-        .bind(keep_until, id).run();
-      result.kept += updated.meta.changes;
+      result.kept += await keepDrillUntil(env, id, keep_until);
     }
   }
   return result;
@@ -162,7 +161,7 @@ export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string
       // row and history; only the link to the drill goes, or the FK blocks the delete.
       env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL, attached_by = NULL WHERE incident_id = ?").bind(id),
       ...CHILD_TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE incident_id = ?`).bind(id)),
-      env.DB.prepare("DELETE FROM incidents WHERE id = ? AND is_drill = 1").bind(id),
+      deleteDrillStatement(env, id),
     ];
     await env.DB.batch(stmts);
     result.incidents++;

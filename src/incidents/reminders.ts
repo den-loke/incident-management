@@ -15,6 +15,7 @@ import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
+import { claimSoakPrompt, recordReminder, recordSoakPromptTs, releaseSoakPrompt, resetReminderCount } from "./store";
 import type { SlackClient } from "../clients/slack";
 import { WebApiSlackClient } from "../clients/slack";
 import { FakeSlackClient } from "../clients/fakeSlack";
@@ -161,21 +162,14 @@ export async function sweepStakeholderReminders(
         const who = inc.lead ? `<@${inc.lead}>` : "<!channel>";
         try {
           // Claim the prompt first, so two overlapping sweeps post it once.
-          const claim = await env.DB.prepare(
-            "UPDATE incidents SET soak_prompted_at = ?, last_reminded_at = ?, reminder_count = 0 WHERE id = ? AND soak_prompted_at IS NULL AND monitoring_until = ? AND status = 'monitoring'",
-          )
-            .bind(nowIso, nowIso, inc.id, inc.monitoring_until)
-            .run();
-          if (!claim.meta?.changes) continue;
+          if (!(await claimSoakPrompt(env, inc.id, nowIso, inc.monitoring_until))) continue;
           try {
             const ts = await buildSlack(env).postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
             // Kept so whatever settles the question can take the buttons off (#357).
-            await db
-              .run("UPDATE incidents SET soak_prompt_ts = ? WHERE id = ? AND soak_prompted_at = ?", [ts, inc.id, nowIso])
-              .catch(() => {});
+            await recordSoakPromptTs(env, inc.id, ts, nowIso).catch(() => {});
           } catch (err) {
             // Not delivered: release the claim so the next sweep asks again.
-            await db.run("UPDATE incidents SET soak_prompted_at = NULL WHERE id = ? AND soak_prompted_at = ?", [inc.id, nowIso]);
+            await releaseSoakPrompt(env, inc.id, nowIso);
             throw err;
           }
           await auditSystem(env, "reminders", "incident.soak_ended", { type: "incident", id: inc.id });
@@ -202,7 +196,7 @@ export async function sweepStakeholderReminders(
       new Date(inc.last_updated_at).getTime() > new Date(inc.last_reminded_at).getTime()
     ) {
       count = 0;
-      await db.run("UPDATE incidents SET reminder_count = 0 WHERE id = ?", [inc.id]);
+      await resetReminderCount(env, inc.id);
     }
     if (count >= MAX_REMINDERS) continue; // gone quiet on purpose; an update re-arms it
     // Back off: wait threshold * 2^count since the previous reminder.
@@ -240,7 +234,7 @@ export async function sweepStakeholderReminders(
 
     try {
       await buildSlack(env).postMessage(inc.channel, text);
-      await db.run("UPDATE incidents SET last_reminded_at = ?, reminder_count = ? WHERE id = ?", [nowIso, count + 1, inc.id]);
+      await recordReminder(env, inc.id, nowIso, count + 1);
       await auditSystem(env, "reminders", action, { type: "incident", id: inc.id });
       reminded++;
     } catch {

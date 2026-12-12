@@ -6,7 +6,8 @@ import {
 } from "../src/incident";
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { declareIncident } from "../src/incidents/commands";
-import { setSeverity, swapSeverity } from "../src/incidents/severity";
+import { setSeverity } from "../src/incidents/severity";
+import { swapSeverity } from "../src/incidents/store";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
