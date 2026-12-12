@@ -45,6 +45,32 @@ describe("loadStatus batching (#252)", () => {
     await env.DB.prepare("DELETE FROM audit_log WHERE id = 'dc-a'").run();
   });
 
+  it("reports the severity each incident was declared at, not the live one (#447)", async () => {
+    const a = await declareIncident(env as any, "Declared sev2, lowered", undefined, "sev2");
+    const b = await declareIncident(env as any, "Declared with defaults");
+    const c = await declareIncident(env as any, "No declare row");
+    ids.push(a.incidentId, b.incidentId, c.incidentId);
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id IN (?, ?, ?)").bind(a.incidentId, b.incidentId, c.incidentId).run();
+    await env.DB.prepare(
+      "INSERT INTO audit_log (id, actor, action, target_type, target_id, detail) VALUES ('ds-a', 'web:U1', 'incident.declare', 'incident', ?, ?)",
+    ).bind(a.incidentId, JSON.stringify({ severity: "sev2" })).run();
+    await env.DB.prepare(
+      "INSERT INTO audit_log (id, actor, action, target_type, target_id, detail) VALUES ('ds-b', 'slack:U2', 'incident.declare', 'incident', ?, ?)",
+    ).bind(b.incidentId, JSON.stringify({ via: "message" })).run();
+    // Someone lowers A to SEV3 later.
+    await env.DB.prepare("UPDATE incidents SET severity = 'sev3' WHERE id = ?").bind(a.incidentId).run();
+
+    const data = await loadStatus(env as any, { user_id: "U1", team_id: "T1", name: "x", exp: 0 } as any);
+    const va = data.incidents.find((i) => i.id === a.incidentId)!;
+    expect(va.severity).toBe("sev3");
+    expect(va.declared_severity).toBe("sev2");
+    // No severity chosen at declare → the SEV2 default.
+    expect(data.incidents.find((i) => i.id === b.incidentId)!.declared_severity).toBe("sev2");
+    // No declare row → unknown, so the page leaves "as SEVn" out.
+    expect(data.incidents.find((i) => i.id === c.incidentId)!.declared_severity).toBeNull();
+    await env.DB.prepare("DELETE FROM audit_log WHERE id IN ('ds-a', 'ds-b')").run();
+  });
+
   it("keeps each incident's updates, roles and channel to itself", async () => {
     const a = await declareIncident(env as any, "Batch A");
     const b = await declareIncident(env as any, "Batch B");

@@ -527,7 +527,8 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
               </div>
               <p className="text-sm text-muted-foreground">
                 {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
-                {" as "}{incident.severity.toUpperCase()}.
+                {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
+                {incident.declared_severity ? ` as ${incident.declared_severity.toUpperCase()}` : ""}.
                 {items.length === 0 ? " No updates posted yet." : ""}
               </p>
             </li>

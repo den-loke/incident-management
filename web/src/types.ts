@@ -221,6 +221,8 @@ export interface Incident {
   monitoring_until?: string | null;
   /** Who declared it (audit actor), or null for older incidents. */
   declared_by?: string | null;
+  /** Severity at declare time, or null when unknown (older incidents). */
+  declared_severity?: string | null;
   /** Planned maintenance overlapping this incident, or ended in the hour before it. */
   maintenance?: IncidentMaintenance[];
   updates: IncidentUpdate[];
