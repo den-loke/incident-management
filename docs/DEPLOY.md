@@ -53,7 +53,9 @@ Then in Slack:
 1. **New app:** api.slack.com/apps → *Create New App* → *From a manifest* → pick
    the workspace → paste the generated JSON → *Create*.
    **Existing app:** open the app → *App Manifest* → replace the JSON → *Save
-   Changes*. Slack lists any scope changes before you save.
+   Changes*. Slack lists any scope changes before you save. The manifest also sets
+   the app and bot name (`Incidents (<env>)`, or `Incidents` for production); pass
+   `--name` to keep an existing app's name.
 2. **Install** (or **Reinstall**) the app to the workspace (*Install App*). A
    reinstall after a scope change re-mints the `xoxb-` bot token: reset the
    `SLACK_BOT_TOKEN` secret afterwards (step 4).
@@ -90,8 +92,9 @@ What the manifest sets up, and why:
 If you remove one: without `pins:write` the dashboard isn't pinned (it still posts
 and updates); without `usergroups:read` a linked team has an empty roster; without
 `usergroups:write` the Home-tab stakeholder button keeps a local opt-in list;
-without `users:read` the web UI shows raw `U…` ids; without `users:read.email`
-per-user MCP sign-in is refused (bot tokens still work).
+without `users:read` the web UI shows raw `U…` ids. `users:read.email` is
+granted ahead of per-user MCP identity (#382); without it, per-user sign-in will be
+refused once that ships (bot tokens are unaffected).
 
 `test/slackManifest.test.ts` scans `src/` for Slack Web API calls and handled
 events and fails if the manifest is missing a scope or subscription the code
