@@ -31,10 +31,13 @@ export interface Summarizer {
   /**
    * Draft a structured post-mortem from the incident's name + update timeline.
    * The result is a starting point for human editing, never auto-published.
+   * `alreadyCaptured` lists follow-ups the post-mortem already has (kept on
+   * Regenerate, #443); the drafter should not suggest them again.
    */
   draftPostmortem(
     incidentName: string,
     timeline: TimelineEntry[],
+    opts?: { alreadyCaptured?: string[] },
   ): Promise<PostmortemDraftFields>;
 }
 
@@ -98,10 +101,17 @@ export class OpenAiSummarizer implements Summarizer {
   async draftPostmortem(
     incidentName: string,
     timeline: TimelineEntry[],
+    opts: { alreadyCaptured?: string[] } = {},
   ): Promise<PostmortemDraftFields> {
     const rendered = timeline
       .map((t) => `[${t.created_at}] (${t.status}) ${t.body}`)
       .join("\n");
+    // Follow-ups the team already holds (#443): listed so the model doesn't
+    // hand back a reworded copy of each one on every Regenerate.
+    const captured = (opts.alreadyCaptured ?? []).filter((s) => s.trim());
+    const capturedBlock = captured.length
+      ? `\n\nFollow-ups already captured (do NOT repeat or reword these in action_items; only add genuinely new ones):\n${captured.map((c) => `- ${c}`).join("\n")}`
+      : "";
 
     const res = await fetch(OPENAI_API, {
       method: "POST",
@@ -127,7 +137,7 @@ export class OpenAiSummarizer implements Summarizer {
           },
           {
             role: "user",
-            content: `Incident: ${incidentName}\n\nTimeline:\n${rendered}`,
+            content: `Incident: ${incidentName}\n\nTimeline:\n${rendered}${capturedBlock}`,
           },
         ],
       }),

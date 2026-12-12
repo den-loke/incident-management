@@ -37,8 +37,8 @@ export function buildPostmortemSummarizer(env: Env): Summarizer {
  *
  * `keepExisting` is for the automatic draft on resolve (#292): a draft someone
  * already started is kept. Only fields still empty are filled, and generated
- * action items are added after the existing ones unless the same text is
- * already there.
+ * action items are added after the existing ones unless the same text (or a
+ * reworded near-copy of it, #443) is already there.
  *
  * `keepItems` is for the explicit "Regenerate" button (#429): the text fields
  * are rewritten from the timeline, but follow-ups people already have (owner,
@@ -93,12 +93,13 @@ export async function generatePostmortemDraft(
     })),
   ].sort((a, b) => a.created_at.localeCompare(b.created_at));
 
-  const fields = await buildPostmortemSummarizer(env).draftPostmortem(
-    incident.name,
-    timeline,
-  );
-
   const store = new PostmortemStore(db);
+  // Tell the model which follow-ups will survive the merge (#443), so it
+  // suggests new ones instead of a reworded twin of each.
+  const before = opts.keepExisting || opts.keepItems ? await store.get(incidentId) : null;
+  const alreadyCaptured = before ? keptItems(before, { rewriteText: !opts.keepExisting }).map((a) => a.description) : [];
+  const fields = await buildPostmortemSummarizer(env).draftPostmortem(incident.name, timeline, { alreadyCaptured });
+
   const fresh: PostmortemDraft = {
     summary: fields.summary,
     impact: fields.impact,
@@ -166,6 +167,8 @@ function declarerLabel(actor: string): string | null {
  * With `rewriteText` (Regenerate, #429) the text fields come from `fresh`, and
  * only the action items are kept and appended to, minus the earlier model
  * suggestions nobody has touched (#436): those are replaced by the new ones.
+ * A fresh suggestion that is a near-copy of a kept item (same key words,
+ * reworded) is dropped too (#443), so owning a follow-up doesn't earn it a twin.
  */
 export function mergeIntoExisting(
   existing: PostmortemWithItems,
@@ -174,12 +177,15 @@ export function mergeIntoExisting(
 ): PostmortemDraft {
   const keep = (old: string, next: string) => (!opts.rewriteText && old.trim() ? old : next);
   const norm = (s: string) => s.trim().toLowerCase();
-  const kept = opts.rewriteText ? existing.action_items.filter((a) => !untouchedAi(a)) : existing.action_items;
+  const kept = keptItems(existing, opts);
   const have = new Set(kept.map((a) => norm(a.description)));
+  const keptWords = kept.map((a) => keyWords(a.description));
   const added: ActionItemInput[] = [];
   for (const a of fresh.action_items) {
     const text = typeof a === "string" ? a : a.description;
     if (!text.trim() || have.has(norm(text))) continue;
+    const words = keyWords(text);
+    if (keptWords.some((k) => nearCopy(k, words))) continue;
     have.add(norm(text));
     added.push({ description: text, source: "ai" });
   }
@@ -191,6 +197,40 @@ export function mergeIntoExisting(
     // Existing items go by id so they keep owner, due date and progress (#291).
     action_items: [...kept.map((a) => ({ id: a.id, description: a.description })), ...added],
   };
+}
+
+/** The existing follow-ups a merge keeps (all, or on Regenerate all but untouched suggestions). */
+function keptItems(existing: PostmortemWithItems, opts: { rewriteText?: boolean }): ActionItem[] {
+  return opts.rewriteText ? existing.action_items.filter((a) => !untouchedAi(a)) : existing.action_items;
+}
+
+const STOP_WORDS = new Set(
+  "the and for with from into onto any all this that these those its our their are was were has have had been be not but via per out off how what when why who which".split(" "),
+);
+
+/** Content words of a follow-up: lower-cased, no short or filler words, plural "s" trimmed. */
+export function keyWords(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of text.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+    if (w.length < 3 || STOP_WORDS.has(w)) continue;
+    out.add(w.length > 4 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
+  }
+  return out;
+}
+
+/**
+ * Two follow-ups are near-copies when most of their key words are shared
+ * (#443): at least three shared with a Dice coefficient of 0.5 or more, e.g.
+ * "Review cache node logs and metrics to identify the trigger" vs "Inspect the
+ * cache node logs and metrics before the restart"; or, for short items, two
+ * shared at 0.75 or more. Single-word items are never judged.
+ */
+export function nearCopy(a: Set<string>, b: Set<string>): boolean {
+  if (a.size < 2 || b.size < 2) return false;
+  let shared = 0;
+  for (const w of a) if (b.has(w)) shared++;
+  const dice = (2 * shared) / (a.size + b.size);
+  return (shared >= 3 && dice >= 0.5) || (shared >= 2 && dice >= 0.75);
 }
 
 /** A model suggestion nobody has reworded, owned, dated, ticked or exported (#436). */
