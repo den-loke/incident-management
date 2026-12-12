@@ -52,9 +52,10 @@ describe("slackAlertDescription (#408)", () => {
 });
 
 describe("long alert bodies still reach Slack (#408)", () => {
-  afterEach(() => {
+  afterEach(async () => {
     __setNotifierSlackClient(undefined);
     delete (env as any).ONCALL_FALLBACK_CHANNEL;
+    await env.DB.prepare("DELETE FROM oncall_alert_messages WHERE alert_id = ?").bind("alert_longbody_test").run();
   });
 
   it("posts the on-call page for a 5,000-character body", async () => {
