@@ -77,7 +77,7 @@ What the manifest sets up, and why:
 | `chat:write` | `chat.postMessage`, `chat.update`, `chat.postEphemeral` | Every bot message; `views.open`/`views.publish` need no scope |
 | `channels:manage` | `conversations.create`, `.archive`, `.invite`, `.setTopic` | Incident channels, invites, the live status topic |
 | `channels:read` | `conversations.info`, `member_joined_channel` | Reading the current topic, join events |
-| `channels:history` | `conversations.history`, `message.channels` | Catch-up, summaries, chat-driven updates |
+| `channels:history` | `conversations.history`, `message.channels` | AI summaries of the channel; chat-driven updates in incident channels |
 | `app_mentions:read` | `app_mention` | `@app` questions and commands |
 | `reactions:read` / `reactions:write` | `reaction_added` / `reactions.add`, `.remove` | ✅/❌ decisions and alert acks |
 | `pins:write` | `pins.add` | Pinning the incident dashboard |

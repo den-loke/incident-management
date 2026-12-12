@@ -48,13 +48,15 @@ export function stripJsonComments(src: string): string {
     } else if (c === "/" && src[i + 1] === "*") {
       const end = src.indexOf("*/", i + 2);
       i = end === -1 ? src.length : end + 2;
+    } else if (c === "," && /^\s*[}\]]/.test(src.slice(i + 1))) {
+      // A trailing comma is legal in JSONC but not in JSON (only outside strings).
+      i++;
     } else {
       out += c;
       i++;
     }
   }
-  // Trailing commas are legal in JSONC but not in JSON.
-  return out.replace(/,(\s*[}\]])/g, "$1");
+  return out;
 }
 
 /** APP_BASE_URL of a wrangler env, read from wrangler.jsonc. */
