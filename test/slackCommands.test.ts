@@ -202,6 +202,19 @@ describe("channel-scoped commands", () => {
     expect(updates.some((u) => u.body.includes("rolled back the deploy"))).toBe(true);
   });
 
+  it("declare and drill in a resolved incident's channel say it is resolved, not 'already in' (#445)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s resolved");
+    const live = await runCommand({ text: "declare Another thing", user_id: "U_BOB", channel_id: channelId });
+    expect(live.text).toContain(`already in ${incidentId}`);
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    for (const text of ["declare $0 orders again", "drill $0 orders again"]) {
+      const res = await runCommand({ text, user_id: "U_BOB", channel_id: channelId });
+      expect(res.text).toContain(`${incidentId} is resolved`);
+      expect(res.text).toContain("a channel that isn't an incident channel");
+      expect(res.text).not.toContain("already in");
+    }
+  });
+
   it("update stores '&' as typed and still defuses a typed <!channel> (#361)", async () => {
     const { incidentId, channelId } = await declareVia("Checkout 500s");
     const { text } = await runCommand({

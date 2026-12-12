@@ -209,7 +209,7 @@ describe("incident answerer", () => {
       timeline: [],
     };
     const notice =
-      "INC-9 is already resolved, so nothing was changed. If it's broken again, declare a new incident and mention INC-9 in it.";
+      "INC-9 is already resolved, so nothing was changed. If it's broken again, declare a new incident from a channel that isn't an incident channel and mention INC-9 in it.";
     const fb = fallbackAnswer(base);
     expect(fb).toContain(notice);
     expect(fb).not.toContain("Ask me to");

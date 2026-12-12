@@ -196,8 +196,8 @@ async function handleDrill(
     return ephemeral("Paging the drill on-call…");
   }
   if (here) {
-    const { alreadyInIncidentText } = await import("./eventRouter");
-    return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
+    const { alreadyInIncidentReply } = await import("./eventRouter");
+    return ephemeral(`${await alreadyInIncidentReply(env, here)} To page the drill on-call here, use \`/incident drill page\`.`);
   }
   if (!arg || isBareDrillTag(arg)) {
     return ephemeral(
@@ -243,8 +243,8 @@ async function handleDeclare(
   // Already in an incident's channel: don't open another from here (#200).
   const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
   if (here) {
-    const { alreadyInIncidentText } = await import("./eventRouter");
-    return ephemeral(alreadyInIncidentText(here));
+    const { alreadyInIncidentReply } = await import("./eventRouter");
+    return ephemeral(await alreadyInIncidentReply(env, here));
   }
   if (!title) {
     // Open the SHARED declare modal (same one the Home-tab button opens).

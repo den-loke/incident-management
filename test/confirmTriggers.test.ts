@@ -88,6 +88,18 @@ describe("chat never acts on an incident by itself (#200)", () => {
     expect((await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents").first<{ c: number }>())!.c).toBe(1);
   });
 
+  it("declaring from a resolved incident's channel says it is resolved and where to declare (#445)", async () => {
+    const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow resolved" }), env as any);
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(d.incidentId).run();
+    const res = await routeSlackEvent(ev({ type: "app_mention", channel: d.channelId, user: "U_ENG", text: "<@U_BOT> declare $0 orders again" }), env as any);
+    expect(res.action).toBe("ignored");
+    const text = slack.ephemeral.at(-1)?.text ?? "";
+    expect(text).toContain(`${d.incidentId} is resolved`);
+    expect(text).toContain(`mention ${d.incidentId}`);
+    expect(text).not.toContain("already in");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents").first<{ c: number }>())!.c).toBe(1);
+  });
+
   it("in an incident channel, 'resolve' without 'incident' is just chat", async () => {
     const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow 2" }), env as any);
     const res = await routeSlackEvent(ev({ type: "message", channel: d.channelId, user: "U_ENG", text: "resolve might be tricky, the vendor is slow" }), env as any);
