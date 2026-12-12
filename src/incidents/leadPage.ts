@@ -45,7 +45,8 @@ const NEEDS_LEAD = `
  * Cron sweep (1-minute tick). Starts the window for newly qualifying
  * incidents, forgets ones that stopped qualifying before their page, pages the
  * ones whose window has passed, and stops the ladder of a page whose incident
- * has since got an Engineering Lead or been resolved.
+ * no longer needs an Engineering Lead (lead claimed, resolved, severity lowered
+ * or route made internal).
  */
 export async function sweepUnclaimedLeadPages(env: Env, now: Date = new Date()): Promise<{ paged: number }> {
   const db = new D1Db(env.DB);
@@ -58,14 +59,14 @@ export async function sweepUnclaimedLeadPages(env: Env, now: Date = new Date()):
       WHERE paged_at IS NULL
         AND incident_id NOT IN (SELECT i.id FROM incidents i WHERE ${NEEDS_LEAD})`,
   );
-  // A page whose incident now has its Engineering Lead (or is resolved) has
-  // done its job: stop the ladder climbing.
+  // A page whose incident no longer needs an Engineering Lead has done its
+  // job (lead claimed, resolved) or lost its reason (severity lowered to
+  // SEV3/SEV4, route made internal): stop the ladder climbing (#414).
   await db.run(
     `UPDATE oncall_alerts SET status = 'resolved'
       WHERE source = 'lead_unclaimed' AND status = 'firing'
         AND (incident_id IS NULL
-          OR incident_id IN (SELECT id FROM incidents WHERE status = 'resolved')
-          OR incident_id IN (SELECT incident_id FROM incident_roles WHERE role = 'engineering_lead'))`,
+          OR incident_id NOT IN (SELECT i.id FROM incidents i WHERE ${NEEDS_LEAD}))`,
   );
 
   const rows = await db.all<Candidate>(

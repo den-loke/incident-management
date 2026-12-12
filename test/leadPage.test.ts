@@ -144,6 +144,40 @@ describe("page Engineering on-call when a severity-driven Full response has no E
     expect((await alertsFor(id))[0].status).toBe("resolved");
   });
 
+  it("stops the ladder when the severity is lowered to SEV3 after the page (#414)", async () => {
+    const id = await seed("7", { severity: "sev2", route: "external" });
+    await sweepUnclaimedLeadPages(env as any);
+    await backdate(id, 11);
+    await sweepUnclaimedLeadPages(env as any);
+    expect((await alertsFor(id))[0].status).toBe("firing");
+    await env.DB.prepare("UPDATE incidents SET severity = 'sev3' WHERE id = ?").bind(id).run();
+    await sweepUnclaimedLeadPages(env as any);
+    const alerts = await alertsFor(id);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].status).toBe("resolved");
+  });
+
+  it("stops the ladder when the route is made internal after the page (#414)", async () => {
+    const id = await seed("8", { severity: "sev1", route: "support" });
+    await sweepUnclaimedLeadPages(env as any);
+    await backdate(id, 6);
+    await sweepUnclaimedLeadPages(env as any);
+    expect((await alertsFor(id))[0].status).toBe("firing");
+    await env.DB.prepare("UPDATE incidents SET routing_path = 'internal' WHERE id = ?").bind(id).run();
+    await sweepUnclaimedLeadPages(env as any);
+    expect((await alertsFor(id))[0].status).toBe("resolved");
+  });
+
+  it("keeps the ladder going while the incident still needs a lead", async () => {
+    const id = await seed("9", { severity: "sev1", route: "external" });
+    await sweepUnclaimedLeadPages(env as any);
+    await backdate(id, 6);
+    await sweepUnclaimedLeadPages(env as any);
+    await env.DB.prepare("UPDATE incidents SET severity = 'sev2' WHERE id = ?").bind(id).run();
+    await sweepUnclaimedLeadPages(env as any);
+    expect((await alertsFor(id))[0].status).toBe("firing");
+  });
+
   it("a drill's page is flagged as a drill (drill on-call only), and purging the drill clears it", async () => {
     const id = await seed("6", { severity: "sev1", route: "external", drill: true });
     await sweepUnclaimedLeadPages(env as any);
