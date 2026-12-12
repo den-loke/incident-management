@@ -26,6 +26,7 @@ import { regionsLabel, type RegionId } from "./regions";
 import { PostmortemStore } from "../postmortem/store";
 import { neutralizeBroadcasts } from "../slack/escape";
 import { buildClient, setClientOverride } from "../clients/deps";
+import { resolvedNotice } from "./openGuard";
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 
@@ -291,6 +292,54 @@ export function renderContext(ctx: IncidentContext): string {
   ].join("\n");
 }
 
+/**
+ * What the bot may offer to do next. Every change is refused once the incident
+ * is resolved (openGuard.ts), so a resolved incident gets the same "declare a
+ * new one" guidance the slash and web paths give, never a list of refused
+ * actions (#444).
+ */
+function nextSteps(ctx: IncidentContext): string {
+  return ctx.status === "resolved"
+    ? resolvedNotice(ctx.incidentId)
+    : "Ask me to post an update, change status/severity, escalate, summarize, or resolve.";
+}
+
+/** The answerer's system prompt for this incident. */
+export function answerSystemPrompt(ctx: IncidentContext): string {
+  const canDo =
+    ctx.status === "resolved"
+      ? "If the context does not contain the answer, say so briefly. This " +
+        "incident is RESOLVED: it cannot be reopened, updated, re-statused, " +
+        "re-severitied, escalated or resolved again, so never offer any of " +
+        "those. If someone asks to reopen it, says it is happening again, or " +
+        "asks for any change, reply with exactly this guidance: " +
+        `"${resolvedNotice(ctx.incidentId)}" `
+      : "If the context does not contain the answer, say so briefly and " +
+        "suggest what you CAN do (post an update, change status/severity, " +
+        "escalate, summarize, or resolve). ";
+  return (
+    "You are the incident bot for a Slack incident channel. Answer the " +
+    "responder's question about THIS incident, using ONLY the context " +
+    "provided. Be concise (1-3 sentences), factual, and never invent " +
+    "facts that are not in the context. " +
+    canDo +
+    "The context holds the incident's timeline updates only, not other " +
+    "channel messages, so never claim that nothing new has been reported. " +
+    "Refer to people with their Slack mention as given (e.g. <@U123>). " +
+    "When the context holds two incidents, the question was asked in " +
+    "the channel of the one labelled THIS INCIDENT and names the other: " +
+    "answer about both where the question compares or links them, name " +
+    "each by its id, and do not claim they are related unless the " +
+    "context shows it. " +
+    "Questions about action items, follow-ups, their owners or due " +
+    "dates, and about the post-mortem (whether one exists, draft or " +
+    "published) are answered from the post-mortem section only, not " +
+    "from the timeline; list every action item asked about, one per " +
+    "line if there are several, and say when the write-up is a draft. " +
+    "No preamble, no markdown headings."
+  );
+}
+
 export interface IncidentAnswerer {
   /** Answer a natural-language question grounded in the incident context. */
   answer(question: string, ctx: IncidentContext): Promise<string>;
@@ -317,25 +366,7 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
           messages: [
             {
               role: "system",
-              content:
-                "You are the incident bot for a Slack incident channel. Answer the " +
-                "responder's question about THIS incident, using ONLY the context " +
-                "provided. Be concise (1-3 sentences), factual, and never invent " +
-                "facts that are not in the context. If the context does not contain " +
-                "the answer, say so briefly and suggest what you CAN do (post an " +
-                "update, change status/severity, escalate, summarize, or resolve). " +
-                "Refer to people with their Slack mention as given (e.g. <@U123>). " +
-                "When the context holds two incidents, the question was asked in " +
-                "the channel of the one labelled THIS INCIDENT and names the other: " +
-                "answer about both where the question compares or links them, name " +
-                "each by its id, and do not claim they are related unless the " +
-                "context shows it. " +
-                "Questions about action items, follow-ups, their owners or due " +
-                "dates, and about the post-mortem (whether one exists, draft or " +
-                "published) are answered from the post-mortem section only, not " +
-                "from the timeline; list every action item asked about, one per " +
-                "line if there are several, and say when the write-up is a draft. " +
-                "No preamble, no markdown headings.",
+              content: answerSystemPrompt(ctx),
             },
             { role: "user", content: `Context:\n${renderContext(ctx)}\n\nQuestion: ${question}` },
           ],
@@ -374,7 +405,7 @@ export function fallbackAnswer(ctx: IncidentContext): string {
   return (
     `${ctx.incidentId} (${ctx.name}) is *${ctx.status}* at *${ctx.severity}*. ` +
     `${roles}. ${ctx.timeline.length} update(s) so far. ` +
-    `Ask me to post an update, change status/severity, escalate, summarize, or resolve.`
+    nextSteps(ctx)
   );
 }
 
