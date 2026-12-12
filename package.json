@@ -9,6 +9,7 @@
     "dev": "wrangler dev",
     "dev:web": "npm --prefix web run dev",
     "dev:fake-incident": "node scripts/fake-incident.ts",
+    "slack:manifest": "node scripts/slack-manifest.ts",
     "predeploy": "npm run web:build",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",

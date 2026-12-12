@@ -37,47 +37,77 @@ npx wrangler d1 migrations apply incident-management-test --remote
 
 ### 3. Create the Slack app for that workspace
 
-- **Sign in with Slack (OpenID Connect):** add redirect URL
-  `https://incident-management-test.<subdomain>.workers.dev/auth/callback`.
-  Grant the `openid` and `profile` scopes.
-- **Event Subscriptions:** request URL
-  `https://incident-management-test.<subdomain>.workers.dev/slack/events`
-  (the Worker answers the `url_verification` challenge automatically).
-- **Interactivity & Shortcuts:** turn on Interactivity and set the request URL
-  `https://incident-management-test.<subdomain>.workers.dev/slack/interactivity`.
-  This is what delivers role-claim buttons, the joint-resolve Confirm button, the
-  Home-tab stakeholder toggle, AND the declare-modal submission (`view_submission`)
-  — shared by the Home-tab "Declare incident" button and `/incident declare`.
-- **Slash Commands:** create one command `/incident` with request URL
-  `https://incident-management-test.<subdomain>.workers.dev/slack/commands`.
-  A single command carries all subcommands — `declare` (bare opens the shared
-  declare modal (name + severity), or pass a title to declare immediately),
-  `update <text>`, `status <investigating|identified|monitoring> [note]`,
-  `resolve [note]`, and `help`. No extra bot scopes are needed beyond those
-  already granted (`chat:write`, `channels:manage`, `channels:read`,
-  `channels:history`; `channels:manage` also covers `conversations.setTopic`, which
-  keeps the incident channel topic as a live status line); the modal uses `views.open`/`views.publish`, which
-  chat:write covers.
-- Note the **Client ID**, **Client Secret**, **Signing Secret**, **Bot token**
-  (`xoxb-…`), and the workspace **Team ID** (`T…`).
+The app is defined by one manifest, `slack/manifest.template.json`: the display
+name, bot user, Home tab, the `/incident` slash command, interactivity, event
+subscriptions, the Sign in with Slack redirect URL and every scope. Generate the
+filled-in manifest for the environment (it reads `APP_BASE_URL` from
+`wrangler.jsonc`):
+
+```bash
+npm run slack:manifest -- --env test --out slack/manifest.test.json
+# or for any host:  npm run slack:manifest -- --base-url https://<host> --name "Incidents"
+```
+
+Then in Slack:
+
+1. **New app:** api.slack.com/apps → *Create New App* → *From a manifest* → pick
+   the workspace → paste the generated JSON → *Create*.
+   **Existing app:** open the app → *App Manifest* → replace the JSON → *Save
+   Changes*. Slack lists any scope changes before you save.
+2. **Install** (or **Reinstall**) the app to the workspace (*Install App*). A
+   reinstall after a scope change re-mints the `xoxb-` bot token: reset the
+   `SLACK_BOT_TOKEN` secret afterwards (step 4).
+3. **Event Subscriptions** shows the request URL as unverified until the worker is
+   deployed; once it is, click *Retry* (the worker answers the `url_verification`
+   challenge automatically).
+4. Note the **Client ID**, **Client Secret** and **Signing Secret** (*Basic
+   Information*), the **Bot token** (`xoxb-…`, *OAuth & Permissions*) and the
+   workspace **Team ID** (`T…`). They go into `vars` and secrets in step 4, never
+   into the repo. The generated `slack/manifest.<env>.json` files are git-ignored;
+   they hold only URLs, but there's no need to commit them.
+
+What the manifest sets up, and why:
+
+| Piece | Value | Used for |
+| --- | --- | --- |
+| Slash command | `/incident` → `/slack/commands`, mentions escaped | All subcommands: `declare`, `update`, `status`, `resolve`, `escalate` (needs `<@U…>` mentions, hence escaping), `drill`, `route`, `request`, `help` |
+| Interactivity | `/slack/interactivity` | Role-claim and joint-resolve buttons, the Home-tab stakeholder toggle, the declare modal (`view_submission`) |
+| Events | `/slack/events`: `app_home_opened`, `app_mention`, `member_joined_channel`, `message.channels`, `reaction_added` | Home tab, @mentions, channel joins, chat in incident channels, ✅/❌ reactions and alert acks |
+| Redirect URL | `/auth/callback`, user scopes `openid`, `profile` | Sign in with Slack for the web UI |
+| `chat:write` | `chat.postMessage`, `chat.update`, `chat.postEphemeral` | Every bot message; `views.open`/`views.publish` need no scope |
+| `channels:manage` | `conversations.create`, `.archive`, `.invite`, `.setTopic` | Incident channels, invites, the live status topic |
+| `channels:read` | `conversations.info`, `member_joined_channel` | Reading the current topic, join events |
+| `channels:history` | `conversations.history`, `message.channels` | Catch-up, summaries, chat-driven updates |
+| `app_mentions:read` | `app_mention` | `@app` questions and commands |
+| `reactions:read` / `reactions:write` | `reaction_added` / `reactions.add`, `.remove` | ✅/❌ decisions and alert acks |
+| `pins:write` | `pins.add` | Pinning the incident dashboard |
+| `commands` | | The `/incident` slash command |
+| `usergroups:read` / `usergroups:write` | `usergroups.users.list` / `.update` | Linked response teams and the Stakeholders group (below) |
+| `users:read` | `users.list`, `users.info` | Names instead of `U…` ids in the web UI; refusing to page a bot |
+| `users:read.email` | `users.lookupByEmail` | Per-user MCP identity (#382): mapping a person to their Slack user by email |
+
+**Optional scopes and what degrades without them.** The manifest grants them all.
+If you remove one: without `pins:write` the dashboard isn't pinned (it still posts
+and updates); without `usergroups:read` a linked team has an empty roster; without
+`usergroups:write` the Home-tab stakeholder button keeps a local opt-in list;
+without `users:read` the web UI shows raw `U…` ids; without `users:read.email`
+per-user MCP sign-in is refused (bot tokens still work).
+
+`test/slackManifest.test.ts` scans `src/` for Slack Web API calls and handled
+events and fails if the manifest is missing a scope or subscription the code
+needs (or grants one it doesn't), so a new Slack call means updating the template
+in the same PR.
 
 #### Linked response teams (optional)
 
-The **Teams** page and the stakeholder auto-invite read Slack **user groups**, so
-the bot needs the **`usergroups:read`** scope (Slack app → *OAuth & Permissions* →
-*Bot Token Scopes*). To let the **Home-tab stakeholder button manage the
-Stakeholders group directly** (add/remove the clicker), also grant
-**`usergroups:write`**. To render user @mentions as **names** in the web UI (Teams
-page, incident roles, on-call) rather than raw `U…` ids, also grant **`users:read`**
-(the web app resolves ids via `users.list`, cached durably in the `slack_users`
-table so a departed user still resolves on historical incidents). Adding a scope
-forces a **reinstall** (which re-mints the `xoxb-` bot token — reset the
-`SLACK_BOT_TOKEN` secret afterward). Without
-`usergroups:read`, a linked team resolves to an **empty roster** (never an error);
-without `usergroups:write`, the Home-tab button falls back to a local opt-in list.
-On Slack's **free plan** user groups are deactivated (`no_such_subteam`); the app
-then falls back to member lists managed on the web **Teams** page, so on-call and
-stakeholder invites still work without a paid plan.
+The **Teams** page and the stakeholder auto-invite read Slack **user groups**
+(`usergroups:read`); the Home-tab stakeholder button manages the Stakeholders
+group directly (`usergroups:write`). Both scopes are in the manifest. Display names
+are cached durably in the `slack_users` table (from `users.list`), so a departed
+user still resolves on historical incidents. On Slack's **free plan** user groups
+are deactivated (`no_such_subteam`); the app then falls back to member lists
+managed on the web **Teams** page, so on-call and stakeholder invites still work
+without a paid plan.
 
 Then set the usergroup ids as `vars` (they're config, not secrets) for the env —
 find an id via Slack's `usergroups.list` (each entry has an `id` like `S0…`):
