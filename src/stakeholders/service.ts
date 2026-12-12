@@ -14,7 +14,7 @@
 
 import { selectableSeverities } from "../status/severityScheme";
 import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
-import { REGIONS, parseRegions, readRegions, regionsLabel } from "../regions";
+import { REGIONS, parseRegions, readRegions, regionsLabel } from "../incidents/regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";

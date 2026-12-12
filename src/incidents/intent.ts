@@ -367,7 +367,7 @@ export async function applyIntent(
     // Visible in the channel (#157): an ephemeral was easy to miss, and the
     // rest of the channel should also learn the incident is closed.
     const { resolvedReply } = await import("./openGuard");
-    const { buildRouterSlack } = await import("../router");
+    const { buildRouterSlack } = await import("../slack/eventRouter");
     await buildRouterSlack(env).postMessage(channelId, resolvedReply(incidentId, userId)).catch(() => {});
     return { applied: "refused_resolved" };
   };
@@ -399,7 +399,7 @@ export async function applyIntent(
     }
     case "escalate": {
       if (!intent.target) return { applied: "unknown" };
-      const { buildRouterSlack } = await import("../router");
+      const { buildRouterSlack } = await import("../slack/eventRouter");
       const slack = buildRouterSlack(env);
       const reason = intent.text ? `: “${intent.text}”` : ".";
       const { escalateToUser, escalateRefusal } = await import("./escalate");
@@ -428,7 +428,7 @@ export async function applyIntent(
       if (outcome === "resolved") return refuse();
       if (outcome === "full_required") {
         const { FULL_RESPONSE_REQUIRED } = await import("../status/types");
-        const { buildRouterSlack } = await import("../router");
+        const { buildRouterSlack } = await import("../slack/eventRouter");
         await buildRouterSlack(env).postEphemeral(channelId, userId, `${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`).catch(() => {});
         return { applied: "refused_route" };
       }

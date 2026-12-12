@@ -1,7 +1,7 @@
 // Plain "declare …" / "resolve …" chat asks before acting (#200).
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setJointResolveSlackClient, getResolutionRequest } from "../src/incidents/jointResolve";
 import { __setDeclareSlackClient } from "../src/incidents/commands";

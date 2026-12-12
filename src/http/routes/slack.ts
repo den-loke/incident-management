@@ -3,7 +3,7 @@
 // the exact raw body, so they are public to the router.
 import type { Env } from "../../env";
 import { verifySlackRequest } from "../../slack/verify";
-import { routeSlackEvent } from "../../router";
+import { routeSlackEvent } from "../../slack/eventRouter";
 import { handleSlackInteractivity } from "../../slack/interactivity";
 import { handleSlackCommand } from "../../slack/commands";
 import { auditSlack } from "../../audit/log";

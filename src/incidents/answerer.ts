@@ -22,7 +22,7 @@ import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL } from "../status/types";
 import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
-import { regionsLabel, type RegionId } from "../regions";
+import { regionsLabel, type RegionId } from "./regions";
 import { PostmortemStore } from "../postmortem/store";
 import { neutralizeBroadcasts } from "../slack/escape";
 import { buildClient, setClientOverride } from "../clients/deps";

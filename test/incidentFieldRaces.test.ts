@@ -10,8 +10,8 @@ import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "..
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { declareIncident } from "../src/incidents/commands";
-import { setIncidentRegions } from "../src/regions";
-import { setIncidentComponents } from "../src/incidentComponents";
+import { setIncidentRegions } from "../src/incidents/regions";
+import { setIncidentComponents } from "../src/incidents/incidentComponents";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";

@@ -3,7 +3,7 @@
 import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
 import { InternalStatusSink } from "../../status/internalSink";
-import { isRegionId, parseRegions } from "../../regions";
+import { isRegionId, parseRegions } from "../../incidents/regions";
 import { scheduleMaintenance, listMaintenance, cancelMaintenance } from "../../maintenance/service";
 import { Body, isString, refuse } from "../validate";
 import { json } from "../respond";

@@ -2,7 +2,7 @@
 // Helpers shared by the HTTP routes in src/http/routes (they lived at the top of
 // src/index.ts before the route table, #421).
 import type { Env } from "../env";
-import { parseComponentIds } from "../incidentComponents";
+import { parseComponentIds } from "../incidents/incidentComponents";
 import { INCIDENT_STATUSES, type IncidentStatus } from "../status/types";
 import { D1Db } from "../status/d1";
 import { type Body, refuse } from "./validate";

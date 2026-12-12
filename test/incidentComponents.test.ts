@@ -4,7 +4,7 @@ import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { overlayIncidents } from "../src/incidentComponents";
+import { overlayIncidents } from "../src/incidents/incidentComponents";
 
 const SECRET = "e2e-signing-secret";
 

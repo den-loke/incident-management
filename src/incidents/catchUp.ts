@@ -13,7 +13,7 @@ import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL, responseLabel, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { RoleStore } from "../roles/store";
 import { neutralizeBroadcasts } from "../slack/escape";
-import { buildRouterSlack } from "../router";
+import { buildRouterSlack } from "../slack/eventRouter";
 import { auditSlack } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
 import { fastModel, noReasoning } from "../ai/models";

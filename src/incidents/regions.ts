@@ -6,9 +6,9 @@
 // EMPTY list means "all regions", so existing rows and anything declared
 // without picking regions read as all.
 
-import type { Env } from "./env";
-import { changeByLabel, changeByPlainLabel, type ChangeBy } from "./slack/escape";
-import { changeIncidentField, type FieldOutcome } from "./incidents/store";
+import type { Env } from "../env";
+import { changeByLabel, changeByPlainLabel, type ChangeBy } from "../slack/escape";
+import { changeIncidentField, type FieldOutcome } from "./store";
 
 export const REGIONS = [
   { id: "au", label: "Australia" },
@@ -82,7 +82,7 @@ export async function setIncidentRegions(
 
   if (opts.announce === false) return "changed";
   try {
-    const { refreshDashboard, announceInChannel } = await import("./incidents/dashboard");
+    const { refreshDashboard, announceInChannel } = await import("./dashboard");
     await refreshDashboard(env, incidentId);
     const user = actor?.replace(/^web:/, "");
     const by = opts.agent

@@ -5,7 +5,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { slackToSegments, slackToPlain } from "../web/src/lib/slackText";
 import { invalidSeverityLevel, invalidSeverityReply, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { claimRole, notApplicableText, __setRolesSlackClient } from "../src/roles/service";
 import { RoleStore } from "../src/roles/store";
 import { D1Db } from "../src/status/d1";

@@ -282,7 +282,7 @@ async function applyBlockActions(
     });
     // Claiming a role answers an escalation too (#279).
     const { acknowledgeEscalation } = await import("../incidents/escalate");
-    const { buildRouterSlack } = await import("../router");
+    const { buildRouterSlack } = await import("./eventRouter");
     await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, channelId, userId).catch(() => false);
     return;
   }
