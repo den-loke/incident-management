@@ -154,6 +154,64 @@ describe("post-mortem API", () => {
     ]);
   });
 
+  it("Regenerate replaces its own untouched suggestions instead of piling up reworded copies (#436)", async () => {
+    // A model that rewords its follow-ups on every call, like the real one.
+    let call = 0;
+    class Rewording extends FakeSummarizer {
+      override async draftPostmortem(name: string, timeline: Parameters<FakeSummarizer["draftPostmortem"]>[1]) {
+        const d = await super.draftPostmortem(name, timeline);
+        call++;
+        return { ...d, action_items: [`Verify the disruption (take ${call})`, `Document the probe outcome (take ${call})`] };
+      }
+    }
+    __setPostmortemSummarizer(() => new Rewording());
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    const draft = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(draft.action_items.map((a) => a.description)).toEqual(["Verify the disruption (take 1)", "Document the probe outcome (take 1)"]);
+    // A person adds their own item and owns one suggestion; the other stays untouched.
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: draft.summary,
+      action_items: [...draft.action_items.map((a) => ({ id: a.id, description: a.description })), "Plain human item"],
+    });
+    const owned = draft.action_items[0];
+    await req("POST", `/api/postmortem-action-items/${owned.id}`, c, { owner: "Sam" });
+    let human = ((await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems).action_items.find(
+      (a) => a.description === "Plain human item",
+    )!;
+    await req("POST", `/api/postmortem-action-items/${human.id}`, c, { done: true });
+
+    let regen: PostmortemWithItems | undefined;
+    for (let i = 0; i < 3; i++) {
+      regen = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    }
+    // Owned and human items stay; only the latest untouched suggestions are there.
+    expect(regen!.action_items.map((a) => a.description)).toEqual([
+      "Verify the disruption (take 1)",
+      "Plain human item",
+      "Verify the disruption (take 4)",
+      "Document the probe outcome (take 4)",
+    ]);
+    expect(regen!.action_items.find((a) => a.id === owned.id)).toMatchObject({ owner: "Sam" });
+    human = regen!.action_items.find((a) => a.description === "Plain human item")!;
+    expect(human.done).toBeTruthy();
+
+    // A suggestion a person rewords becomes theirs and survives the next Regenerate.
+    const mine = regen!.action_items[2];
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: regen!.summary,
+      action_items: regen!.action_items.map((a) => ({ id: a.id, description: a.id === mine.id ? "Verify it properly" : a.description })),
+    });
+    const again = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(again.action_items.map((a) => a.description)).toEqual([
+      "Verify the disruption (take 1)",
+      "Plain human item",
+      "Verify it properly",
+      "Verify the disruption (take 5)",
+      "Document the probe outcome (take 5)",
+    ]);
+  });
+
   it("regenerates the draft on POST", async () => {
     const c = await cookie();
     const id = await declareAndResolve(c);

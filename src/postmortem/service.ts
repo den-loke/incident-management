@@ -8,7 +8,7 @@ import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
 import { isIncidentSeverity, isRoutingPath, responseLabel } from "../status/types";
 import { PostmortemStore } from "./store";
-import type { PostmortemDraft, PostmortemWithItems } from "./types";
+import type { ActionItem, ActionItemInput, PostmortemDraft, PostmortemWithItems } from "./types";
 import type { Summarizer, TimelineEntry } from "../clients/openai";
 import { OpenAiSummarizer } from "../clients/openai";
 import { smartModel } from "../ai/models";
@@ -43,6 +43,8 @@ export function buildPostmortemSummarizer(env: Env): Summarizer {
  * `keepItems` is for the explicit "Regenerate" button (#429): the text fields
  * are rewritten from the timeline, but follow-ups people already have (owner,
  * due date, done) are kept, and new ones are appended unless already there.
+ * The model's own earlier suggestions that nobody touched are replaced, not
+ * kept, so the list doesn't grow with reworded copies on each click (#436).
  */
 export async function generatePostmortemDraft(
   env: Env,
@@ -102,7 +104,8 @@ export async function generatePostmortemDraft(
     impact: fields.impact,
     root_cause: fields.root_cause,
     contributing_factors: fields.contributing_factors,
-    action_items: fields.action_items,
+    // Marked as the model's, so a later Regenerate can replace them (#436).
+    action_items: fields.action_items.map((description) => ({ description, source: "ai" as const })),
   };
   // Read the existing draft only now, after the slow model call, so an edit
   // saved while the model was thinking is kept too.
@@ -161,7 +164,8 @@ function declarerLabel(actor: string): string | null {
 /**
  * Keep everything already in `existing`; take from `fresh` only what is missing.
  * With `rewriteText` (Regenerate, #429) the text fields come from `fresh`, and
- * only the action items are kept and appended to.
+ * only the action items are kept and appended to, minus the earlier model
+ * suggestions nobody has touched (#436): those are replaced by the new ones.
  */
 export function mergeIntoExisting(
   existing: PostmortemWithItems,
@@ -170,13 +174,14 @@ export function mergeIntoExisting(
 ): PostmortemDraft {
   const keep = (old: string, next: string) => (!opts.rewriteText && old.trim() ? old : next);
   const norm = (s: string) => s.trim().toLowerCase();
-  const have = new Set(existing.action_items.map((a) => norm(a.description)));
-  const added: string[] = [];
+  const kept = opts.rewriteText ? existing.action_items.filter((a) => !untouchedAi(a)) : existing.action_items;
+  const have = new Set(kept.map((a) => norm(a.description)));
+  const added: ActionItemInput[] = [];
   for (const a of fresh.action_items) {
     const text = typeof a === "string" ? a : a.description;
     if (!text.trim() || have.has(norm(text))) continue;
     have.add(norm(text));
-    added.push(text);
+    added.push({ description: text, source: "ai" });
   }
   return {
     summary: keep(existing.summary, fresh.summary),
@@ -184,6 +189,11 @@ export function mergeIntoExisting(
     root_cause: keep(existing.root_cause, fresh.root_cause),
     contributing_factors: keep(existing.contributing_factors, fresh.contributing_factors),
     // Existing items go by id so they keep owner, due date and progress (#291).
-    action_items: [...existing.action_items.map((a) => ({ id: a.id, description: a.description })), ...added],
+    action_items: [...kept.map((a) => ({ id: a.id, description: a.description })), ...added],
   };
+}
+
+/** A model suggestion nobody has reworded, owned, dated, ticked or exported (#436). */
+function untouchedAi(a: ActionItem): boolean {
+  return a.source === "ai" && !a.owner && !a.owner_slack_id && !a.due_at && !a.done && !a.jira_key;
 }
