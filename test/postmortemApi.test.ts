@@ -263,4 +263,42 @@ describe("post-mortem API", () => {
     const c = await cookie();
     expect((await req("GET", "/api/incidents/nope/postmortem", c)).status).toBe(404);
   });
+  it("refuses a PUT whose body is not a JSON object, and leaves the draft alone (#428)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "Keep me", action_items: ["Owned work"] });
+    const before = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    const item = before.action_items[0];
+    await req("POST", `/api/postmortem-action-items/${item.id}`, c, { owner: "Sam", due_at: "2026-12-31T00:00:00Z" });
+    for (const raw of ["{bad", "[]", "null", '"text"']) {
+      const res = await SELF.fetch(`https://example.com/api/incidents/${id}/postmortem`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", Cookie: c },
+        body: raw,
+      });
+      expect(res.status, raw).toBe(400);
+      expect(await res.json()).toEqual({ error: "bad_json" });
+    }
+    const after = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(after.summary).toBe("Keep me");
+    expect(after.action_items).toHaveLength(1);
+    expect(after.action_items[0].owner).toBe("Sam");
+  });
+
+  it("a broken action-item POST does not reopen a done item (#428)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "s", action_items: ["Finish it"] });
+    const pm = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    const itemId = pm.action_items[0].id;
+    await req("POST", `/api/postmortem-action-items/${itemId}`, c, { done: true });
+    const res = await SELF.fetch(`https://example.com/api/postmortem-action-items/${itemId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Cookie: c },
+      body: "{done: tru",
+    });
+    expect(res.status).toBe(400);
+    const after = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(after.action_items[0].done).toBeTruthy();
+  });
 });
