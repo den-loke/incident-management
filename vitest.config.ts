@@ -22,6 +22,9 @@ export default defineConfig(async () => {
             // that a local .dev.vars might otherwise leak into the test env,
             // which would silently turn the auth-gating assertions green.
             AUTH_MODE: "",
+            // Same for fake integrations (src/clients/deps.ts): unset, so tests
+            // follow AUTH_MODE and inject their own fakes through the test hooks.
+            FAKE_INTEGRATIONS: "",
             // Keep existing tests on real durations even if local vars enable compression.
             // DEPLOYMENT_ENV is set to "test" below for practice API coverage.
             TIME_SCALE: "",

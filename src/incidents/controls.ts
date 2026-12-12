@@ -16,8 +16,6 @@ import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { postIncidentUpdate } from "./commands";
 import { requestResolve } from "./jointResolve";
 import { setSeverity } from "./severity";
@@ -26,16 +24,14 @@ import {
   type IncidentSeverity,
   type IncidentStatus,
 } from "../status/types";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test/bypass seam mirroring the roles/stakeholder services.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setControlsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("controls", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("controls", env);
 }
 
 // --- Button action_ids (block_actions) ---

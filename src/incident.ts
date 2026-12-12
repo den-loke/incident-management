@@ -20,19 +20,21 @@ import { scaledDurationMs } from "./timeScale";
 import { neutralizeBroadcasts } from "./slack/escape";
 import { isRepeatSummary } from "./incidents/summaryDedupe";
 import { isDrillName } from "./incidents/drills";
+import { useFakeIntegrations } from "./clients/deps";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
 
 /**
- * Local no-Slack dev: when AUTH_MODE=bypass the DO uses process-wide fake
+ * Local no-Slack dev: when fake integrations are on (src/clients/deps.ts:
+ * FAKE_INTEGRATIONS, default AUTH_MODE=bypass) the DO uses process-wide fake
  * Slack/OpenAI clients (singletons, so channel state persists across the DO's
  * requests within the isolate) instead of calling out. The status sink stays
  * REAL so the internal status page is written to the local D1.
  * See docs/ARCHITECTURE.md §4 (local dev) and the scripts/fake-incident harness.
  */
 function isBypass(env: Env): boolean {
-  return env.AUTH_MODE === "bypass";
+  return useFakeIntegrations(env);
 }
 let devSlack: FakeSlackClient | undefined;
 let devSummarizer: FakeSummarizer | undefined;

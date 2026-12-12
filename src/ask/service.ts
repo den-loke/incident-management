@@ -15,6 +15,7 @@ import { recordAudit } from "../audit/log";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { MCP_TOOLS } from "../mcp/server";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
 const MAX_QUESTION = 500;
@@ -106,15 +107,14 @@ export class FakeAskModel implements AskModel {
   }
 }
 
-let modelOverride: ((env: Env) => AskModel) | undefined;
 export function __setAskModel(f: ((env: Env) => AskModel) | undefined): void {
-  modelOverride = f;
+  setClientOverride("askModel", f);
 }
 function buildModel(env: Env): AskModel | null {
-  if (modelOverride) return modelOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeAskModel();
-  if (!env.OPENAI_API_KEY) return null;
-  return new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env));
+  return buildClient<AskModel | null>("askModel", env, {
+    fake: () => new FakeAskModel(),
+    real: () => (env.OPENAI_API_KEY ? new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env)) : null),
+  });
 }
 
 export interface Citation {

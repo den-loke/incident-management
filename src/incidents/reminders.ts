@@ -17,20 +17,16 @@ import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { claimSoakPrompt, recordReminder, recordSoakPromptTs, releaseSoakPrompt, resetReminderCount } from "./store";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import type { IncidentSeverity, IncidentStatus } from "../status/types";
 import { soakActive, soakEndedBlocks, soakEndedText } from "./soak";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test seam (same pattern as the notifier / postmortem service).
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setReminderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("reminders", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("reminders", env);
 }
 
 /** Nudges per quiet spell before we stop; each gap doubles (1x, 2x, 4x, 8x threshold). #267 */

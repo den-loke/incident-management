@@ -14,6 +14,7 @@ import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
 import { soakDurationLabel } from "./soakFormat";
 import { setDeclaredField, setLatestUpdate } from "./store";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 /** Build an internal command request for a DO stub. */
 export function commandRequest(command: unknown): Request {
@@ -29,19 +30,12 @@ function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
   return env.INCIDENT.get(env.INCIDENT.idFromName(incidentId));
 }
 
-let declareSlackOverride: ((env: Env) => SlackClient) | undefined;
 /** Test seam: the Slack client declareIncident uses for invites + the source-channel ack. */
 export function __setDeclareSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  declareSlackOverride = f;
+  setClientOverride("declare", f);
 }
 export async function buildDeclareSlack(env: Env): Promise<SlackClient> {
-  if (declareSlackOverride) return declareSlackOverride(env);
-  if (env.AUTH_MODE === "bypass") {
-    const { FakeSlackClient } = await import("../clients/fakeSlack");
-    return new FakeSlackClient(true);
-  }
-  const { WebApiSlackClient } = await import("../clients/slack");
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("declare", env);
 }
 
 /** Who declared and where from, when the declare came from a person in Slack/web. */

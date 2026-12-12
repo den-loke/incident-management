@@ -19,6 +19,7 @@ import { scaledDurationMs } from "../timeScale";
 import { fastModel, noReasoning } from "../ai/models";
 import { recordAiCall } from "../ai/usage";
 import { buildIncidentContext, renderContext, type IncidentContext } from "./answerer";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 /** Joins within this long of the incident being declared are the initial invites: stay quiet. */
 export const CATCH_UP_QUIET_MS = 5 * 60_000;
@@ -198,14 +199,18 @@ export class FakeCatchUpWriter implements CatchUpWriter {
   }
 }
 
-let writerOverride: ((env: Env) => CatchUpWriter) | undefined;
 export function __setCatchUpWriter(f: ((env: Env) => CatchUpWriter) | undefined): void {
-  writerOverride = f;
+  setClientOverride("catchUpWriter", f);
 }
 function buildCatchUpWriter(env: Env): CatchUpWriter {
-  if (writerOverride) return writerOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeCatchUpWriter();
-  return new OpenAiCatchUpWriter(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
+  return buildClient<CatchUpWriter>("catchUpWriter", env, {
+    fake: () => new FakeCatchUpWriter(),
+    // No API key: the rule-based fake, as before.
+    real: () =>
+      env.OPENAI_API_KEY
+        ? new OpenAiCatchUpWriter(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env))
+        : new FakeCatchUpWriter(),
+  });
 }
 
 /** The recent human conversation, oldest first, clipped for the prompt. */

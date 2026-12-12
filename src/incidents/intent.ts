@@ -15,6 +15,7 @@ import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { isRoutingPath, type IncidentStatus, type IncidentSeverity, type RoutingPath } from "../status/types";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 export type IntentAction =
   | "update" // post a status update (text = body)
@@ -283,14 +284,18 @@ export class FakeIntentClassifier implements IntentClassifier {
 }
 
 // --- Injection seam (mirrors the Summarizer seam in incident.ts). ---
-let classifierOverride: ((env: Env) => IntentClassifier) | undefined;
 export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | undefined): void {
-  classifierOverride = f;
+  setClientOverride("intentClassifier", f);
 }
 export function buildIntentClassifier(env: Env): IntentClassifier {
-  if (classifierOverride) return classifierOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIntentClassifier();
-  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
+  return buildClient<IntentClassifier>("intentClassifier", env, {
+    fake: () => new FakeIntentClassifier(),
+    // No API key: the rule-based fake, as before.
+    real: () =>
+      env.OPENAI_API_KEY
+        ? new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env))
+        : new FakeIntentClassifier(),
+  });
 }
 
 /** What applyIntent did, so the router can report / the bot can confirm. */

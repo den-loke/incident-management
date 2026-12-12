@@ -48,6 +48,9 @@ export interface Env {
   JIRA_ISSUE_TYPE?: string; // defaults to "Task"
 
   AUTH_MODE?: string; // "bypass" for E2E; unset/"slack" in prod
+  // Fake Slack/OpenAI clients (src/clients/deps.ts). Unset: follows AUTH_MODE=bypass.
+  // "1"/"true" or "0"/"false" forces it. Ignored when DEPLOYMENT_ENV=production.
+  FAKE_INTEGRATIONS?: string;
 
   // Public base URL of the deployed dashboard (e.g. https://incident-management-test.<sub>.workers.dev).
   // When set, Slack messages include a "View in dashboard" deep link back to the web UI.
