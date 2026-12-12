@@ -51,9 +51,10 @@ export const postmortemRoutes: Route[] = [
       const pm = await store.get(incidentId);
       return pm ? json(pm) : json({ error: "not_found" }, 404);
     }
-    // POST => (re)generate the AI draft from the timeline.
+    // POST => (re)generate the AI draft from the timeline. The text is
+    // rewritten; follow-ups people already have are kept (#429).
     if (request.method === "POST") {
-      const pm = await generatePostmortemDraft(env, incidentId);
+      const pm = await generatePostmortemDraft(env, incidentId, { keepItems: true });
       return pm ? json(pm) : json({ error: "incident_not_found" }, 404);
     }
     // PUT => save human edits.

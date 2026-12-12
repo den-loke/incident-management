@@ -120,9 +120,38 @@ describe("post-mortem API", () => {
       "Add a follow-up action",
     ]);
 
-    // Regenerate stays the explicit way to overwrite.
+    // Regenerate stays the explicit way to rewrite the text (#429 keeps items).
     const regen = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
     expect(regen.summary).toContain("Post-mortem draft");
+  });
+
+  it("Regenerate rewrites the text but keeps follow-ups people already have (#429)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: "Hand-written summary",
+      root_cause: "Bad config push",
+      action_items: ["Add a config lint step", "add a follow-up action"],
+    });
+    const before = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    const [owned, other] = before.action_items;
+    await req("POST", `/api/postmortem-action-items/${owned.id}`, c, { owner: "Sam", due_at: "2026-12-31T00:00:00Z" });
+    await req("POST", `/api/postmortem-action-items/${other.id}`, c, { done: true });
+
+    const regen = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    // Text fields are rewritten from the timeline.
+    expect(regen.summary).toContain("Post-mortem draft");
+    expect(regen.root_cause).not.toBe("Bad config push");
+    // Existing follow-ups keep their ids, owner, due date and done state; the
+    // generated item matching one already there (case-insensitive) is not added twice.
+    expect(regen.action_items.find((a) => a.id === owned.id)).toMatchObject({ owner: "Sam" });
+    expect(regen.action_items.find((a) => a.id === owned.id)?.due_at).toBeTruthy();
+    expect(regen.action_items.find((a) => a.id === other.id)?.done).toBeTruthy();
+    expect(regen.action_items.map((a) => a.description)).toEqual([
+      "Add a config lint step",
+      "add a follow-up action",
+      "Review the incident timeline",
+    ]);
   });
 
   it("regenerates the draft on POST", async () => {

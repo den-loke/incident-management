@@ -38,12 +38,16 @@ export function buildPostmortemSummarizer(env: Env): Summarizer {
  * `keepExisting` is for the automatic draft on resolve (#292): a draft someone
  * already started is kept. Only fields still empty are filled, and generated
  * action items are added after the existing ones unless the same text is
- * already there. The explicit "Regenerate" route overwrites, as before.
+ * already there.
+ *
+ * `keepItems` is for the explicit "Regenerate" button (#429): the text fields
+ * are rewritten from the timeline, but follow-ups people already have (owner,
+ * due date, done) are kept, and new ones are appended unless already there.
  */
 export async function generatePostmortemDraft(
   env: Env,
   incidentId: string,
-  opts: { keepExisting?: boolean } = {},
+  opts: { keepExisting?: boolean; keepItems?: boolean } = {},
 ): Promise<PostmortemWithItems | null> {
   const db = new D1Db(env.DB);
   const incident = await db.get<Incident>(
@@ -102,8 +106,11 @@ export async function generatePostmortemDraft(
   };
   // Read the existing draft only now, after the slow model call, so an edit
   // saved while the model was thinking is kept too.
-  const existing = opts.keepExisting ? await store.get(incidentId) : null;
-  return store.saveDraft(incidentId, existing ? mergeIntoExisting(existing, fresh) : fresh);
+  const existing = opts.keepExisting || opts.keepItems ? await store.get(incidentId) : null;
+  return store.saveDraft(
+    incidentId,
+    existing ? mergeIntoExisting(existing, fresh, { rewriteText: !opts.keepExisting }) : fresh,
+  );
 }
 
 /**
@@ -151,9 +158,17 @@ function declarerLabel(actor: string): string | null {
   return actor || null;
 }
 
-/** Keep everything already in `existing`; take from `fresh` only what is missing. */
-export function mergeIntoExisting(existing: PostmortemWithItems, fresh: PostmortemDraft): PostmortemDraft {
-  const keep = (old: string, next: string) => (old.trim() ? old : next);
+/**
+ * Keep everything already in `existing`; take from `fresh` only what is missing.
+ * With `rewriteText` (Regenerate, #429) the text fields come from `fresh`, and
+ * only the action items are kept and appended to.
+ */
+export function mergeIntoExisting(
+  existing: PostmortemWithItems,
+  fresh: PostmortemDraft,
+  opts: { rewriteText?: boolean } = {},
+): PostmortemDraft {
+  const keep = (old: string, next: string) => (!opts.rewriteText && old.trim() ? old : next);
   const norm = (s: string) => s.trim().toLowerCase();
   const have = new Set(existing.action_items.map((a) => norm(a.description)));
   const added: string[] = [];
