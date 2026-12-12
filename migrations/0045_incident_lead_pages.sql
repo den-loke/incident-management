@@ -12,3 +12,15 @@ CREATE TABLE IF NOT EXISTS incident_lead_pages (
   paged_at       TEXT,
   alert_id       TEXT
 );
+
+-- Baseline: incidents that already need a lead when this ships are marked as
+-- handled (paged_at set, no alert), so deploying never fires a burst of pages
+-- for incidents that have been open for a while. The page applies to
+-- incidents that start needing a lead from now on.
+INSERT OR IGNORE INTO incident_lead_pages (incident_id, eligible_since, paged_at, alert_id)
+  SELECT i.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL
+    FROM incidents i
+   WHERE i.status != 'resolved'
+     AND i.severity IN ('sev1', 'sev2')
+     AND i.routing_path IN ('external', 'support')
+     AND NOT EXISTS (SELECT 1 FROM incident_roles r WHERE r.incident_id = i.id AND r.role = 'engineering_lead');
