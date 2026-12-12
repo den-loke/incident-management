@@ -12,6 +12,7 @@
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { D1Db } from "../status/d1";
+import { endSoak, extendPromptedSoak, startSoak, takeSoakPromptTs } from "./store";
 import type { IncidentStatus } from "../status/types";
 import { CONTROL_RESOLVE_ACTION } from "./controls";
 export { soakDurationLabel } from "./soakFormat";
@@ -136,19 +137,15 @@ export async function applySoakOnStatus(
   status: IncidentStatus,
   nominalMs?: number,
 ): Promise<string | undefined> {
-  const db = new D1Db(env.DB);
   if (status === "monitoring") {
     if (!nominalMs) return undefined;
     const until = soakUntil(env, nominalMs);
-    await db.run("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ?", [until, incidentId]);
+    await startSoak(env, incidentId, until);
     // A new soak settles an ended one's prompt; the next check-back posts a new one (#357).
     await settleSoakPrompt(env, incidentId, `:eyes: Soak ended. Monitoring again until ${soakSlackDate(until)}.`);
     return until;
   }
-  await db.run(
-    "UPDATE incidents SET monitoring_until = NULL, soak_prompted_at = NULL WHERE id = ? AND monitoring_until IS NOT NULL",
-    [incidentId],
-  );
+  await endSoak(env, incidentId);
   await settleSoakPrompt(
     env,
     incidentId,
@@ -195,10 +192,8 @@ export async function settleSoakPrompt(
       await (await buildDeclareSlack(env)).updateMessage(row.channel, row.soak_prompt_ts, line, soakSettledBlocks(line));
       return true;
     }
-    const claim = await env.DB.prepare("UPDATE incidents SET soak_prompt_ts = NULL WHERE id = ? AND soak_prompt_ts = ?")
-      .bind(incidentId, row.soak_prompt_ts)
-      .run();
-    if (!claim.meta?.changes || !row.channel) return false;
+    const claimed = await takeSoakPromptTs(env, incidentId, row.soak_prompt_ts);
+    if (!claimed || !row.channel) return false;
     const { buildDeclareSlack } = await import("./commands");
     const slack = await buildDeclareSlack(env);
     await slack.updateMessage(row.channel, row.soak_prompt_ts, line, soakSettledBlocks(line));
@@ -250,13 +245,8 @@ export async function extendSoak(env: Env, incidentId: string, now: Date = new D
   const until = new Date(
     Math.min(from + scaledDurationMs(env, SOAK_EXTEND_MS), now.getTime() + scaledDurationMs(env, SOAK_MAX_MS)),
   ).toISOString();
-  const res = await env.DB.prepare(
-    // The Extend click rewrites its own prompt, so the stored ts is done with too (#357).
-    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL, soak_prompt_ts = NULL WHERE id = ? AND status = 'monitoring' AND soak_prompted_at = ?",
-  )
-    .bind(until, incidentId, inc.soak_prompted_at)
-    .run();
-  if (!res.meta?.changes) {
+  // The Extend click rewrites its own prompt, so the stored ts is done with too (#357).
+  if (!(await extendPromptedSoak(env, incidentId, until, inc.soak_prompted_at))) {
     // Someone else answered the same prompt a moment earlier, or the status moved.
     const now2 = await db.get<{ status: IncidentStatus; monitoring_until: string | null }>(
       "SELECT status, monitoring_until FROM incidents WHERE id = ?",

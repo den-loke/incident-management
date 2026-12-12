@@ -7,6 +7,7 @@
 import type { Env } from "../env";
 import { changeByLabel, changeByPlainLabel, type ChangeBy } from "../slack/escape";
 import { D1Db } from "../status/d1";
+import { swapRoutingPath, swapSeverity } from "./store";
 import {
   RESPONSE_LABEL,
   RESPONSE_MEANING,
@@ -54,25 +55,6 @@ function nowIso(): string {
 }
 function uid(prefix: string): string {
   return `${prefix}_${crypto.randomUUID()}`;
-}
-
-/**
- * Write `to` only if the incident is open and its severity is still `from`.
- * Returns false when another writer got there first (or it was resolved).
- * Exported for tests.
- */
-export async function swapSeverity(
-  env: Env,
-  incidentId: string,
-  from: IncidentSeverity | null,
-  to: IncidentSeverity,
-): Promise<boolean> {
-  const r = await env.DB.prepare(
-    "UPDATE incidents SET severity = ? WHERE id = ? AND status != 'resolved' AND severity IS ?",
-  )
-    .bind(to, incidentId, from)
-    .run();
-  return r.meta.changes === 1;
 }
 
 /** changed/unchanged: applied (or already that). resolved/not_found: refused. */
@@ -131,12 +113,7 @@ export async function setSeverity(
       [incidentId],
     );
     if (el) {
-      const r = await env.DB.prepare(
-        "UPDATE incidents SET routing_path = 'internal' WHERE id = ? AND routing_path = ? AND status != 'resolved'",
-      )
-        .bind(incidentId, path)
-        .run();
-      keptFull = r.meta.changes === 1;
+      keptFull = await swapRoutingPath(env, incidentId, path, "internal");
       if (keptFull) {
         await db.run(
           "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",

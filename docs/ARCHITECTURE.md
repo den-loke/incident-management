@@ -60,6 +60,24 @@ is still open, the counter hands back its number under the same lock, and the
 second declarer is pointed at (and invited to) the existing channel instead of
 getting a second incident (#147). Alerts and the practice API always mint.
 
+**Who writes the `incidents` row, and how writes are serialized (#416, #417).**
+Every write to `incidents` is a named function in `src/incidents/store.ts`
+(severity, route, regions and components, soak and reminder bookkeeping, drill
+flag/keep/purge, latest update, AI summary). The one exception is
+`src/status/internalSink.ts`, which owns the lifecycle insert and the status and
+lifecycle timestamps. `test/architecture.test.ts` fails if any other file writes
+the table. Writes stay in the Worker: routing every field change through the
+incident DO would add a round trip to Slack's 3-second ack path. Instead each
+change is a compare-and-swap in one D1 statement (`... WHERE id = ? AND status
+!= 'resolved' AND <column> IS <what we read>`), retried a few times on a lost
+race, and its timeline line is written only for a change that landed. So two
+people changing a field together can't both announce "from X", and a change can
+never land on a resolved incident. Web, Slack and the MCP agent tools call the
+same setters, one path per field. The DO keeps what is genuinely its own: the
+alarm loop, `postUpdate` (open-only updates) and `resolve`. Known trade-off: a
+severity change racing a resolve can write its timeline line just after
+"Resolved"; the change itself is still refused.
+
 > Runtime is Cloudflare Workers (`workerd`), TypeScript. Note this is **not** the
 > Bun runtime — production code runs on `workerd`. Use `nodejs_compat` where a
 > Node built-in is genuinely required.

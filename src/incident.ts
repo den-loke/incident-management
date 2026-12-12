@@ -17,7 +17,7 @@ import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
-import { neutralizeBroadcasts, type ChangeBy } from "./slack/escape";
+import { neutralizeBroadcasts } from "./slack/escape";
 import { isRepeatSummary } from "./incidents/summaryDedupe";
 import { isDrillName } from "./incidents/drills";
 
@@ -91,19 +91,6 @@ interface PostUpdateCommand {
   /** What to post in the channel instead of the raw body (e.g. a status-change notice). */
   announce?: string;
 }
-/** Severity change that must not land on a resolved incident (agent path). */
-interface SetSeverityIfOpenCommand {
-  cmd: "setSeverityIfOpen";
-  severity: IncidentSeverity;
-  /** Name of the agent making the change (#304). */
-  agent?: ChangeBy;
-}
-interface SetRegionsIfOpenCommand {
-  cmd: "setRegionsIfOpen";
-  regions: string[];
-  /** Name of the agent making the change (#304). */
-  agent?: ChangeBy;
-}
 interface ResolveCommand {
   cmd: "resolve";
   body?: string;
@@ -120,8 +107,6 @@ type Command =
   | DeclareCommand
   | PostUpdateCommand
   | ResolveCommand
-  | SetSeverityIfOpenCommand
-  | SetRegionsIfOpenCommand
   | MessageCommand
   | SummarizeCommand;
 
@@ -197,10 +182,8 @@ export class Incident implements DurableObject {
     const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
     try {
-      await new D1Db(this.env.DB).run(
-        "UPDATE incidents SET current_summary = ?, current_summary_at = ? WHERE id = ?",
-        [text, new Date().toISOString(), incidentId],
-      );
+      const { setCurrentSummary } = await import("./incidents/store");
+      await setCurrentSummary(this.env, incidentId, text);
       await refreshDashboard(this.env, incidentId);
     } catch {
       /* non-fatal: the card is a mirror; the summary is already posted */
@@ -267,32 +250,6 @@ export class Incident implements DurableObject {
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             return this.postUpdate(body, status, announce);
-          }),
-        );
-      }
-      case "setSeverityIfOpen": {
-        const { severity, agent } = command;
-        return json(
-          await this.exclusive(async () => {
-            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            const incidentId = await this.requireIncidentId();
-            const { setSeverity } = await import("./incidents/severity");
-            const outcome = await setSeverity(this.env, incidentId, severity, undefined, { agent });
-            if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
-            return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
-          }),
-        );
-      }
-      case "setRegionsIfOpen": {
-        const { regions, agent } = command;
-        return json(
-          await this.exclusive(async () => {
-            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            const incidentId = await this.requireIncidentId();
-            const { setIncidentRegions, parseRegions } = await import("./regions");
-            const outcome = await setIncidentRegions(this.env, incidentId, parseRegions(regions), undefined, { agent });
-            if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
-            return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
           }),
         );
       }

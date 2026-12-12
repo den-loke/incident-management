@@ -9,6 +9,19 @@ const sources = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "def
   string
 >;
 
+/** Statements that write the `incidents` table (not incident_updates etc.), across line breaks. */
+const INCIDENT_WRITE = /\b(?:UPDATE|INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+incidents\b/i;
+/** The only files allowed to write `incidents` (#417). */
+const INCIDENT_WRITERS = new Set([
+  "../src/incidents/store.ts", // every named setter
+  "../src/status/internalSink.ts", // lifecycle insert and status, by design
+]);
+function incidentWriteOffenders(files: Record<string, string>): string[] {
+  return Object.entries(files)
+    .filter(([path, text]) => !INCIDENT_WRITERS.has(path) && INCIDENT_WRITE.test(text))
+    .map(([path]) => path);
+}
+
 describe("architecture", () => {
   it("can see the source tree", () => {
     expect(Object.keys(sources).length).toBeGreaterThan(50);
@@ -47,5 +60,36 @@ describe("architecture", () => {
     const index = sources["../src/index.ts"];
     expect(index.match(/request\.json\(\)/g) ?? []).toHaveLength(1);
     expect(index).not.toMatch(/request\.formData\(\)/);
+  });
+
+  it("only the incident store (and the internal sink) write the incidents row (#417)", () => {
+    expect(incidentWriteOffenders(sources)).toEqual([]);
+    // The rule is not vacuous: it sees the store's writes and the sink's insert…
+    expect(INCIDENT_WRITE.test(sources["../src/incidents/store.ts"])).toBe(true);
+    expect(INCIDENT_WRITE.test(sources["../src/status/internalSink.ts"])).toBe(true);
+    // …and a planted write anywhere else fails it, however it is spelled.
+    const planted = {
+      ...sources,
+      "../src/incidents/planted.ts": 'await db.run(`\n  update   incidents\n SET severity = ?`, [s]);',
+      "../src/web/planted.ts": 'env.DB.prepare("DELETE FROM incidents WHERE id = ?")',
+      "../src/web/planted2.ts": 'env.DB.prepare("INSERT OR REPLACE INTO incidents (id) VALUES (?)")',
+    };
+    expect(incidentWriteOffenders(planted)).toEqual([
+      "../src/incidents/planted.ts",
+      "../src/web/planted.ts",
+      "../src/web/planted2.ts",
+    ]);
+    // Other tables that merely start with "incident" are not the incidents row.
+    expect(
+      incidentWriteOffenders({ "../src/x.ts": 'run("UPDATE incident_updates SET body = ?"); run("INSERT INTO incident_roles")' }),
+    ).toEqual([]);
+  });
+
+  it("agents change severity and regions through the same setters as web and Slack (#417)", () => {
+    expect(sources["../src/incident.ts"]).not.toMatch(/setSeverityIfOpen|setRegionsIfOpen/);
+    expect(sources["../src/incidents/commands.ts"]).not.toMatch(/setSeverityIfOpen|setRegionsIfOpen/);
+    const mcp = sources["../src/mcp/server.ts"];
+    expect(mcp).toMatch(/\bsetSeverity\(env,/);
+    expect(mcp).toMatch(/\bsetIncidentRegions\(env,/);
   });
 });

@@ -7,6 +7,7 @@
 
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
+import { swapRoutingPath } from "./store";
 import {
   RESPONSE_LABEL,
   RESPONSE_MEANING,
@@ -64,12 +65,7 @@ export async function setRoutingPath(
   const from = inc.routing_path ?? "internal";
   if (from === to) return "unchanged";
   // Compare-and-swap so two people switching at once don't both announce.
-  const res = await env.DB.prepare(
-    "UPDATE incidents SET routing_path = ? WHERE id = ? AND routing_path = ? AND status != 'resolved'",
-  )
-    .bind(to, incidentId, from)
-    .run();
-  if (!res.meta.changes) return "unchanged";
+  if (!(await swapRoutingPath(env, incidentId, from, to))) return "unchanged";
 
   await db.run(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",

@@ -881,7 +881,8 @@ const handlers = {
         return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
       }
       if (components.length > 0) {
-        await env.DB.prepare("UPDATE incidents SET components = ? WHERE id = ?").bind(JSON.stringify(components), result.incidentId).run();
+        const { setDeclaredField } = await import("./incidents/store");
+        await setDeclaredField(env, result.incidentId, "components", JSON.stringify(components));
         await refreshCardQuietly(env, result.incidentId);
       }
       await recordAudit(env, {
