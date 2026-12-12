@@ -13,6 +13,8 @@ export interface ActionItem {
   jira_key: string | null;
   owner_slack_id?: string | null;
   due_at?: string | null;
+  /** "ai" while it is the model's untouched suggestion (#436); null once a person wrote or reworded it. */
+  source?: string | null;
 }
 
 export interface Postmortem {
@@ -45,5 +47,6 @@ export interface PostmortemDraft {
  * An action item in a saved draft: a bare description (the auto-draft), or
  * `{id, description}` from an editor, so a reworded item keeps its identity
  * and with it its owner, due date, done state, Jira key and nudge history.
+ * `source: "ai"` marks a model suggestion (#436); only the server sets it.
  */
-export type ActionItemInput = string | { id?: string; description: string };
+export type ActionItemInput = string | { id?: string; description: string; source?: "ai" };
