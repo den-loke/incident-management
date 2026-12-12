@@ -1393,6 +1393,12 @@ export default {
       if (legacy) return Response.redirect(legacy, 301);
     }
 
+    // The worker owns /api/*: a path no route above matched is a JSON 404,
+    // never the SPA's index.html (which ASSETS would serve with a 200) (#398).
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      return json({ error: "not_found" }, 404);
+    }
+
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }
