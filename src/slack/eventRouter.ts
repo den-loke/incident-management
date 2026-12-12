@@ -161,9 +161,24 @@ export function parseChatResolve(text: string): string | undefined {
   return note || undefined;
 }
 
-/** Ephemeral reply to a declare made inside an incident channel (#200). */
-export function alreadyInIncidentText(incidentId: string): string {
+/**
+ * Ephemeral reply to a declare made inside an incident channel (#200). When the
+ * channel's incident is resolved, say so: "you're already in INC-n's channel"
+ * reads as if it were still live, right after the resolved notice told people
+ * to declare a new one (#445).
+ */
+export function alreadyInIncidentText(incidentId: string, resolved = false): string {
+  if (resolved) {
+    return `${incidentId} is resolved, and its channel stays tied to it, so I didn't open a new incident here. Declare the follow-up from a channel that isn't an incident channel and mention ${incidentId} in it.`;
+  }
   return `You're already in ${incidentId}'s channel, so I didn't open another incident. To declare a separate one, do it from a non-incident channel.`;
+}
+
+/** The same reply, worded for whether the channel's incident is resolved (#445). */
+export async function alreadyInIncidentReply(env: Env, incidentId: string): Promise<string> {
+  const { isIncidentResolved } = await import("../incidents/openGuard");
+  const resolved = await isIncidentResolved(env, incidentId).catch(() => false);
+  return alreadyInIncidentText(incidentId, resolved);
 }
 
 export async function routeSlackEvent(
@@ -239,7 +254,7 @@ export async function routeSlackEvent(
   if (row && (explicitDeclare || chatDeclare)) {
     if (event.user) {
       await buildRouterSlack(env)
-        .postEphemeral(event.channel, event.user, alreadyInIncidentText(row.incident_id))
+        .postEphemeral(event.channel, event.user, await alreadyInIncidentReply(env, row.incident_id))
         .catch(() => {});
     }
     return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };

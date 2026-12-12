@@ -16,7 +16,7 @@ export async function isIncidentResolved(env: Env, incidentId: string): Promise<
 
 /** What we tell someone whose change was refused because the incident is resolved. */
 export function resolvedNotice(incidentId: string): string {
-  return `${incidentId} is already resolved, so nothing was changed. If it's broken again, declare a new incident and mention ${incidentId} in it.`;
+  return `${incidentId} is already resolved, so nothing was changed. If it's broken again, declare a new incident from a channel that isn't an incident channel and mention ${incidentId} in it.`;
 }
 
 /** The same notice as a channel reply addressed to whoever tried the change. */

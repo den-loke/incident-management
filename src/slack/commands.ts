@@ -197,6 +197,9 @@ async function handleDrill(
   }
   if (here) {
     const { alreadyInIncidentText } = await import("./eventRouter");
+    const { isIncidentResolved } = await import("../incidents/openGuard");
+    // A resolved drill can't be paged (#445), so only offer that while it's live.
+    if (await isIncidentResolved(env, here).catch(() => false)) return ephemeral(alreadyInIncidentText(here, true));
     return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
   }
   if (!arg || isBareDrillTag(arg)) {
@@ -243,8 +246,8 @@ async function handleDeclare(
   // Already in an incident's channel: don't open another from here (#200).
   const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
   if (here) {
-    const { alreadyInIncidentText } = await import("./eventRouter");
-    return ephemeral(alreadyInIncidentText(here));
+    const { alreadyInIncidentReply } = await import("./eventRouter");
+    return ephemeral(await alreadyInIncidentReply(env, here));
   }
   if (!title) {
     // Open the SHARED declare modal (same one the Home-tab button opens).
