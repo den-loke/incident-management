@@ -134,7 +134,7 @@ export function ruleClassify(raw: string): Intent {
   // changes the incident (#200); it's answered instead. The model classifier
   // makes that call itself.
   const readOnly = intent.action === "unknown" || intent.action === "summarize";
-  return !readOnly && isQuestion(raw) ? { action: "unknown" } : intent;
+  return !readOnly && isQuestion(raw) ? { action: "unknown" } : normalizeIntent(raw, intent);
 }
 
 function keywordIntent(raw: string): Intent {
@@ -216,6 +216,43 @@ export function isEmptyUpdateInstruction(raw: string): boolean {
   return /^(?:please\s+)?(?:post\s+)?(?:an?\s+)?(?:incident\s+)?update\s*:\s*$/i.test(stripMention(raw));
 }
 
+/**
+ * An instruction to set the status to resolved or closed ("set status resolved",
+ * "status: resolved", "mark as resolved", "set status to closed"). Resolving is
+ * the joint resolve request, not a status change, so these start it like
+ * `resolve` does. The model classifier can only return the open statuses, and
+ * used to drop them to `unknown`, which the answerer turned into "I can't change
+ * the incident status here" (#437). A question ("is the status resolved?") does not match.
+ */
+export function isResolveStatusCommand(raw: string): boolean {
+  return resolveStatusNote(raw) !== null;
+}
+
+/** The note after a resolve-status command ("set status resolved: cdn purged" → "cdn purged"), "" when none, null when not one. */
+function resolveStatusNote(raw: string): string | null {
+  if (isQuestion(raw)) return null;
+  const text = stripMention(raw).trim();
+  const done = "(?:resolved|closed)";
+  const m =
+    new RegExp(`^(?:please\\s+)?(?:(?:set|change|move|update|switch)\\s+)?(?:the\\s+)?(?:incident(?:'s)?\\s+)?status\\s*(?:to|as|:|=|->)?\\s*${done}\\b`, "i").exec(text) ??
+    new RegExp(`^(?:please\\s+)?(?:mark|set|move)\\s+(?:it\\s+|this\\s+|(?:the\\s+)?incident\\s+)?(?:as\\s+|to\\s+)?${done}\\b`, "i").exec(text);
+  return m ? text.slice(m[0].length).replace(/^[\s:,.;\-—–]+/, "").trim() : null;
+}
+
+/**
+ * Make a model intent safe to apply: a `status` the incident can't be set to
+ * (resolved/closed) becomes the resolve request, and anything else outside the
+ * open statuses is dropped to `unknown` rather than applied (#437).
+ */
+export function normalizeIntent(raw: string, intent: Intent): Intent {
+  const note = resolveStatusNote(raw);
+  if (note !== null) return { action: "resolve", text: note || undefined };
+  if (intent.action === "status" && !(STATUSES as readonly string[]).includes(String(intent.status))) {
+    return /^(?:resolved?|closed?)$/i.test(String(intent.status ?? "").trim()) ? { action: "resolve", text: intent.text } : { action: "unknown" };
+  }
+  return intent;
+}
+
 /** Real OpenAI-backed classifier (JSON mode). Falls back to rules on any error. */
 export class OpenAiIntentClassifier implements IntentClassifier {
   constructor(
@@ -244,7 +281,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
                 "Fields: action (one of update|status|severity|escalate|summarize|resolve|route|unknown), " +
                 "text (string, optional — the update/escalate message; for status, only an explicit note that follows the new status, " +
                 "never words of the command itself such as \"this\" in \"mark this as monitoring\"; omit when there is none), " +
-                "status (investigating|identified|monitoring, optional), " +
+                "status (investigating|identified|monitoring, optional; setting the status to resolved or closed is the resolve action, not status), " +
                 `severity (${selectableSeverities().map(severityCode).join("|")}, optional; the team's severity scale, worst first), ` +
                 "target (a Slack user id like U123 parsed from a <@…> mention, optional), " +
                 "routing_path (support|internal|external, for route: support = Support-led, minor, no Engineering needed; " +
@@ -267,7 +304,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
         ? ((parsed as { routing_path?: RoutingPath }).routing_path)
         : undefined;
       const severity = parseSeverity(parsed.severity) ?? undefined;
-      return { action, text: parsed.text, status: parsed.status, severity, target, routing_path };
+      return normalizeIntent(raw, { action, text: parsed.text, status: parsed.status, severity, target, routing_path });
     } catch {
       return ruleClassify(raw); // network/parse failure → deterministic fallback
     }
