@@ -36,4 +36,16 @@ describe("architecture", () => {
       .map(([path]) => path);
     expect(offenders).toEqual([]);
   });
+
+  it("web routes read request bodies only through Body (src/http/validate.ts) (#419)", () => {
+    // `readJson` coerced or dropped a wrong-typed field; nothing may bring it back.
+    expect(Object.entries(sources).filter(([, text]) => /\breadJson\(/.test(text)).map(([p]) => p)).toEqual([]);
+    expect(sources["../src/requests/api.ts"]).not.toMatch(/request\.(json|text|formData)\(\)/);
+    // In src/index.ts only two kinds of route read the raw body: the signed
+    // Slack/Twilio webhooks (signatures are over the exact bytes, via .text())
+    // and the MCP endpoint, which answers JSON-RPC parse errors itself.
+    const index = sources["../src/index.ts"];
+    expect(index.match(/request\.json\(\)/g) ?? []).toHaveLength(1);
+    expect(index).not.toMatch(/request\.formData\(\)/);
+  });
 });
