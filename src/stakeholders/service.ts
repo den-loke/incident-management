@@ -357,7 +357,7 @@ export function declareModalView(): unknown {
         },
       },
       // The full definition of each tier (#383).
-      slackDefinitionsContext(),
+      ...slackDefinitionsContext(),
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,

@@ -208,7 +208,7 @@ export function severityModalView(incidentId: string): unknown {
       },
     },
     // The full definition of each tier (#383).
-    slackDefinitionsContext(),
+    ...slackDefinitionsContext(),
   ]);
 }
 

@@ -86,6 +86,11 @@ describe("severity definitions (#383)", () => {
       expect(context).toContain("*SEV1:* Core ordering is down &lt;!channel&gt; &amp; Engineering joins now.");
       expect(context).not.toContain("<!channel>");
     }
+    // Worst case: a full definition of 500 characters that all need escaping.
+    await saveSeverityDefinitions(env as any, [{ severity: "sev2", short: "x", full: "<".repeat(FULL_MAX) }], "web:U_SEVDEF");
+    for (const b of (severityModalView("INC-1") as { blocks: any[] }).blocks.filter((b) => b.type === "context")) {
+      expect(b.elements[0].text.length).toBeLessThanOrEqual(3000);
+    }
     // The declare modal's initial option matches an option exactly (Slack rejects it otherwise).
     const declare = (declareModalView() as { blocks: any[] }).blocks.find((b) => b.element?.initial_option);
     expect(declare.element.options).toContainEqual(declare.element.initial_option);

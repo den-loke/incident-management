@@ -211,17 +211,19 @@ export function slackSeverityOption(sev: IncidentSeverity) {
   };
 }
 
-/** A Slack context block with each pickable tier's full definition, for under a severity selector. */
+/**
+ * Slack context blocks with each pickable tier's full definition, for under a
+ * severity selector. One block per tier: escaping can make a 500-character
+ * definition up to 2000 characters, and a context text caps at 3000.
+ */
 export function slackDefinitionsContext() {
-  return {
+  return selectableSeverities().map((s) => ({
     type: "context",
     elements: [
       {
         type: "mrkdwn",
-        text: selectableSeverities()
-          .map((s) => `*${severityCode(s)}:* ${escapeMrkdwn(severityDefinition(s).full).replace(/\s*\n+\s*/g, " ")}`)
-          .join("\n"),
+        text: `*${severityCode(s)}:* ${escapeMrkdwn(severityDefinition(s).full).replace(/\s*\n+\s*/g, " ")}`,
       },
     ],
-  };
+  }));
 }
