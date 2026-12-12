@@ -212,6 +212,7 @@ describe("channel-scoped commands", () => {
       expect(res.text).toContain(`${incidentId} is resolved`);
       expect(res.text).toContain("a channel that isn't an incident channel");
       expect(res.text).not.toContain("already in");
+      expect(res.text).not.toContain("drill page");
     }
   });
 

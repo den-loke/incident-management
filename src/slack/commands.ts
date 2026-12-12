@@ -196,8 +196,11 @@ async function handleDrill(
     return ephemeral("Paging the drill on-call…");
   }
   if (here) {
-    const { alreadyInIncidentReply } = await import("./eventRouter");
-    return ephemeral(`${await alreadyInIncidentReply(env, here)} To page the drill on-call here, use \`/incident drill page\`.`);
+    const { alreadyInIncidentText } = await import("./eventRouter");
+    const { isIncidentResolved } = await import("../incidents/openGuard");
+    // A resolved drill can't be paged (#445), so only offer that while it's live.
+    if (await isIncidentResolved(env, here).catch(() => false)) return ephemeral(alreadyInIncidentText(here, true));
+    return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
   }
   if (!arg || isBareDrillTag(arg)) {
     return ephemeral(
