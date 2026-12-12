@@ -151,6 +151,17 @@ DO ──sink.applyIncidentUpdate(...)──▶ MultiSink
 - Statuspage's own outbound webhooks (2xx within 30s) are handled by the front
   Worker if/when we subscribe.
 
+### Drill vs real: one policy for anything that leaves the incident
+
+`src/incidents/drillPolicy.ts` decides whether an incident may reach an outside
+system (`mayReach`: Statuspage, Jira) and who is on call for it (`onCallFor`:
+the drill rotation for a drill, the real rotation otherwise). Callers ask it
+instead of reading `is_drill` themselves. An incident that can't be read is
+treated as the safe answer: it reaches nothing and names nobody, so a failed
+lookup never pages or names a real engineer in a drill. Read-only `is_drill = 0`
+filters in reporting SQL stay where they are: they decide what is shown, not
+what is sent. `test/architecture.test.ts` keeps new callers on the policy.
+
 ---
 
 ## 7. Auth — Sign in with Slack (OIDC), single-workspace allow-list
