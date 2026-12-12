@@ -141,3 +141,59 @@ describe("unanswered escalations (#279)", () => {
     expect((await sweepEscalationNudges(env as any, slack, new Date(Date.now() + 6 * MIN))).nudged).toBe(0);
   });
 });
+
+describe("unanswered escalations: an unreadable incident names nobody (#418)", () => {
+  it("does not fall back to the real rotation when the incident's drill flag can't be read", async () => {
+    const slack = new FakeSlackClient();
+    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
+    __setRouterSlackClient(() => slack);
+    __setRolesSlackClient(() => slack);
+    __setDashboardSlackClient(() => slack);
+    __setIntentClassifier(() => new FakeIntentClassifier());
+    const { incidentId, channelId } = await declareIncident(env as any, "Escalation nudge unreadable");
+    await env.DB.prepare("UPDATE incidents SET severity = 'sev1', is_drill = 1 WHERE id = ?").bind(incidentId).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO oncall_responders (id, name, phone, active, sort_order) VALUES ('U_REAL418', 'Real Engineer', NULL, 1, 0)").run();
+    await env.DB.prepare("INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES ('shift_418', 'U_REAL418', ?, ?, 1)")
+      .bind(new Date(Date.now() - 3_600_000).toISOString(), new Date(Date.now() + 7_200_000).toISOString())
+      .run();
+    try {
+      await routeSlackEvent(
+        { type: "event_callback", event: { type: "app_mention", channel: channelId, user: "U_DEN", text: "<@U_BOT> escalate to <@U_ALICE> need eyes" } } as any,
+        env as any,
+      );
+      // The drill flag read fails (as when a drill is purged mid-sweep or D1
+      // hiccups); every other query still works.
+      const realDb = env.DB;
+      const flakyDb = new Proxy(realDb, {
+        get(target, prop) {
+          if (prop === "prepare") {
+            return (sql: string) => {
+              if (/SELECT is_drill FROM incidents WHERE id = \?/.test(sql)) throw new Error("D1 unavailable");
+              return target.prepare(sql);
+            };
+          }
+          const v = (target as any)[prop];
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const res = await sweepEscalationNudges({ ...(env as any), DB: flakyDb }, slack, new Date(Date.now() + 6 * MIN));
+      expect(res.nudged).toBe(1);
+      const nudge = slack.posted.find((p) => p.channel === channelId && p.text.includes("No sign of"));
+      expect(nudge?.text).not.toContain("U_REAL418");
+      expect(nudge?.text).toContain("Try someone else");
+    } finally {
+      __resetIncidentClientOverrides();
+      __setRouterSlackClient(undefined);
+      __setRolesSlackClient(undefined);
+      __setDashboardSlackClient(undefined);
+      __setIntentClassifier(undefined);
+      await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(incidentId).run();
+      await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_418'").run();
+      await env.DB.prepare("DELETE FROM oncall_responders WHERE id = 'U_REAL418'").run();
+      for (const t of ["incident_roles", "incident_channels", "incident_updates"]) {
+        await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(incidentId).run();
+      }
+      await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(incidentId).run();
+    }
+  });
+});

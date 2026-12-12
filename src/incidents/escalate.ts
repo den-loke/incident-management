@@ -13,7 +13,7 @@ import { D1Db } from "../status/d1";
 import { auditSlack, auditSystem } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
 import { elapsedLabel } from "./reminders";
-import { whoIsOnCall, nextResponder } from "../oncall/rotation";
+import { onCallFor } from "./drillPolicy";
 import { isDrillIncident } from "./drills";
 
 /** An escalation is only acknowledged by a join/post within this long. */
@@ -201,16 +201,9 @@ export async function sweepEscalationNudges(
     // Who to try next: whoever is on call, or the one after them if that is
     // the person who is not answering.
     // In a drill that is the drill on-call, never the real rotation (#317).
-    let next: { id: string } | null;
-    if (await isDrillIncident(env, p.incidentId).catch(() => false)) {
-      const { drillOnCall, drillTurn } = await import("../teams/drill");
-      const turn = await drillTurn(env).catch(() => 0);
-      next = await drillOnCall(env, turn).catch(() => null);
-      if (next && next.id === p.target) next = await drillOnCall(env, turn, 1).catch(() => null);
-    } else {
-      next = await whoIsOnCall(env, now).catch(() => null);
-      if (next && next.id === p.target) next = await nextResponder(env, next.id).catch(() => null);
-    }
+    // If the incident can't be read (e.g. a drill purged mid-escalation), nobody
+    // is named: a failed lookup used to fall back to the real rotation.
+    const next = await onCallFor(env, p.incidentId, { notThis: p.target, at: now });
     const who = next && next.id !== p.target && next.id !== p.from ? `<@${next.id}>` : null;
     const text =
       `:hourglass_flowing_sand: No sign of <@${p.target}> yet, ${elapsedLabel(env, waited)} after <@${p.from}> escalated to them. ` +

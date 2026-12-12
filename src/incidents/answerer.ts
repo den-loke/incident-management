@@ -12,7 +12,6 @@
 // help string. Injectable like the Summarizer/Classifier so tests are offline
 // and deterministic.
 
-import { isDrillIncident } from "./drills";
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
@@ -152,15 +151,9 @@ export async function buildIncidentContext(
   // On-call is best-effort context; a missing rotation must not fail an answer.
   let onCall: string | null = null;
   try {
-    const { whoIsOnCall } = await import("../oncall/rotation");
     // In a drill, "who is on call" is the drill on-call, never the real rotation (#317).
-    let r: { id: string; name: string } | null;
-    if (await isDrillIncident(env, incidentId)) {
-      const { drillOnCall, drillTurn } = await import("../teams/drill");
-      r = await drillOnCall(env, await drillTurn(env));
-    } else {
-      r = await whoIsOnCall(env);
-    }
+    const { onCallFor } = await import("./drillPolicy");
+    const r = await onCallFor(env, incidentId);
     // A real Slack user id becomes a working mention; a bare name stays plain
     // text and is flagged so the model does not wrap it as <@name> (#236).
     if (r) onCall = /^[UW][A-Z0-9]{6,}$/.test(r.id) ? `<@${r.id}>` : `${r.name} (name only, not a Slack mention: write it as plain text)`;
