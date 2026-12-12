@@ -121,7 +121,9 @@ describe("on-call web section (slice 6)", () => {
     expect(linked?.incident_id).toBeTruthy();
 
     expect((await post(`/api/oncall/alerts/alert_missing/promote`, c, {})).status).toBe(404);
-  });
+    // Promote runs a whole declare (channel, roles, card); on a busy CI runner
+    // that has taken just over vitest's 5s default.
+  }, 15_000);
 
   it("refuses maintenance windows that already ended, and over-long titles (#195)", async () => {
     const c = await cookie();

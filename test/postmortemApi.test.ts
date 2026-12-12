@@ -155,20 +155,23 @@ describe("post-mortem API", () => {
   });
 
   it("Regenerate replaces its own untouched suggestions instead of piling up reworded copies (#436)", async () => {
-    // A model that rewords its follow-ups on every call, like the real one.
+    // A model that suggests different follow-ups on every call. Each call uses
+    // its own words, so none is a near-copy of another (#443 drops those).
+    const A = ["", "Audit caches", "Rotate routers", "Drain queues", "Patch billing", "Tune ledgers", "Reindex search"];
+    const B = ["", "Document probes", "Rehearse deploys", "Script rollbacks", "Drill failovers", "Time restarts", "Silence alarms"];
     let call = 0;
     class Rewording extends FakeSummarizer {
       override async draftPostmortem(name: string, timeline: Parameters<FakeSummarizer["draftPostmortem"]>[1]) {
         const d = await super.draftPostmortem(name, timeline);
         call++;
-        return { ...d, action_items: [`Verify the disruption (take ${call})`, `Document the probe outcome (take ${call})`] };
+        return { ...d, action_items: [A[call], B[call]] };
       }
     }
     __setPostmortemSummarizer(() => new Rewording());
     const c = await cookie();
     const id = await declareAndResolve(c);
     const draft = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
-    expect(draft.action_items.map((a) => a.description)).toEqual(["Verify the disruption (take 1)", "Document the probe outcome (take 1)"]);
+    expect(draft.action_items.map((a) => a.description)).toEqual(["Audit caches", "Document probes"]);
     // A person adds their own item and owns one suggestion; the other stays untouched.
     await req("PUT", `/api/incidents/${id}/postmortem`, c, {
       summary: draft.summary,
@@ -187,10 +190,10 @@ describe("post-mortem API", () => {
     }
     // Owned and human items stay; only the latest untouched suggestions are there.
     expect(regen!.action_items.map((a) => a.description)).toEqual([
-      "Verify the disruption (take 1)",
+      "Audit caches",
       "Plain human item",
-      "Verify the disruption (take 4)",
-      "Document the probe outcome (take 4)",
+      "Patch billing",
+      "Drill failovers",
     ]);
     expect(regen!.action_items.find((a) => a.id === owned.id)).toMatchObject({ owner: "Sam" });
     human = regen!.action_items.find((a) => a.description === "Plain human item")!;
@@ -204,12 +207,52 @@ describe("post-mortem API", () => {
     });
     const again = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
     expect(again.action_items.map((a) => a.description)).toEqual([
-      "Verify the disruption (take 1)",
+      "Audit caches",
       "Plain human item",
       "Verify it properly",
-      "Verify the disruption (take 5)",
-      "Document the probe outcome (take 5)",
+      "Tune ledgers",
+      "Time restarts",
     ]);
+  });
+
+  it("Regenerate doesn't add a reworded twin of a follow-up people already have (#443)", async () => {
+    // Like the real model: the same two topics, reworded on every call.
+    const takes = [
+      ["Review cache node logs and metrics to identify the trigger", "Quantify the scope and duration of the elevated error rate"],
+      ["Review cache node logs and metrics from before the restart", "Measure the scope and duration of the elevated error rate"],
+      ["Inspect the cache node logs and metrics before the restart", "Measure scope and duration of the elevated error rates"],
+    ];
+    let call = 0;
+    const seen: string[][] = [];
+    class Rewording extends FakeSummarizer {
+      override async draftPostmortem(
+        name: string,
+        timeline: Parameters<FakeSummarizer["draftPostmortem"]>[1],
+        opts?: Parameters<FakeSummarizer["draftPostmortem"]>[2],
+      ) {
+        const d = await super.draftPostmortem(name, timeline, opts);
+        seen.push(opts?.alreadyCaptured ?? []);
+        return { ...d, action_items: takes[Math.min(call++, takes.length - 1)] };
+      }
+    }
+    __setPostmortemSummarizer(() => new Rewording());
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    const draft = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(draft.action_items.map((a) => a.description)).toEqual(takes[0]);
+    // One is owned and dated, the other ticked done.
+    const [owned, ticked] = draft.action_items;
+    await req("POST", `/api/postmortem-action-items/${owned.id}`, c, { owner: "Sam", due_at: "2030-01-01" });
+    await req("POST", `/api/postmortem-action-items/${ticked.id}`, c, { done: true });
+
+    let regen: PostmortemWithItems | undefined;
+    for (let i = 0; i < 2; i++) {
+      regen = (await (await req("POST", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    }
+    // No twins: still the two items the team holds.
+    expect(regen!.action_items.map((a) => a.description)).toEqual(takes[0]);
+    // And the model was told about them, so it can suggest something new instead.
+    expect(seen.at(-1)).toEqual(takes[0]);
   });
 
   it("regenerates the draft on POST", async () => {
