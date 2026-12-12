@@ -23,9 +23,9 @@ const SUPPORT = ["customer_support_lead"];
 describe("rolesFor across path × severity (#366)", () => {
   it("internal is always both roles; partner and minor are Support only at SEV3, both at SEV1/SEV2", () => {
     const want: Record<string, Record<string, string[]>> = {
-      internal: { sev1: BOTH, sev2: BOTH, sev3: BOTH },
-      external: { sev1: BOTH, sev2: BOTH, sev3: SUPPORT },
-      support: { sev1: BOTH, sev2: BOTH, sev3: SUPPORT },
+      internal: { sev1: BOTH, sev2: BOTH, sev3: BOTH, sev4: BOTH },
+      external: { sev1: BOTH, sev2: BOTH, sev3: SUPPORT, sev4: SUPPORT },
+      support: { sev1: BOTH, sev2: BOTH, sev3: SUPPORT, sev4: SUPPORT },
     };
     for (const p of ROUTING_PATHS) {
       for (const s of INCIDENT_SEVERITIES) {

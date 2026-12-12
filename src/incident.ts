@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { configureSeverityScheme } from "./status/severityScheme";
 import type { Env } from "./env";
 import { auditSystem } from "./audit/log";
 import type { SlackClient, SlackMessage } from "./clients/slack";
@@ -136,7 +137,9 @@ export class Incident implements DurableObject {
   constructor(
     protected readonly state: DurableObjectState,
     protected readonly env: Env,
-  ) {}
+  ) {
+    configureSeverityScheme(env); // labels in the workspace's severity scheme (#381)
+  }
 
   // --- injectable seams (overridden in tests via __setIncidentClientOverrides) ---
   protected buildSlack(): SlackClient {

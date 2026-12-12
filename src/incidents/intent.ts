@@ -10,6 +10,7 @@
 // Injectable (like the Summarizer): the real impl uses OpenAI JSON-mode; the
 // fake is deterministic keyword rules so tests never touch the network.
 
+import { parseSeverity, selectableSeverities, severityCode, severityScheme } from "../status/severityScheme";
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
@@ -43,7 +44,6 @@ export interface IntentClassifier {
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 const STATUSES = ["investigating", "identified", "monitoring"] as const;
-const SEVERITIES = ["sev1", "sev2", "sev3"] as const;
 
 /** Strip a leading bot mention (`<@U…>`), leaving the instruction text. */
 export function stripMention(text: string): string {
@@ -92,15 +92,28 @@ export function isOtherIncidentsQuestion(raw: string): boolean {
  */
 export function invalidSeverityLevel(raw: string): string | null {
   const text = stripMention(raw).toLowerCase();
-  const levels = [...text.matchAll(/\bsev(?:erity)?[\s:=-]*(?:(?:level|to)[\s:=-]*)?(\d+)\b/g)].map((m) => m[1]);
+  const sev = [...text.matchAll(/\bsev(?:erity)?[\s:=-]*(?:(?:level|to)[\s:=-]*)?(\d+)\b/g)].map((m) => `sev${Number(m[1])}`);
+  // In a P scheme, "P7" is a level too (#381).
+  const p = severityScheme() === "sev" ? [] : [...text.matchAll(/\bp(\d+)\b/g)].map((m) => `p${Number(m[1])}`);
+  const levels = [...sev, ...p];
   if (levels.length === 0) return null;
-  if (levels.some((n) => ["1", "2", "3"].includes(String(Number(n))))) return null;
-  return `SEV${Number(levels[0])}`;
+  if (levels.some((l) => parseSeverity(l))) return null;
+  return levels[0].toUpperCase();
 }
 
-/** The reply to an invalid severity level (#149). */
+/** The reply to an invalid severity level (#149), naming the scheme's levels. */
 export function invalidSeverityReply(level: string): string {
-  return `There's no ${level}. Severity is SEV1, SEV2 or SEV3.`;
+  const codes = selectableSeverities().map(severityCode);
+  return `There's no ${level}. Severity is ${codes.slice(0, -1).join(", ")} or ${codes[codes.length - 1]}.`;
+}
+
+/** The first severity level named in the text, in the stored form or the scheme's codes (#381). */
+export function severityInText(lower: string): IncidentSeverity | undefined {
+  for (const m of lower.matchAll(/\b(sev[1-4]|p[0-4])\b/g)) {
+    const sev = parseSeverity(m[1]);
+    if (sev) return sev;
+  }
+  return undefined;
 }
 
 /** Parse the first `<@U…>` user mention in the text (the escalate target). */
@@ -161,8 +174,8 @@ function keywordIntent(raw: string): Intent {
     return { action: "status", status: statusHit, text: note || undefined };
   }
 
-  // severity — "set severity to sev1" / "this is sev1"
-  const sevHit = SEVERITIES.find((s) => lower.includes(s));
+  // severity — "set severity to sev1" / "this is sev1" / "make it P0" (#381)
+  const sevHit = severityInText(lower);
   if (sevHit) {
     return { action: "severity", severity: sevHit };
   }
@@ -231,7 +244,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
                 "text (string, optional — the update/escalate message; for status, only an explicit note that follows the new status, " +
                 "never words of the command itself such as \"this\" in \"mark this as monitoring\"; omit when there is none), " +
                 "status (investigating|identified|monitoring, optional), " +
-                "severity (sev1|sev2|sev3, optional), " +
+                `severity (${selectableSeverities().map(severityCode).join("|")}, optional; the team's severity scale, worst first), ` +
                 "target (a Slack user id like U123 parsed from a <@…> mention, optional), " +
                 "routing_path (support|internal|external, for route: support = Support-led, minor, no Engineering needed; " +
                 "internal = Full response, needs Engineering; external = Support-led, an upstream or partner's issue). " +
@@ -252,7 +265,8 @@ export class OpenAiIntentClassifier implements IntentClassifier {
       const routing_path = isRoutingPath((parsed as { routing_path?: unknown }).routing_path)
         ? ((parsed as { routing_path?: RoutingPath }).routing_path)
         : undefined;
-      return { action, text: parsed.text, status: parsed.status, severity: parsed.severity, target, routing_path };
+      const severity = parseSeverity(parsed.severity) ?? undefined;
+      return { action, text: parsed.text, status: parsed.status, severity, target, routing_path };
     } catch {
       return ruleClassify(raw); // network/parse failure → deterministic fallback
     }

@@ -9,6 +9,7 @@
 // endpoint — no SDK dependency (single-tenant, opinionated). Agents authenticate
 // with individual, revocable tokens; no resolve or close action is exposed.
 
+import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
 import { REGIONS, isRegionId, parseRegions, regionsLabel, type RegionId } from "../regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -16,7 +17,7 @@ import { buildReport, periodWindow } from "../reporting/service";
 import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
-import { ROUTING_PATHS, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
+import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
 import { isBareDrillTag } from "../incidents/drills";
@@ -99,7 +100,6 @@ function agentText(v: unknown, field: string, max: number): string | undefined {
 }
 
 const PERIODS = ["7d", "30d", "90d", "all"];
-const SEVERITIES = ["sev1", "sev2", "sev3"] as const;
 
 // Argument checks (#303). A value an agent sends but we cannot use is an error
 // naming what is allowed, never a silent fall back to the default: an agent
@@ -113,10 +113,31 @@ function period(args: Record<string, unknown>): string {
   return p;
 }
 
+/**
+ * Severity values agents may send (#381): the stored ranks the scheme can pick
+ * (sev1..), plus the scheme's own codes (P0..) when it isn't the SEV scheme.
+ */
+function acceptedSeverities(): string[] {
+  const stored = [...selectableSeverities()];
+  return severityScheme() === "sev" ? stored : [...selectableSeverities().map(severityCode), ...stored];
+}
+
+/** The severity argument's schema, built for the scheme in force. */
+const SEVERITY_SCHEMA = {
+  type: "string",
+  get enum() {
+    return acceptedSeverities();
+  },
+  get description() {
+    return `Severity, worst first: ${selectableSeverities().map((s) => `${severityCode(s)} = ${SEVERITY_LABEL[s].split(" · ")[1].toLowerCase()} (${tierMarker(s)})`).join(", ")}. Engineering tiers always get a Full response.`;
+  },
+};
+
 function severityArg(v: unknown): IncidentSeverity | undefined {
   if (v === undefined || v === null) return undefined;
-  if (v !== "sev1" && v !== "sev2" && v !== "sev3") throw new Error(`severity must be one of ${SEVERITIES.join(", ")}`);
-  return v;
+  const sev = parseSeverity(v);
+  if (!sev) throw new Error(`severity must be one of ${acceptedSeverities().join(", ")}`);
+  return sev;
 }
 
 function routingPathArg(v: unknown): RoutingPath | undefined {
@@ -166,7 +187,7 @@ export const MCP_TOOLS: ToolDef[] = [
       properties: {
         name: { type: "string", description: "Short incident title." },
         body: { type: "string", description: "Initial incident description." },
-        severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
+        severity: SEVERITY_SCHEMA,
         routing_path: {
           type: "string",
           enum: ["internal", "external", "support"],
@@ -210,6 +231,7 @@ export const MCP_TOOLS: ToolDef[] = [
       return {
         incident_id: result.incidentId,
         severity: openedSeverity,
+        severity_label: SEVERITY_LABEL[openedSeverity],
         routing_path: openedPath,
         // The response in force, as the channel shows it (#376).
         ...responseFields(openedPath, openedSeverity),
@@ -278,20 +300,18 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "set_severity",
     description:
-      "Change an open incident's severity (sev1 = major, sev2 = partial, sev3 = minor). The result says which response is now in force (SEV1 and SEV2 always get a Full response) and response_changed when the change moved it.",
+      "Change an open incident's severity, in the team's scale (see the severity argument; the stored form sev1 = worst is always accepted). The result says which response is now in force (SEV1 and SEV2 always get a Full response) and response_changed when the change moved it.",
     inputSchema: {
       type: "object",
       properties: {
         incident_id: INCIDENT_ID_SCHEMA,
-        severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
+        severity: SEVERITY_SCHEMA,
       },
       required: ["incident_id", "severity"],
     },
     handler: async (env, args, agentName, tokenId) => {
-      const severity = args.severity;
-      if (severity !== "sev1" && severity !== "sev2" && severity !== "sev3") {
-        throw new Error("severity must be one of sev1, sev2, sev3");
-      }
+      const severity = parseSeverity(args.severity);
+      if (!severity) throw new Error(`severity must be one of ${acceptedSeverities().join(", ")}`);
       const id = await requireOpenIncident(env, args);
       const before = await new D1Db(env.DB).get<{ severity: IncidentSeverity | null; routing_path: RoutingPath | null }>(
         "SELECT severity, routing_path FROM incidents WHERE id = ?", [id],
@@ -315,6 +335,7 @@ export const MCP_TOOLS: ToolDef[] = [
       return {
         incident_id: id,
         severity,
+        severity_label: SEVERITY_LABEL[severity],
         routing_path: path,
         ...response,
         response_changed: responseFor(beforePath, before?.severity) !== response.response,
@@ -411,7 +432,7 @@ export const MCP_TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        severity: { type: "string", enum: ["sev1", "sev2", "sev3"] },
+        severity: SEVERITY_SCHEMA,
         routing_path: { type: "string", enum: ["internal", "external", "support"] },
         limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: "Max rows (default 100, at most 500)." },
       },

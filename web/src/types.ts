@@ -12,13 +12,49 @@ export type IncidentStatus =
   | "monitoring"
   | "resolved";
 
-export type IncidentSeverity = "sev1" | "sev2" | "sev3";
+export type IncidentSeverity = "sev1" | "sev2" | "sev3" | "sev4";
 
+/**
+ * Short severity code per stored rank, in the workspace's scheme (#381).
+ * Defaults to SEV1–3; applySeverityScheme() rewrites it in place at startup
+ * from GET /api/severity-scheme, so every reader shows the right scale.
+ */
 export const SEVERITY_LABEL: Record<IncidentSeverity, string> = {
   sev1: "SEV1",
   sev2: "SEV2",
   sev3: "SEV3",
+  sev4: "SEV3",
 };
+
+export interface SeverityTier {
+  value: IncidentSeverity;
+  code: string;
+  /** e.g. "P0 · Major" */
+  label: string;
+  marker: "Engineering" | "Support";
+  selectable: boolean;
+}
+export interface SeveritySchemeView {
+  scheme: "sev" | "p0" | "p1";
+  name: string;
+  tiers: SeverityTier[];
+}
+
+/** The tiers people can pick, worst first, each marked Engineering or Support. */
+export const SEVERITY_TIERS: SeverityTier[] = [
+  { value: "sev1", code: "SEV1", label: "SEV1 · Major", marker: "Engineering", selectable: true },
+  { value: "sev2", code: "SEV2", label: "SEV2 · Partial", marker: "Engineering", selectable: true },
+  { value: "sev3", code: "SEV3", label: "SEV3 · Minor", marker: "Support", selectable: true },
+];
+
+/** Apply the server's severity scheme (#381). Unknown shapes are ignored. */
+export function applySeverityScheme(view: SeveritySchemeView | null | undefined): void {
+  if (!view || !Array.isArray(view.tiers)) return;
+  for (const t of view.tiers) {
+    if (t.value in SEVERITY_LABEL) SEVERITY_LABEL[t.value] = t.code;
+  }
+  SEVERITY_TIERS.splice(0, SEVERITY_TIERS.length, ...view.tiers.filter((t) => t.selectable));
+}
 
 export type RoutingPath = "internal" | "external" | "support";
 // Responses (#366), mirrors src/status/types.ts: the response is derived from

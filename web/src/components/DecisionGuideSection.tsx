@@ -9,6 +9,7 @@ const SEV_VARIANT: Record<string, "default" | "outline"> = {
   sev1: "default",
   sev2: "outline",
   sev3: "outline",
+  sev4: "outline",
 };
 
 /**

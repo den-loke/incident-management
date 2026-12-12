@@ -119,7 +119,7 @@ export async function acknowledgeEscalation(
 }
 
 /** How long an escalation may sit unanswered before the channel is told (minutes). */
-export const ESCALATE_NUDGE_MIN: Record<string, number> = { sev1: 5, sev2: 10, sev3: 15 };
+export const ESCALATE_NUDGE_MIN: Record<string, number> = { sev1: 5, sev2: 10, sev3: 15, sev4: 15 };
 
 interface SweepRow {
   at: string;

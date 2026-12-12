@@ -9,7 +9,7 @@ import { EmptyState, PageHeader } from "@/components/ui/page";
 import { useState } from "react";
 import { Select } from "@/components/ui/form";
 import type { Incident, StatusResponse } from "@/types";
-import { responseLabel } from "@/types";
+import { responseLabel, SEVERITY_TIERS } from "@/types";
 import { uname } from "@/lib/utils";
 import { agoLabel } from "@/lib/live";
 
@@ -102,9 +102,9 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
             </label>
             <Select className="h-8 w-auto" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label="Filter by severity">
               <option value="">All severities</option>
-              <option value="sev1">SEV1</option>
-              <option value="sev2">SEV2</option>
-              <option value="sev3">SEV3</option>
+              {SEVERITY_TIERS.map((t) => (
+                <option key={t.value} value={t.value}>{t.code}</option>
+              ))}
             </Select>
             <Select className="h-8 w-auto" value={route} onChange={(e) => setRoute(e.target.value)} aria-label="Filter by route">
               <option value="">All responses</option>

@@ -58,7 +58,7 @@ export function SeverityBadge({ severity }: { severity: IncidentSeverity }) {
   if (severity === "sev1") {
     return <Badge variant="default" className="font-semibold">{SEVERITY_LABEL[severity]}</Badge>;
   }
-  if (severity === "sev3") {
+  if (severity === "sev3" || severity === "sev4") {
     return (
       <Badge variant="secondary" className="font-normal text-muted-foreground">
         {SEVERITY_LABEL[severity]}

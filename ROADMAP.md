@@ -15,7 +15,8 @@ configuration layer collapses into opinionated defaults written in code.
 **Deliberately hard-coded — we will NOT build a config layer for these:**
 - **Custom fields** → fixed schema (`affected_services`, `severity`, `lead`, …).
 - **Severities & statuses** → one fixed enum (`investigating → identified → fixing →
-  resolved`, and a fixed severity scale).
+  resolved`, and a fixed severity scale of up to four ranks; a deploy variable picks
+  SEV1–SEV3, P0–P3 or P1–P4 naming, with no settings screen).
 - **Declare form** → one fixed form.
 - **Workflows / automation** → hard-coded rules in the DO, not a trigger→action
   builder. (E.g. "on severity ≥ Major, prompt to update the status page.")

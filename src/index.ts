@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { configureSeverityScheme, severitySchemeView } from "./status/severityScheme";
 import { isRegionId, parseRegions, setIncidentRegions } from "./regions";
 import { parseComponentIds, refreshCardQuietly, setIncidentComponents } from "./incidentComponents";
 import type { Env } from "./env";
@@ -251,10 +252,17 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<Response> {
+    configureSeverityScheme(env); // labels in the workspace's severity scheme (#381)
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ status: "ok" });
+    }
+
+    // The workspace's severity scheme (#381): labels and which tiers can be
+    // picked, for the web app to render. Not sensitive, so no session needed.
+    if (request.method === "GET" && url.pathname === "/api/severity-scheme") {
+      return json(severitySchemeView());
     }
 
     if (request.method === "POST" && url.pathname === "/slack/events") {
@@ -1412,6 +1420,7 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
+    configureSeverityScheme(env);
     ctx.waitUntil(runOncallScheduled(event, env));
   },
 } satisfies ExportedHandler<Env>;

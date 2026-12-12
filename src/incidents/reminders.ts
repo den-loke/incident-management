@@ -40,6 +40,7 @@ export const REMINDER_THRESHOLD_MIN: Record<IncidentSeverity, number> = {
   sev1: 15,
   sev2: 15,
   sev3: 60,
+  sev4: 60,
 };
 
 function thresholdMs(env: Env, severity: IncidentSeverity): number {
