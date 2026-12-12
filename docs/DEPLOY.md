@@ -297,7 +297,7 @@ them as secrets:
 | `MCP_EMA_ISSUER` | The Claude organization's assertion issuer, `https://identity.anthropic.com/issuers/<id>`, from Claude's connector admin settings. Only Claude issuers are accepted. |
 | `MCP_ALLOWED_EMAIL_DOMAIN` | The one email domain allowed to sign in, for example `example.com`. Subdomains don't count. |
 
-1. Apply migrations (`0047_mcp_user_auth.sql` creates the token and replay tables).
+1. Apply migrations (`0048_mcp_user_auth.sql` creates the token and replay tables).
 2. Make sure the Slack app has `users:read.email` (it's in the manifest; reinstall
    the app if you added it later).
 3. Set both secrets, then deploy.
