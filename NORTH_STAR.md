@@ -180,7 +180,10 @@ shape". Rough value order:
    excluded in `vitest.config.ts`).
 3. Match existing conventions: unique per-file test ids + `INSERT OR IGNORE` +
    scoped cleanup (tests in a file share one D1); injected-override fakes for
-   Slack/OpenAI; migrations are idempotent + version-tracked.
+   Slack/OpenAI; migrations are idempotent + version-tracked. Web routes read
+   request bodies through `Body` (`src/http/validate.ts`): a wrong-typed field
+   is refused with a 400 naming the route's error code, never dropped or
+   coerced (`test/architecture.test.ts` enforces it).
 4. Green gate before PR: `npm --prefix web run build` + `npx tsc --noEmit` +
    `npx vitest run`.
 5. Open a PR with `gh pr create --body-file`; keep the human's standing

@@ -162,6 +162,19 @@ lookup never pages or names a real engineer in a drill. Read-only `is_drill = 0`
 filters in reporting SQL stay where they are: they decide what is shown, not
 what is sent. `test/architecture.test.ts` keeps new callers on the policy.
 
+### Web request bodies: one validator
+
+Web routes read JSON bodies with `Body` (`src/http/validate.ts`). A field of the
+wrong type or shape is refused with a 400 carrying the route's own error code
+(the web UI and agents key messages off it); it is never dropped or coerced to a
+default. That rule exists because coercion lost data: a post-mortem save with a
+wrong-typed field wiped it, a non-list `action_items` deleted every item, and
+`done: "true"` reopened an action item. A malformed item inside `action_items`
+is refused too, rather than skipped. Readers throw `BadRequest`, which the
+worker's fetch entry turns into the response. Only the signed webhooks (raw
+bytes for the signature) and the MCP endpoint (JSON-RPC parse errors) read raw
+bodies; `test/architecture.test.ts` enforces it.
+
 ---
 
 ## 7. Auth — Sign in with Slack (OIDC), single-workspace allow-list

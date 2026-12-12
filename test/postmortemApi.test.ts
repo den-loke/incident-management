@@ -157,9 +157,20 @@ describe("post-mortem API", () => {
     const item = pm.action_items[0];
     await req("POST", `/api/postmortem-action-items/${item.id}`, c, { done: true });
 
-    const res = await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+    // A malformed item is refused, not skipped (#419): skipping it deleted
+    // that item, and a refusal loses nothing.
+    const bad = await req("PUT", `/api/incidents/${id}/postmortem`, c, {
       summary: pm.summary,
       action_items: [{ id: item.id, description: "Reworded follow-up" }, "A plain string still works", { nope: 1 }],
+    });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "invalid_action_items" });
+    const unchanged = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(unchanged.action_items.map((a) => a.description)).toEqual(pm.action_items.map((a) => a.description));
+
+    const res = await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: pm.summary,
+      action_items: [{ id: item.id, description: "Reworded follow-up" }, "A plain string still works"],
     });
     expect(res.status).toBe(200);
     const after = (await res.json()) as PostmortemWithItems;

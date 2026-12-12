@@ -71,6 +71,7 @@ import {
 import { buildOncallSection } from "./oncall/webApi";
 import { handleTwilioSms, handleTwilioVoice } from "./oncall/twilioWebhook";
 import { ACCEPT_EMOJI, applyReaction } from "./incidents/suggestions";
+import { BadRequest, Body, isString, refuse } from "./http/validate";
 
 export { Incident } from "./incident";
 export { IncidentCounter } from "./counter";
@@ -106,30 +107,11 @@ function collectUserIds(payload: unknown): string[] {
   return [...ids];
 }
 
-/** Parse a JSON request body, tolerating empty/invalid bodies. */
-async function readJson(
-  request: Request,
-): Promise<Record<string, unknown> | null> {
-  try {
-    const v = await request.json();
-    return typeof v === "object" && v !== null
-      ? (v as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Web text limits, the same as the MCP and practice routes (#312). */
 const WEB_NAME_MAX = 200;
 const WEB_TEXT_MAX = 10000;
-/** A field counts as sent unless it is missing, null or an empty string (the web form sends those for "not chosen"). */
-function given(v: unknown): boolean {
-  return v !== undefined && v !== null && v !== "";
-}
-function tooLong(field: string, max: number): Response {
-  return json({ error: "too_long", field, max, message: `${field} must be ${max} characters or fewer` }, 400);
-}
+/** Longest responder phone accepted (E.164 is at most 16 characters). */
+const PHONE_MAX = 32;
 
 function isIncidentStatus(v: unknown): v is IncidentStatus {
   return (
@@ -138,9 +120,16 @@ function isIncidentStatus(v: unknown): v is IncidentStatus {
   );
 }
 
-/** Coerce an unknown JSON field to a trimmed string (empty when absent). */
-function str(v: unknown): string {
-  return typeof v === "string" ? v : "";
+const isClaimableRole = (v: unknown): v is "engineering_lead" | "customer_support_lead" =>
+  v === "engineering_lead" || v === "customer_support_lead";
+
+/** Affected components from a body: known component ids only (`invalid_components` names the bad one). */
+async function componentsOf(env: Env, b: Body): Promise<string[]> {
+  try {
+    return await parseComponentIds(env, b.raw.components, true);
+  } catch (e) {
+    return refuse("invalid_components", { message: (e as Error).message });
+  }
 }
 
 /** A post-mortem action item from a request body: a string, or {id?, description}. */
@@ -152,6 +141,7 @@ function pmItem(v: unknown): { id?: string; description: string } | null {
   }
   return null;
 }
+const isPmItem = (v: unknown): v is unknown => pmItem(v) !== null;
 
 /** Look up the Slack channel that owns an incident (for posting panels). */
 async function incidentChannel(env: Env, incidentId: string): Promise<string | null> {
@@ -254,7 +244,10 @@ const PM_FIELD_MAX = 20_000;
 const PM_ITEMS_MAX = 50;
 const PM_ITEM_MAX = 2_000;
 
-export default {
+// Web request bodies are read through `Body` (src/http/validate.ts). A field
+// reader that refuses a body throws `BadRequest`; this entry turns it into the
+// 400 it carries, so a handler reads as a straight line.
+const handlers = {
   async fetch(
     request: Request,
     env: Env,
@@ -432,20 +425,20 @@ export default {
       const { isDrillTeamKey, isPhone, addDrillTeamMember, removeDrillTeamMember } = await import("./teams/drill");
       const key = decodeURIComponent(drillMemberMatch[1]);
       if (!isDrillTeamKey(key)) return json({ error: "unknown_team" }, 404);
-      const body = request.method === "POST" ? await readJson(request) : null;
-      const userId =
-        request.method === "POST"
-          ? typeof body?.user_id === "string" ? body.user_id.trim() : ""
-          : drillMemberMatch[2] ? decodeURIComponent(drillMemberMatch[2]) : "";
+      const b = request.method === "POST" ? await Body.from(request) : null;
+      const userId = b
+        ? (b.string("user_id", "user_id_invalid", { trim: true }) ?? "")
+        : drillMemberMatch[2] ? decodeURIComponent(drillMemberMatch[2]) : "";
       if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
       let changed: boolean;
       if (request.method === "POST") {
-        let phone: string | null | undefined;
-        if (body?.phone === null || body?.phone === "") phone = null;
-        else if (typeof body?.phone === "string") {
-          phone = body.phone.replace(/[\s()-]/g, "");
-          if (!isPhone(phone)) return json({ error: "phone_invalid", message: "Use the international format, for example +61412345678." }, 400);
-        } else if (given(body?.phone)) return json({ error: "phone_invalid" }, 400);
+        // Absent: keep the member's phone. null or "": clear it. Otherwise E.164.
+        let phone = b!.nullableString("phone", "phone_invalid");
+        if (phone === "") phone = null;
+        if (phone) {
+          phone = phone.replace(/[\s()-]/g, "");
+          if (!isPhone(phone)) refuse("phone_invalid", { message: "Use the international format, for example +61412345678." });
+        }
         changed = (await addDrillTeamMember(env, key, userId, phone)) !== "noop";
       } else {
         changed = await removeDrillTeamMember(env, key, userId);
@@ -472,13 +465,10 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const key = decodeURIComponent(teamMemberMatch[1]);
       if (!isTeamKey(key)) return json({ error: "unknown_team" }, 404);
-      let userId = "";
-      if (request.method === "POST") {
-        const body = await readJson(request);
-        userId = typeof body?.user_id === "string" ? body.user_id.trim() : "";
-      } else {
-        userId = teamMemberMatch[2] ? decodeURIComponent(teamMemberMatch[2]) : "";
-      }
+      const userId =
+        request.method === "POST"
+          ? ((await Body.from(request)).string("user_id", "user_id_invalid", { trim: true }) ?? "")
+          : teamMemberMatch[2] ? decodeURIComponent(teamMemberMatch[2]) : "";
       if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
       const member = request.method === "POST";
       const outcome = await setTeamMember(env, key, userId, member);
@@ -521,9 +511,9 @@ export default {
         return json({ agents, user_names, can_manage });
       }
       if (!(await canManageAgentTokens(env, session.user_id))) return json({ error: "forbidden_not_engineering" }, 403);
-      const body = await readJson(request);
-      const agentName = str(body?.agent_name).trim();
-      if (!agentName || agentName.length > 120) return json({ error: "agent_name must be between 1 and 120 characters" }, 400);
+      const NAME_RULE = "agent_name must be between 1 and 120 characters";
+      const agentName = (await Body.from(request)).string("agent_name", NAME_RULE, { trim: true }) ?? "";
+      if (!agentName || agentName.length > 120) refuse(NAME_RULE);
       const created = await createAgentToken(env, agentName, session.user_id);
       await recordAudit(env, { actor: `web:${session.user_id}`, action: "mcp_agent_token.create", target_type: "mcp_agent", target_id: created.agent.id, detail: { agent_name: agentName } });
       return json(created, 201);
@@ -647,9 +637,8 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       const alertId = decodeURIComponent(attachMatch[1]);
-      const body = (await request.json().catch(() => null)) as { incident_id?: unknown } | null;
-      const incidentId = typeof body?.incident_id === "string" ? body.incident_id.trim() : "";
-      if (!incidentId || incidentId.length > 64) return json({ error: "incident_id_required" }, 400);
+      const incidentId = (await Body.from(request)).string("incident_id", "incident_id_required", { trim: true, max: 64, longCode: "incident_id_required" });
+      if (!incidentId) refuse("incident_id_required");
       const { attachAlertToIncident, attachRefusalText } = await import("./oncall/attach");
       const out = await attachAlertToIncident(env, alertId, incidentId, `web:${session.user_id}`);
       if (out.result === "attached") {
@@ -684,15 +673,15 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/oncall/responders") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const id = typeof body?.id === "string" ? body.id.trim() : "";
-      if (!id) return json({ error: "id_required" }, 400);
+      const b = await Body.from(request);
+      const id = b.string("id", "id_required", { trim: true });
+      if (!id) refuse("id_required");
+      // A wrong-typed name or phone is refused; it used to be dropped (a phone of
+      // the wrong type silently became "no phone").
+      const name = b.string("name", "invalid_name", { max: WEB_NAME_MAX });
+      const phone = b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }) ?? null;
       try {
-        const r = await addResponder(env, {
-          id,
-          name: typeof body?.name === "string" ? body.name : undefined,
-          phone: typeof body?.phone === "string" ? body.phone : null,
-        });
+        const r = await addResponder(env, { id, name, phone });
         await recordAudit(env, {
           actor: `web:${session.user_id}`,
           action: "oncall.responder.add",
@@ -708,8 +697,9 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/oncall/responders/reorder") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const ids = Array.isArray(body?.ids) ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string") : [];
+      // The whole rotation order: a non-string id used to be dropped, shifting
+      // everyone after it.
+      const ids = (await Body.from(request)).list("ids", isString, "invalid_ids") ?? refuse("invalid_ids");
       const responders = await reorderResponders(env, ids);
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
@@ -724,11 +714,12 @@ export default {
       if (!session) return json({ error: "unauthorized" }, 401);
       const id = decodeURIComponent(responderMatch[1]);
       if (request.method === "PATCH") {
-        const body = await readJson(request);
+        // Only the keys sent change; null clears the phone. A wrong type is refused, not ignored.
+        const b = await Body.from(request);
         const edit = {
-          name: typeof body?.name === "string" ? body.name : undefined,
-          phone: body?.phone === null ? null : typeof body?.phone === "string" ? body.phone : undefined,
-          active: typeof body?.active === "boolean" ? body.active : undefined,
+          name: b.string("name", "invalid_name", { max: WEB_NAME_MAX }),
+          phone: b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }),
+          active: b.boolean("active", "invalid_active"),
         };
         const r = await updateResponder(env, id, edit);
         if (!r) return json({ error: "not_found" }, 404);
@@ -758,13 +749,12 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/oncall/overrides") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const responder = typeof body?.responder === "string" ? body.responder.trim() : "";
-      const startsAt = typeof body?.starts_at === "string" ? body.starts_at : "";
-      const endsAt = typeof body?.ends_at === "string" ? body.ends_at : "";
-      if (!responder || !startsAt || !endsAt) {
-        return json({ error: "responder_starts_ends_required" }, 400);
-      }
+      const b = await Body.from(request);
+      const MISSING = "responder_starts_ends_required";
+      const responder = b.string("responder", MISSING, { trim: true }) ?? "";
+      const startsAt = b.string("starts_at", MISSING) ?? "";
+      const endsAt = b.string("ends_at", MISSING) ?? "";
+      if (!responder || !startsAt || !endsAt) refuse(MISSING);
       if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
         return json({ error: "invalid_dates" }, 400);
       }
@@ -798,13 +788,12 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/maintenance") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const title = typeof body?.title === "string" ? body.title.trim() : "";
-      const startsAt = typeof body?.starts_at === "string" ? body.starts_at : "";
-      const endsAt = typeof body?.ends_at === "string" ? body.ends_at : "";
-      if (!title || !startsAt || !endsAt) {
-        return json({ error: "title_starts_ends_required" }, 400);
-      }
+      const b = await Body.from(request);
+      const MISSING = "title_starts_ends_required";
+      const title = b.string("title", MISSING, { trim: true }) ?? "";
+      const startsAt = b.string("starts_at", MISSING) ?? "";
+      const endsAt = b.string("ends_at", MISSING) ?? "";
+      if (!title || !startsAt || !endsAt) refuse(MISSING);
       if (title.length > 200) return json({ error: "title_too_long" }, 400);
       if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
         return json({ error: "invalid_dates" }, 400);
@@ -817,16 +806,11 @@ export default {
       }
       // Bounds: a window nobody can read or that outlives the plan is a mistake.
       if (Date.parse(endsAt) - Date.parse(startsAt) > MAINT_MAX_MS) return json({ error: "window_too_long" }, 400);
-      if (typeof body?.body === "string" && body.body.length > MAINT_BODY_MAX) return json({ error: "body_too_long" }, 400);
-      if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
-        return json({ error: "invalid_regions" }, 400);
-      }
-      // A string or a non-string entry used to be dropped silently, saving a window on no component (#410).
-      if (given(body?.components) && !(Array.isArray(body?.components) && (body.components as unknown[]).every((c) => typeof c === "string"))) {
-        return json({ error: "invalid_components" }, 400);
-      }
-      const requested = Array.isArray(body?.components) ? (body.components as string[]) : [];
-      const components = [...new Set(requested)];
+      // A wrong-typed body is refused; it used to be dropped. A string or a
+      // non-string component used to save a window on no component (#410).
+      const note = b.string("body", "invalid_body", { max: MAINT_BODY_MAX, longCode: "body_too_long" });
+      const regions = parseRegions(b.list("regions", isRegionId, "invalid_regions"));
+      const components = [...new Set(b.list("components", isString, "invalid_components") ?? [])];
       if (components.length > 20) return json({ error: "too_many_components" }, 400);
       if (components.length > 0) {
         // Only real components: an unknown id used to be accepted and then did nothing.
@@ -835,9 +819,9 @@ export default {
       }
       const w = await scheduleMaintenance(env, {
         title,
-        body: typeof body?.body === "string" ? body.body : undefined,
+        body: note,
         components,
-        regions: parseRegions(body?.regions),
+        regions,
         starts_at: startsAt,
         ends_at: endsAt,
       });
@@ -868,35 +852,21 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/incidents") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const name = typeof body?.name === "string" ? body.name.trim() : "";
-      // A name that is only a drill tag ("[E2E]") is no name at all (#347).
-      if (!name || isBareDrillTag(name)) return json({ error: "name_required" }, 400);
       // Same limits and strictness as the MCP and practice routes (#312): a
       // bad value is refused, not dropped on the way to a default.
-      if (name.length > WEB_NAME_MAX) return tooLong("name", WEB_NAME_MAX);
-      if (given(body?.body) && typeof body?.body !== "string") return json({ error: "invalid_body" }, 400);
-      const note = typeof body?.body === "string" ? body.body : undefined;
-      if (note && note.trim().length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
-      if (given(body?.severity) && !isIncidentSeverity(body?.severity)) return json({ error: "invalid_severity" }, 400);
-      if (given(body?.routing_path) && !isRoutingPath(body?.routing_path)) return json({ error: "invalid_routing_path" }, 400);
-      if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
-        return json({ error: "invalid_regions" }, 400);
-      }
-      const severity = isIncidentSeverity(body?.severity) ? body.severity : undefined;
-      const routingPath = isRoutingPath(body?.routing_path) ? body.routing_path : undefined;
-      const regions = parseRegions(body?.regions);
-      let components: string[];
-      try {
-        components = await parseComponentIds(env, body?.components, true);
-      } catch (e) {
-        return json({ error: "invalid_components", message: (e as Error).message }, 400);
-      }
+      const b = await Body.from(request);
+      const name = b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX });
+      // A name that is only a drill tag ("[E2E]") is no name at all (#347).
+      if (!name || isBareDrillTag(name)) refuse("name_required");
+      const note = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });
+      const severity = b.oneOf("severity", isIncidentSeverity, "invalid_severity");
+      const routingPath = b.oneOf("routing_path", isRoutingPath, "invalid_routing_path");
+      const regions = parseRegions(b.list("regions", isRegionId, "invalid_regions"));
+      const components = await componentsOf(env, b);
       // {drill: true} starts a drill (#317); {page: true} with it also pages the drill on-call.
-      if (given(body?.drill) && typeof body?.drill !== "boolean") return json({ error: "invalid_drill" }, 400);
-      if (given(body?.page) && typeof body?.page !== "boolean") return json({ error: "invalid_page" }, 400);
-      const drill = body?.drill === true;
-      if (body?.page === true && !drill) return json({ error: "page_needs_drill", message: "Only a drill can page the drill on-call." }, 400);
+      const drill = b.boolean("drill", "invalid_drill") === true;
+      const page = b.boolean("page", "invalid_page") === true;
+      if (page && !drill) refuse("page_needs_drill", { message: "Only a drill can page the drill on-call." });
       const result = await declareIncident(env, name, note, severity, routingPath, {
         declaredBy: session.user_id,
         regions,
@@ -921,10 +891,10 @@ export default {
         target_id: result.incidentId,
         detail: { name, severity: severity ?? null, routing_path: routingPath ?? null, regions, components, ...(drill ? { drill: true } : {}) },
       });
-      if (drill && body?.page === true) {
+      if (drill && page) {
         const { pageDrillOnCall } = await import("./incidents/drillPage");
-        const page = await pageDrillOnCall(env, result.incidentId, `web:${session.user_id}`);
-        return json({ ...result, drill_page: page.result }, 201);
+        const paged = await pageDrillOnCall(env, result.incidentId, `web:${session.user_id}`);
+        return json({ ...result, drill_page: paged.result }, 201);
       }
       return json(result, 201);
     }
@@ -946,12 +916,10 @@ export default {
     if (request.method === "PUT" && regionsMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      if (!Array.isArray(body?.regions) || !(body.regions as unknown[]).every((r) => isRegionId(r))) {
-        return json({ error: "invalid_regions" }, 400);
-      }
+      const listed = (await Body.from(request)).list("regions", isRegionId, "invalid_regions");
+      if (!listed) refuse("invalid_regions");
       const id = decodeURIComponent(regionsMatch[1]);
-      const regions = parseRegions(body.regions);
+      const regions = parseRegions(listed);
       // Open incidents only, like severity, route and components (#312); the setter refuses a resolved one.
       const outcome = await setIncidentRegions(env, id, regions, session.user_id);
       if (outcome === "not_found") return json({ error: "not_found" }, 404);
@@ -970,13 +938,7 @@ export default {
     if (request.method === "PUT" && componentsMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      let components: string[];
-      try {
-        components = await parseComponentIds(env, body?.components, true);
-      } catch (e) {
-        return json({ error: "invalid_components", message: (e as Error).message }, 400);
-      }
+      const components = await componentsOf(env, await Body.from(request));
       const id = decodeURIComponent(componentsMatch[1]);
       const outcome = await setIncidentComponents(env, id, components);
       if (outcome === "not_found") return json({ error: "not_found" }, 404);
@@ -996,9 +958,7 @@ export default {
     if (request.method === "POST" && rolesMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const role = body?.role;
-      if (role !== "engineering_lead" && role !== "customer_support_lead") return json({ error: "invalid_role" }, 400);
+      const role = (await Body.from(request)).oneOf("role", isClaimableRole, "invalid_role") ?? refuse("invalid_role");
       const id = decodeURIComponent(rolesMatch[1]);
       const chan = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ?").bind(id).first<{ channel: string }>();
       const exists = await env.DB.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").bind(id).first();
@@ -1023,11 +983,10 @@ export default {
     if (request.method === "PUT" && routingMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      if (!isRoutingPath(body?.routing_path)) return json({ error: "invalid_routing_path" }, 400);
+      const routingPath = (await Body.from(request)).oneOf("routing_path", isRoutingPath, "invalid_routing_path") ?? refuse("invalid_routing_path");
       const id = decodeURIComponent(routingMatch[1]);
       const { setRoutingPath } = await import("./incidents/routing");
-      const outcome = await setRoutingPath(env, id, body.routing_path, `web:${session.user_id}`);
+      const outcome = await setRoutingPath(env, id, routingPath, `web:${session.user_id}`);
       if (outcome === "not_found") return json({ error: "not_found" }, 404);
       if (outcome === "resolved") return json({ error: "resolved" }, 409);
       if (outcome === "full_required") {
@@ -1040,20 +999,17 @@ export default {
           action: "incident.route.set",
           target_type: "incident",
           target_id: id,
-          detail: { routing_path: body.routing_path },
+          detail: { routing_path: routingPath },
         });
       }
-      return json({ ok: true, routing_path: body.routing_path });
+      return json({ ok: true, routing_path: routingPath });
     }
     const severityMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/severity$/);
     if (request.method === "PUT" && severityMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      if (!isIncidentSeverity(body?.severity)) {
-        return json({ error: "invalid_severity" }, 400);
-      }
-      const outcome = await setSeverity(env, decodeURIComponent(severityMatch[1]), body.severity, session.user_id);
+      const severity = (await Body.from(request)).oneOf("severity", isIncidentSeverity, "invalid_severity") ?? refuse("invalid_severity");
+      const outcome = await setSeverity(env, decodeURIComponent(severityMatch[1]), severity, session.user_id);
       if (outcome === "resolved") return json({ error: "resolved" }, 409);
       if (outcome === "changed") {
         await recordAudit(env, {
@@ -1061,7 +1017,7 @@ export default {
           action: "incident.severity.set",
           target_type: "incident",
           target_id: decodeURIComponent(severityMatch[1]),
-          detail: { severity: body.severity },
+          detail: { severity },
         });
       }
       return outcome === "not_found" ? json({ error: "not_found" }, 404) : json({ ok: true });
@@ -1071,13 +1027,11 @@ export default {
     if (request.method === "POST" && updateMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const text = typeof body?.body === "string" ? body.body.trim() : "";
-      if (!text) return json({ error: "body_required" }, 400);
-      if (text.length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
+      const b = await Body.from(request);
+      const text = b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX });
+      if (!text) refuse("body_required");
       // An unknown status is refused, not posted as a plain update (#312).
-      if (given(body?.status) && !isIncidentStatus(body?.status)) return json({ error: "invalid_status" }, 400);
-      const status = isIncidentStatus(body?.status) ? body.status : undefined;
+      const status = b.oneOf("status", isIncidentStatus, "invalid_status");
       // Resolving is a two-person sign-off (invariant 5): an update can't do it.
       if (status === "resolved") {
         return json({ error: "use_resolve_request", message: "Request resolve instead; a different person confirms it." }, 400);
@@ -1108,10 +1062,7 @@ export default {
     if (request.method === "POST" && resolveMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      if (given(body?.body) && typeof body?.body !== "string") return json({ error: "invalid_body" }, 400);
-      const note = typeof body?.body === "string" ? body.body : undefined;
-      if (note && note.trim().length > WEB_TEXT_MAX) return tooLong("body", WEB_TEXT_MAX);
+      const note = (await Body.from(request)).string("body", "invalid_body", { max: WEB_TEXT_MAX });
       const incidentId = decodeURIComponent(resolveMatch[1]);
       if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
       // Joint sign-off: this REQUESTS resolution; a different person confirms.
@@ -1182,8 +1133,7 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       const incidentId = decodeURIComponent(jiraLinkMatch[1]);
-      const body = await readJson(request);
-      const key = typeof body?.key === "string" ? body.key : "";
+      const key = (await Body.from(request)).string("key", "invalid_key") ?? "";
       const outcome = await linkExistingJira(env, incidentId, key, `web:${session.user_id}`);
       if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
       if (outcome.result === "invalid_key") return json({ error: "invalid_key" }, 400);
@@ -1221,8 +1171,7 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/ask") {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const body = await readJson(request);
-      const question = typeof body?.question === "string" ? body.question : "";
+      const question = (await Body.from(request)).string("question", "invalid_question") ?? "";
       const { askQuestion } = await import("./ask/service");
       const out = await askQuestion(env, question, `web:${session.user_id}`);
       if (out.ok) return json(out);
@@ -1249,7 +1198,7 @@ export default {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
       if (request.method === "GET") return json(severityDefinitionsView());
-      const parsed = parseDefinitionEdits(await readJson(request));
+      const parsed = parseDefinitionEdits((await Body.from(request)).raw);
       if ("error" in parsed) return json({ error: parsed.error }, 400);
       const actor = `web:${session.user_id}`;
       const changed = await saveSeverityDefinitions(env, parsed.edits, actor);
@@ -1335,29 +1284,28 @@ export default {
       }
       // PUT => save human edits.
       if (request.method === "PUT") {
-        const b = await readJson(request);
+        const b = await Body.from(request);
+        // Read and check the body first: a wrong-typed field used to save as ""
+        // (wiping it), a non-list action_items deleted every item, and a
+        // malformed item was skipped (deleting that item). All are refused now.
+        const text = (field: string) => b.string(field, `invalid_${field}`, { max: PM_FIELD_MAX, longCode: "too_long" }) ?? "";
+        const draft = {
+          summary: text("summary"),
+          impact: text("impact"),
+          root_cause: text("root_cause"),
+          contributing_factors: text("contributing_factors"),
+          // Strings, or {id, description} so a reworded item keeps its owner/due (#291).
+          action_items: (b.list("action_items", isPmItem, "invalid_action_items") ?? []).map((x) => pmItem(x)!),
+        };
+        if (draft.action_items.length > PM_ITEMS_MAX || draft.action_items.some((x) => x.description.length > PM_ITEM_MAX)) {
+          refuse("too_long");
+        }
         // Unknown incident: 404, not an FK failure that surfaces as an HTML 500.
         const known = await new D1Db(env.DB).get("SELECT id FROM incidents WHERE id = ?", [incidentId]);
         if (!known) return json({ error: "not_found" }, 404);
         // A published post-mortem is final; saving silently did nothing before.
         if ((await store.get(incidentId))?.status === "published") return json({ error: "already_published" }, 409);
-        const fields = [b?.summary, b?.impact, b?.root_cause, b?.contributing_factors];
-        const items = Array.isArray(b?.action_items) ? (b.action_items as unknown[]) : [];
-        if (
-          fields.some((f) => typeof f === "string" && f.length > PM_FIELD_MAX) ||
-          items.length > PM_ITEMS_MAX ||
-          items.some((x) => (pmItem(x)?.description.length ?? 0) > PM_ITEM_MAX)
-        ) {
-          return json({ error: "too_long" }, 400);
-        }
-        const pm = await store.saveDraft(incidentId, {
-          summary: str(b?.summary),
-          impact: str(b?.impact),
-          root_cause: str(b?.root_cause),
-          contributing_factors: str(b?.contributing_factors),
-          // Strings, or {id, description} so a reworded item keeps its owner/due (#291).
-          action_items: items.map(pmItem).filter((x) => x !== null),
-        });
+        const pm = await store.saveDraft(incidentId, draft);
         await recordAudit(env, { actor: `web:${session.user_id}`, action: "postmortem.save", target_type: "incident", target_id: incidentId });
         return json(pm);
       }
@@ -1418,22 +1366,26 @@ export default {
     if (request.method === "POST" && aiMatch) {
       const session = await getSession(request, env);
       if (!session) return json({ error: "unauthorized" }, 401);
-      const b = await readJson(request);
+      const body = await Body.from(request);
+      const b = body.raw;
+      // `done` must be a boolean: "true" used to be ignored, and with no other
+      // key the legacy bare-POST path then REOPENED the item.
+      const doneSent = body.boolean("done", "bad_done");
       const store = new PostmortemStore(new D1Db(env.DB));
       const itemId = decodeURIComponent(aiMatch[1]);
       // Owner and due date (#275): only the keys sent change; null clears.
       const patch: { owner?: string | null; owner_slack_id?: string | null; due_at?: string | null } = {};
-      if (b && "owner_slack_id" in b) {
+      if ("owner_slack_id" in b) {
         const v = b.owner_slack_id;
         if (v !== null && !(typeof v === "string" && /^[UW][A-Z0-9]{2,20}$/.test(v))) return json({ error: "bad_owner" }, 400);
         patch.owner_slack_id = v as string | null;
       }
-      if (b && "owner" in b) {
+      if ("owner" in b) {
         const v = b.owner;
         if (v !== null && !(typeof v === "string" && v.length <= 100)) return json({ error: "bad_owner" }, 400);
         patch.owner = v as string | null;
       }
-      if (b && "due_at" in b) {
+      if ("due_at" in b) {
         const v = b.due_at;
         if (v !== null && !(typeof v === "string" && !Number.isNaN(Date.parse(v)))) return json({ error: "bad_due_at" }, 400);
         patch.due_at = v === null ? null : new Date(v as string).toISOString();
@@ -1441,11 +1393,11 @@ export default {
       // An unknown item is a 404 whatever is being changed (#391): done,
       // a bare POST, or owner/due. Checked once, before anything is written.
       if (!(await store.actionItemExists(itemId))) return json({ error: "not_found" }, 404);
-      if (b && typeof b.done === "boolean") await store.setActionItemDone(itemId, b.done);
+      if (doneSent !== undefined) await store.setActionItemDone(itemId, doneSent);
       else if (!Object.keys(patch).length) await store.setActionItemDone(itemId, false); // legacy: bare POST reopened
       if (Object.keys(patch).length) await store.setActionItemOwnerDue(itemId, patch);
       // A bare POST reopens the item (legacy), so it is audited as done: false.
-      const done = b && typeof b.done === "boolean" ? b.done : Object.keys(patch).length ? undefined : false;
+      const done = doneSent !== undefined ? doneSent : Object.keys(patch).length ? undefined : false;
       const changed = { ...patch, ...(done === undefined ? {} : { done }) };
       if (Object.keys(changed).length) {
         await recordAudit(env, {
@@ -1489,5 +1441,17 @@ export default {
   ): Promise<void> {
     configureSeverityScheme(env);
     ctx.waitUntil(runOncallScheduled(event, env));
+  },
+} satisfies ExportedHandler<Env>;
+
+export default {
+  ...handlers,
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    try {
+      return await handlers.fetch(request, env, ctx);
+    } catch (e) {
+      if (e instanceof BadRequest) return e.response;
+      throw e;
+    }
   },
 } satisfies ExportedHandler<Env>;
