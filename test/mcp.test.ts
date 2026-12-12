@@ -186,6 +186,51 @@ describe("MCP connector (/mcp)", () => {
     expect(res.status).toBe(202);
   });
 
+  it("ping, initialize and tools/list sent as notifications get no reply (#400)", async () => {
+    for (const method of ["ping", "initialize", "tools/list"]) {
+      const res = await rpc({ jsonrpc: "2.0", method });
+      expect(res.status).toBe(202);
+      expect(await res.text()).toBe("");
+      expect((await rpc({ jsonrpc: "2.0", id: null, method })).status).toBe(202);
+    }
+  });
+
+  it("a tools/call notification still runs the tool but gets no reply, even on error (#400)", async () => {
+    const res = await rpc({ jsonrpc: "2.0", method: "tools/call", params: { name: "list_follow_ups", arguments: {} } });
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    const bad = await rpc({ jsonrpc: "2.0", method: "tools/call", params: { name: "nope" } });
+    expect(bad.status).toBe(202);
+    // The tool itself still runs: swap a read-only tool's handler for a counter.
+    const { dispatchMcp, MCP_TOOLS } = await import("../src/mcp/server");
+    const tool = MCP_TOOLS.find((t) => t.name === "list_follow_ups")!;
+    const original = tool.handler;
+    let runs = 0;
+    tool.handler = async () => { runs++; return { ok: true }; };
+    try {
+      const reply = await dispatchMcp(env as any, { jsonrpc: "2.0", method: "tools/call", params: { name: "list_follow_ups", arguments: {} } }, AGENT_NAME);
+      expect(reply).toBeNull();
+      expect(runs).toBe(1);
+      const failing = await dispatchMcp(env as any, { jsonrpc: "2.0", method: "tools/call", params: { name: "list_follow_ups", arguments: [] } }, AGENT_NAME);
+      expect(failing).toBeNull();
+    } finally {
+      tool.handler = original;
+    }
+  });
+
+  it("a batch drops replies to tools/call notifications, and a notification-only batch gets 202 (#400)", async () => {
+    const res = await rpc([
+      { jsonrpc: "2.0", id: 20, method: "ping" },
+      { jsonrpc: "2.0", method: "tools/call", params: { name: "list_follow_ups", arguments: {} } },
+      { jsonrpc: "2.0", id: 21, method: "ping" },
+    ]);
+    const arr = (await res.json()) as { id: number }[];
+    expect(arr.map((r) => r.id).sort()).toEqual([20, 21]);
+    const only = await rpc([{ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", method: "ping" }]);
+    expect(only.status).toBe(202);
+    expect(await only.text()).toBe("");
+  });
+
   it("GET and other non-POST methods on /mcp answer 405 with Allow: POST, with or without a token", async () => {
     for (const method of ["GET", "PUT", "DELETE"]) {
       const res = await SELF.fetch("https://x.example/mcp", { method, headers: { accept: "text/event-stream" } });
