@@ -17,7 +17,7 @@ import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
-import { neutralizeBroadcasts } from "./slack/escape";
+import { neutralizeBroadcasts, type ChangeBy } from "./slack/escape";
 import { isRepeatSummary } from "./incidents/summaryDedupe";
 import { isDrillName } from "./incidents/drills";
 
@@ -96,13 +96,13 @@ interface SetSeverityIfOpenCommand {
   cmd: "setSeverityIfOpen";
   severity: IncidentSeverity;
   /** Name of the agent making the change (#304). */
-  agent?: string;
+  agent?: ChangeBy;
 }
 interface SetRegionsIfOpenCommand {
   cmd: "setRegionsIfOpen";
   regions: string[];
   /** Name of the agent making the change (#304). */
-  agent?: string;
+  agent?: ChangeBy;
 }
 interface ResolveCommand {
   cmd: "resolve";

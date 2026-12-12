@@ -5,7 +5,7 @@
 // doesn't belong in the sink fan-out. See ROADMAP.md.
 
 import type { Env } from "../env";
-import { agentLabel, agentPlainLabel } from "../slack/escape";
+import { changeByLabel, changeByPlainLabel, type ChangeBy } from "../slack/escape";
 import { D1Db } from "../status/d1";
 import {
   RESPONSE_LABEL,
@@ -85,7 +85,7 @@ export async function setSeverity(
   /** Slack user id (or `web:<id>`) of whoever changed it, named in the channel notice. */
   actor?: string,
   /** `agent`: name of the MCP agent that changed it, named in the notice and the timeline (#304). */
-  opts: { agent?: string } = {},
+  opts: { agent?: ChangeBy } = {},
 ): Promise<SeverityOutcome> {
   const db = new D1Db(env.DB);
   // Compare-and-swap: the write only lands if severity is still what we read,
@@ -113,7 +113,7 @@ export async function setSeverity(
     [
       uid("iu"),
       incidentId,
-      `Severity set to ${SEVERITY_LABEL[severity]}${opts.agent ? ` by ${agentPlainLabel(opts.agent)}` : ""}.`,
+      `Severity set to ${SEVERITY_LABEL[severity]}${opts.agent ? ` by ${changeByPlainLabel(opts.agent)}` : ""}.`,
       inc.status,
       nowIso(),
     ],
@@ -154,7 +154,7 @@ export async function setSeverity(
     const from = inc.severity ? ` from ${SEVERITY_LABEL[inc.severity]}` : "";
     const user = actor?.replace(/^web:/, "");
     const by = opts.agent
-      ? ` by ${agentLabel(opts.agent)}`
+      ? ` by ${changeByLabel(opts.agent)}`
       : user && /^[UW][A-Z0-9]{6,}$/.test(user) ? ` by <@${user}>` : "";
     const extra = keptFull ? keptFullNotice() : responseChangeNotice(path, inc.severity, severity);
     await announceInChannel(

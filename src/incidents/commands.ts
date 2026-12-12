@@ -10,7 +10,7 @@ import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../co
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts, type ChangeBy } from "../slack/escape";
 import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
 import { soakDurationLabel } from "./soakFormat";
 
@@ -406,7 +406,7 @@ export async function setSeverityIfOpen(
   incidentId: string,
   severity: IncidentSeverity,
   /** Name of the agent making the change, named in the channel notice and timeline. */
-  agent?: string,
+  agent?: ChangeBy,
 ): Promise<"ok" | "resolved" | "not_found"> {
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity, agent }));
@@ -420,7 +420,7 @@ export async function setRegionsIfOpen(
   incidentId: string,
   regions: RegionId[],
   /** Name of the agent making the change, named in the channel notice and timeline. */
-  agent?: string,
+  agent?: ChangeBy,
 ): Promise<"ok" | "resolved" | "not_found"> {
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "setRegionsIfOpen", regions, agent }));

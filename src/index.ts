@@ -54,7 +54,8 @@ import { mapZendeskWebhook, verifyZendeskSignature, type ZendeskWebhookBody } fr
 import { resolveTeams, setTeamMember, isTeamKey } from "./teams/service";
 import { StakeholderStore } from "./stakeholders/store";
 import { resolveNames } from "./slack/directory";
-import { dispatchMcp, readMcpBearer } from "./mcp/server";
+import { dispatchMcp, readMcpBearer, type McpCaller } from "./mcp/server";
+import { authenticateUserToken, authorizationServerMetadata, emaConfig, handleTokenRequest, protectedResourceMetadata, wwwAuthenticate } from "./mcp/userAuth";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "./mcp/agentTokens";
 import { handlePracticeRequest } from "./practice/api";
 import { handleFeatureRequestRoute } from "./requests/api";
@@ -88,8 +89,9 @@ function collectUserIds(payload: unknown): string[] {
   const re = /^[UW][A-Z0-9]{6,}$/;
   const walk = (v: unknown): void => {
     if (typeof v === "string") {
-      // `web:U…` is the same person acting from the dashboard.
-      const id = v.replace(/^web:/, "");
+      // `web:U…` is the same person acting from the dashboard, `claude:U…` from
+      // the MCP connector in Claude (#382).
+      const id = v.replace(/^(?:web|claude):/, "");
       if (re.test(id)) ids.add(id);
       // Mentions inside free text (timeline bodies, channel messages), e.g.
       // "<@U0BOT> set severity to sev1" — the web renders these as names (#159).
@@ -546,10 +548,42 @@ export default {
         headers: { Allow: "POST", "content-type": "application/json" },
       });
     }
+    // Per-user sign-in through Claude (#382): discovery documents and the token
+    // endpoint exist only while MCP_EMA_ISSUER and MCP_ALLOWED_EMAIL_DOMAIN are set.
+    if (request.method === "GET" && (url.pathname === "/.well-known/oauth-protected-resource" || url.pathname === "/.well-known/oauth-protected-resource/mcp")) {
+      if (!emaConfig(env)) return json({ error: "not_found" }, 404);
+      return json(protectedResourceMetadata(url.origin));
+    }
+    if (request.method === "GET" && url.pathname === "/.well-known/oauth-authorization-server") {
+      if (!emaConfig(env)) return json({ error: "not_found" }, 404);
+      return json(authorizationServerMetadata(url.origin));
+    }
+    if (request.method === "POST" && url.pathname === "/oauth/token") {
+      return handleTokenRequest(request, env, async (o) => {
+        if (o.ok) {
+          await recordAudit(env, { actor: `claude:${o.slackUserId}`, action: "mcp_user_token.issue", target_type: "mcp_user", target_id: o.slackUserId, source: "mcp", detail: { sub: o.sub } });
+        } else if (o.verified) {
+          // Only refusals of a genuinely signed assertion; unsigned junk isn't logged.
+          await recordAudit(env, { actor: "system:mcp-auth", action: "mcp_user_token.refuse", source: "mcp", detail: { reason: o.reason, sub: o.sub ?? null } });
+        }
+      });
+    }
+
     if (request.method === "POST" && url.pathname === "/mcp") {
       const bearer = readMcpBearer(request.headers);
+      // A minted agent token, or an access token issued to a person (#382).
+      let caller: McpCaller | null = null;
       const agent = bearer ? await authorizeAgent(env, bearer) : null;
-      if (!agent) return json({ error: "unauthorized" }, 401);
+      if (agent) caller = { kind: "agent", agentName: agent.agent_name, tokenId: agent.id };
+      else if (bearer) {
+        const person = await authenticateUserToken(env, bearer);
+        if (person) caller = { kind: "user", slackUserId: person.slackUserId, sub: person.sub };
+      }
+      if (!caller) {
+        const res = json({ error: "unauthorized" }, 401);
+        if (emaConfig(env)) res.headers.set("www-authenticate", wwwAuthenticate(url.origin));
+        return res;
+      }
       let payload: unknown;
       try {
         payload = await request.json();
@@ -561,13 +595,13 @@ export default {
         if (!payload.length) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } }, 400);
         const out = [];
         for (const req of payload) {
-          const res = await dispatchMcp(env, req, agent.agent_name, agent.id);
+          const res = await dispatchMcp(env, req, caller);
           if (res) out.push(res);
         }
         // A batch of only notifications gets no reply at all, like a single one (#400).
         return out.length ? json(out) : new Response(null, { status: 202 });
       }
-      const res = await dispatchMcp(env, payload, agent.agent_name, agent.id);
+      const res = await dispatchMcp(env, payload, caller);
       return res ? json(res) : new Response(null, { status: 202 });
     }
 

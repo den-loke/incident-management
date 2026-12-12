@@ -409,7 +409,7 @@ Detail on the real gaps:
   MCP-over-HTTP at **`POST /mcp`** (`src/mcp/server.ts`) — a minimal, self-contained
   JSON-RPC 2.0 handler for the core MCP methods (`initialize` / `tools/list` /
   `tools/call`, plus `ping` + `notifications/initialized`), no SDK dependency
-  (single-tenant, opinionated). Per-agent bearer tokens are managed on the web MCP agents page (Engineering members only), stored as SHA-256 hashes, immediately revocable, and only valid while their creator is on the Engineering team.
+  (single-tenant, opinionated). Per-agent bearer tokens are managed on the web MCP agents page (Engineering members only), stored as SHA-256 hashes, immediately revocable, and only valid while their creator is on the Engineering team. People can also sign in as themselves from Claude through Enterprise Managed Auth (#382): Claude-issued assertions only, one allowed email domain, matched to a Slack user by email, one-hour tokens, actions credited to the person.
   Read-only analytics tools plus narrowly scoped live-response actions: `raise_incident`, `post_update`, `set_status` (investigating/identified/monitoring only) and `set_severity`, each audited with the agent as actor (`mcp:<agent>`). The three tools that target an existing incident refuse resolved incidents. No MCP resolve/close tools are exposed: resolve stays a human joint sign-off.
   `get_report` (metrics over a period), `get_insights` (severity/path/monthly-trend +
   MTTR breakdowns), `list_follow_ups` (cross-incident action items), `list_incidents`

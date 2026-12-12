@@ -63,9 +63,33 @@ export function neutralizeBroadcasts(s: string): string {
 }
 
 /**
+ * Who made a change through MCP (#382): an agent, by its free-text name, or a
+ * person signed in through Claude, by Slack id. A person is a separate shape,
+ * not a string, so no agent name can pass itself off as someone's mention.
+ */
+export type ChangeBy = string | { slackUserId: string };
+
+const SLACK_USER_ID = /^[UW][A-Z0-9]{2,}$/;
+
+/** The Slack (mrkdwn) form: an agent's robot label, or a person's mention. */
+export function changeByLabel(by: ChangeBy): string {
+  if (typeof by === "string") return agentLabel(by);
+  return SLACK_USER_ID.test(by.slackUserId) ? `<@${by.slackUserId}> (via Claude)` : "someone (via Claude)";
+}
+
+/** The timeline (plain text) form. Timeline text names people as mentions too. */
+export function changeByPlainLabel(by: ChangeBy): string {
+  if (typeof by === "string") return agentPlainLabel(by);
+  return changeByLabel(by);
+}
+
+/**
  * The agent attribution as plain text, for timeline entries. Broadcasts are
- * defused because timeline text can be replayed into Slack (catch-ups, summaries).
+ * defused because timeline text can be replayed into Slack (catch-ups, summaries),
+ * and user mentions are flattened to "@U…" so an agent's free-text name can't
+ * render as a person on the timeline (#382).
  */
 export function agentPlainLabel(agentName: string): string {
-  return `${neutralizeBroadcasts(agentName)} (agent)`;
+  const flat = agentName.replace(/<(@[UW][A-Z0-9]+)(?:\|[^>]*)?>/g, "$1");
+  return `${neutralizeBroadcasts(flat)} (agent)`;
 }
