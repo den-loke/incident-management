@@ -47,14 +47,29 @@ interface StringOpts {
 export class Body {
   constructor(readonly raw: Record<string, unknown>) {}
 
-  /** Read a JSON object body. Empty or invalid JSON reads as {} (every field "not sent"), as before. */
+  /**
+   * Read a JSON object body. An empty body reads as {} (every field "not
+   * sent"); a body that is not valid JSON, or is JSON but not an object
+   * (an array, a string, null), is refused with 400 `bad_json` (#428). It
+   * used to read as {}, so a truncated post-mortem PUT saved an empty draft
+   * and deleted every follow-up, and a broken action-item POST reopened it.
+   */
   static async from(request: Request): Promise<Body> {
+    let text: string;
     try {
-      const v = await request.json();
-      return new Body(typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+      text = await request.text();
     } catch {
-      return new Body({});
+      refuse("bad_json");
     }
+    if (!text.trim()) return new Body({});
+    let v: unknown;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      refuse("bad_json");
+    }
+    if (typeof v !== "object" || v === null || Array.isArray(v)) refuse("bad_json");
+    return new Body(v as Record<string, unknown>);
   }
 
   has(field: string): boolean {
