@@ -4,6 +4,7 @@ import {
   buildIncidentContext,
   renderContext,
   fallbackAnswer,
+  answerSystemPrompt,
   answerMention,
   FakeIncidentAnswerer,
   __setIncidentAnswerer,
@@ -191,6 +192,38 @@ describe("incident answerer", () => {
     expect(a).toContain("investigating");
     expect(a).toContain("SEV1");
     expect(a).toContain("<@U_ENG>");
+  });
+
+  it("never offers refused changes on a resolved incident (#444)", () => {
+    const base: IncidentContext = {
+      incidentId: "INC-9",
+      name: "$0 orders",
+      status: "resolved",
+      severity: "SEV2",
+      routingPath: "internal",
+      createdAt: "x",
+      resolvedAt: "y",
+      roles: [],
+      onCall: null,
+      durations: { total_seconds: null, time_to_identify_seconds: null, time_to_resolve_seconds: null },
+      timeline: [],
+    };
+    const notice =
+      "INC-9 is already resolved, so nothing was changed. If it's broken again, declare a new incident and mention INC-9 in it.";
+    const fb = fallbackAnswer(base);
+    expect(fb).toContain(notice);
+    expect(fb).not.toContain("Ask me to");
+    const prompt = answerSystemPrompt(base);
+    expect(prompt).toContain(notice);
+    expect(prompt).not.toContain("suggest what you CAN do");
+    expect(prompt).toContain("never offer any of those");
+
+    // An open incident keeps the usual offer, in both places.
+    const open = { ...base, status: "investigating", resolvedAt: null };
+    expect(fallbackAnswer(open)).toContain("Ask me to post an update");
+    expect(fallbackAnswer(open)).not.toContain("already resolved");
+    expect(answerSystemPrompt(open)).toContain("suggest what you CAN do");
+    expect(answerSystemPrompt(open)).not.toContain("already resolved");
   });
 
   it("answerMention answers via the injected answerer", async () => {
