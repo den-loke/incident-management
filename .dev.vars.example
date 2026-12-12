@@ -12,6 +12,9 @@ OPENAI_API_KEY=sk-...
 # OPENAI_MODEL_FAST=gpt-6-luna
 # OPENAI_MODEL_SMART=gpt-6.2-sol
 
+# --- Optional: severity naming. sev (SEV1–SEV3, default), p0 (P0–P3) or p1 (P1–P4) ---
+# SEVERITY_SCHEME=sev
+
 # --- Optional: enables the Statuspage mirror sink ---
 STATUSPAGE_API_KEY=
 STATUSPAGE_PAGE_ID=
