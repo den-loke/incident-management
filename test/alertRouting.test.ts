@@ -102,6 +102,23 @@ describe("alert routing — behavior", () => {
     expect(notice).toBeTruthy();
   });
 
+  it("a re-fired external notice keeps its 'not paging on-call' line (#411)", async () => {
+    const out = await ingestAlert(env as any, { title: "RT_refire", dedup_key: KEY, route: "external" });
+    if (out.result !== "created") throw new Error("expected created");
+    await routeNewAlert(env as any, out.alert);
+    // Push the first firing past the duplicate-delivery window so the next one counts as a re-fire.
+    const past = new Date(Date.now() - 60_000).toISOString();
+    await env.DB.prepare("UPDATE oncall_alerts SET received_at = ?, last_fired_at = NULL WHERE id = ?")
+      .bind(past, out.alert.id).run();
+    await ingestAlert(env as any, { title: "RT_refire", dedup_key: KEY, route: "external" });
+    const edit = fake.updated.filter((u) => u.channel === FALLBACK).at(-1);
+    expect(edit).toBeTruthy();
+    const text = JSON.stringify(edit!.blocks);
+    expect(text).toContain("Fired again once");
+    expect(text).toContain("Routed external: not paging on-call. Create incident opens it as");
+    expect(text).not.toContain("oncall_ack:");
+  });
+
   it("default route is internal when unspecified", async () => {
     const out = await ingestAlert(env as any, { title: "RT_default", dedup_key: KEY });
     if (out.result !== "created") throw new Error("expected created");
