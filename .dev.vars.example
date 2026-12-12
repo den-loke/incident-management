@@ -15,6 +15,10 @@ OPENAI_API_KEY=sk-...
 # --- Optional: severity naming. sev (SEV1–SEV3, default), p0 (P0–P3) or p1 (P1–P4) ---
 # SEVERITY_SCHEME=sev
 
+# --- Optional: per-user MCP sign-in through Claude (#382). Both or neither. ---
+# MCP_EMA_ISSUER=https://identity.anthropic.com/issuers/<id>
+# MCP_ALLOWED_EMAIL_DOMAIN=example.com
+
 # --- Optional: enables the Statuspage mirror sink ---
 STATUSPAGE_API_KEY=
 STATUSPAGE_PAGE_ID=

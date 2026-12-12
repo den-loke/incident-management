@@ -146,6 +146,9 @@ shape". Rough value order:
   `raise_incident`, `post_update`, `set_status` and `set_severity` record the
   authenticated agent in the audit log alongside read-only
   reporting tools. No MCP resolve/close tools are exposed; no SDK dependency).
+  People can also sign in as themselves from Claude (Enterprise Managed Auth,
+  `src/mcp/userAuth.ts`, #382): a verified assertion is matched by email to a Slack
+  user and gets a one-hour token; actions are credited to the person.
 - **Practice API (test env only)** — **✅ DONE** (`src/practice/api.ts`:
   `/api/practice/incidents/*` declare / inspect / update / channel message /
   two-persona resolve, fixed personas audited as `practice:<persona>`; fails closed

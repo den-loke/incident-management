@@ -107,11 +107,15 @@ function Target({ e, names }: { e: AuditEntry; names?: Record<string, string> })
 
 /**
  * Render the actor: "web:U123" / "slack:U123" → the person's name;
+ * "claude:U123" → "<name> (via Claude)";
  * "system:<component>" → "System (component)"; anything else as-is.
  */
 export function actorLabel(actor: string, names?: Record<string, string>): string {
   const m = actor.match(/^(?:web|slack):(.+)$/);
   if (m) return uname(m[1], names).replace(/^@/, "");
+  // A person using the MCP connector from Claude (#382).
+  const viaClaude = actor.match(/^claude:(.+)$/);
+  if (viaClaude) return `${uname(viaClaude[1], names).replace(/^@/, "")} (via Claude)`;
   if (actor === "system") return "System";
   const sys = actor.match(/^system:(.+)$/);
   if (sys) return `System (${sys[1]})`;

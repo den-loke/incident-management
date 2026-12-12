@@ -40,6 +40,10 @@ export default defineConfig(async () => {
             // /api/practice/* tests run the real gate.
             DEPLOYMENT_ENV: "test",
             PRACTICE_API_TOKEN: "e2e-practice-token",
+            // Per-user MCP sign-in through Claude (#382): a placeholder issuer
+            // and domain; test/mcpUserAuth.test.ts fakes the issuer's keys.
+            MCP_EMA_ISSUER: "https://identity.anthropic.com/issuers/e2e-issuer",
+            MCP_ALLOWED_EMAIL_DOMAIN: "example.com",
           },
         },
       }),

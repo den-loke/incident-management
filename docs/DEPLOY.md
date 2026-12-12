@@ -92,9 +92,9 @@ What the manifest sets up, and why:
 If you remove one: without `pins:write` the dashboard isn't pinned (it still posts
 and updates); without `usergroups:read` a linked team has an empty roster; without
 `usergroups:write` the Home-tab stakeholder button keeps a local opt-in list;
-without `users:read` the web UI shows raw `U…` ids. `users:read.email` is
-granted ahead of per-user MCP identity (#382); without it, per-user sign-in will be
-refused once that ships (bot tokens are unaffected).
+without `users:read` the web UI shows raw `U…` ids. Without `users:read.email`,
+per-user MCP sign-in (#382) refuses everyone, because nobody can be matched to a
+Slack user (bot tokens are unaffected).
 
 `test/slackManifest.test.ts` scans `src/` for Slack Web API calls and handled
 events and fails if the manifest is missing a scope or subscription the code
@@ -147,6 +147,9 @@ npx wrangler secret put JIRA_API_TOKEN       --env test   # + JIRA_* ids as vars
 npx wrangler secret put ONCALL_ALERT_SECRET  --env test
 npx wrangler secret put ONCALL_TWILIO_AUTH_TOKEN --env test
 npx wrangler secret put ZENDESK_WEBHOOK_SECRET --env test  # enables POST /api/alerts/zendesk
+# Per-user MCP sign-in through Claude (see "MCP connector: per-user sign-in"):
+npx wrangler secret put MCP_EMA_ISSUER --env test
+npx wrangler secret put MCP_ALLOWED_EMAIL_DOMAIN --env test
 ```
 
 A `vars` entry and a same-named secret CONFLICT — a value is either a var or a
@@ -276,6 +279,41 @@ token on the same page to kill it for good. Every action an agent takes is
 audited as `mcp:<agent name>`, with the token's id (`agent_token_id`) in the
 row's detail. Two active tokens may share a name; the agents page warns when
 you create one and shows each token's short id, which the audit log shows too.
+
+## MCP connector: per-user sign-in through Claude (optional)
+
+People can also use the connector from Claude as themselves (#382). Claude's
+Enterprise Managed Auth sends a signed identity assertion for the person. The
+worker checks it, matches the email to a Slack user, and issues a one-hour
+access token. Actions are then credited to that person: `<@them> (via Claude)` in
+Slack and the timeline, and `claude:<Slack id>` in the audit log. Agent tokens
+keep working alongside, unchanged.
+
+It is off until both settings are present. They're kept out of the repo, so set
+them as secrets:
+
+| Setting | Value |
+|---|---|
+| `MCP_EMA_ISSUER` | The Claude organization's assertion issuer, `https://identity.anthropic.com/issuers/<id>`, from Claude's connector admin settings. Only Claude issuers are accepted. |
+| `MCP_ALLOWED_EMAIL_DOMAIN` | The one email domain allowed to sign in, for example `example.com`. Subdomains don't count. |
+
+1. Apply migrations (`0047_mcp_user_auth.sql` creates the token and replay tables).
+2. Make sure the Slack app has `users:read.email` (it's in the manifest; reinstall
+   the app if you added it later).
+3. Set both secrets, then deploy.
+4. In Claude's admin settings, add the connector with the server's `/mcp` URL and
+   choose Enterprise Managed Auth. Claude finds the token endpoint itself from
+   `/.well-known/oauth-protected-resource` and
+   `/.well-known/oauth-authorization-server`.
+
+What is refused: an assertion from another issuer, a bad signature, anything
+signed with other than RS256 or ES256, the wrong audience, `client_id` or
+resource, an expired or reused assertion (each `jti` is accepted once), and no
+email, an email outside the domain, an unverified email, or an email with no
+active, human Slack user in this workspace. If Slack can't be reached, the
+request is refused too. Each issue and refusal is audited
+(`mcp_user_token.issue` / `mcp_user_token.refuse`). Removing someone from Slack
+stops new sign-ins at once; a token already issued lasts at most an hour.
 
 ## Practice API (test env only, optional)
 

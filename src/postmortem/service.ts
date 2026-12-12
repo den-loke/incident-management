@@ -140,6 +140,8 @@ export async function declaredEntry(db: D1Db, incident: Incident): Promise<Timel
 function declarerLabel(actor: string): string | null {
   const m = actor.match(/^(?:web|slack):(.+)$/);
   if (m) return m[1] === "unknown" ? null : `<@${m[1]}>`;
+  const viaClaude = actor.match(/^claude:([UW][A-Z0-9]+)$/);
+  if (viaClaude) return `<@${viaClaude[1]}> (via Claude)`;
   const mcp = actor.match(/^mcp:(.+)$/);
   if (mcp) return `${mcp[1]} (agent)`;
   const practice = actor.match(/^practice:(.+)$/);

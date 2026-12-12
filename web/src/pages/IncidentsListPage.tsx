@@ -79,7 +79,7 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
   const [route, setRoute] = useState("");
   const [mine, setMine] = useState(false);
   const me = data.viewer.user_id;
-  const isMine = (i: Incident) => i.declared_by?.replace(/^(web|slack):/, "") === me || i.roles.some((r) => r.slack_user_id === me);
+  const isMine = (i: Incident) => i.declared_by?.replace(/^(web|slack|claude):/, "") === me || i.roles.some((r) => r.slack_user_id === me);
   const filtering = Boolean(severity || route || mine);
   const real = data.incidents.filter(
     (i) => !i.is_drill && (!severity || i.severity === severity) && (!route || i.routing_path === route) && (!mine || isMine(i)),
