@@ -6,7 +6,7 @@ import { __setDashboardSlackClient, dashboardBlocks, dashboardText } from "../sr
 import { __setStakeholderSlackClient, declareModalView, submitDeclareModal } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { parseRegions, readRegions, regionsLabel } from "../src/regions";
+import { parseRegions, readRegions, regionsLabel } from "../src/incidents/regions";
 import { scheduleMaintenance } from "../src/maintenance/service";
 import type { Env } from "../src/env";
 

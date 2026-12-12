@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";

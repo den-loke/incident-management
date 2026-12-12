@@ -3,7 +3,7 @@
 // web API) to the Incident Durable Object, so declare/update/resolve behave
 // identically regardless of surface. See docs/ARCHITECTURE.md §2.
 
-import { parseRegions, type RegionId } from "../regions";
+import { parseRegions, type RegionId } from "./regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../counter";
@@ -25,7 +25,7 @@ export function commandRequest(command: unknown): Request {
   });
 }
 
-// One DO per incident, named by the incident id (see router.ts: doId = incidentId).
+// One DO per incident, named by the incident id (see slack/eventRouter.ts: doId = incidentId).
 function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
   return env.INCIDENT.get(env.INCIDENT.idFromName(incidentId));
 }

@@ -11,7 +11,7 @@
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
 import { definitionsForAgents } from "../status/severityDefinitions";
-import { REGIONS, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../regions";
+import { REGIONS, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../incidents/regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
@@ -19,7 +19,7 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
-import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
+import { parseComponentIds, setIncidentComponents } from "../incidents/incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
 import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";

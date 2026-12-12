@@ -18,7 +18,7 @@ import {
   runDurableObjectAlarm,
 } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent } from "../src/router";
+import { routeSlackEvent } from "../src/slack/eventRouter";
 import {
   __resetIncidentClientOverrides,
   __setIncidentClientOverrides,

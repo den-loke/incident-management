@@ -9,8 +9,8 @@
 
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
-import { readRegions } from "../regions";
-import { readComponentIds } from "../incidentComponents";
+import { readRegions } from "../incidents/regions";
+import { readComponentIds } from "../incidents/incidentComponents";
 import type { MaintenanceStatus } from "./service";
 
 /** A window that ended this long before the declare still counts as recent. */

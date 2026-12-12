@@ -2,8 +2,8 @@
 // truth) and returns a JSON-serializable snapshot. See docs/ARCHITECTURE.md §5–6.
 // The React SPA (web/) renders this; the Worker no longer renders HTML.
 
-import { REGIONS, readRegions, type RegionId } from "../regions";
-import { overlayIncidents, readComponentIds, type ComponentWithIncident } from "../incidentComponents";
+import { REGIONS, readRegions, type RegionId } from "../incidents/regions";
+import { overlayIncidents, readComponentIds, type ComponentWithIncident } from "../incidents/incidentComponents";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
 import type { Incident, IncidentUpdate } from "../status/types";

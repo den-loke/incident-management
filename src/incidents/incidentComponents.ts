@@ -6,11 +6,11 @@
 // (including an active maintenance window), and an incident always wins over
 // maintenance while it is open.
 
-import type { Env } from "./env";
-import { changeByLabel, changeByPlainLabel, escapeMrkdwn, type ChangeBy } from "./slack/escape";
-import { D1Db } from "./status/d1";
-import { changeIncidentField, type FieldOutcome } from "./incidents/store";
-import type { Component } from "./status/types";
+import type { Env } from "../env";
+import { changeByLabel, changeByPlainLabel, escapeMrkdwn, type ChangeBy } from "../slack/escape";
+import { D1Db } from "../status/d1";
+import { changeIncidentField, type FieldOutcome } from "./store";
+import type { Component } from "../status/types";
 
 /** Component ids as stored: JSON array of strings; anything else reads as none. */
 export function readComponentIds(stored: string | null | undefined): string[] {
@@ -74,7 +74,7 @@ export async function setIncidentComponents(
   await refreshCardQuietly(env, incidentId);
   if (agent) {
     try {
-      const { announceInChannel } = await import("./incidents/dashboard");
+      const { announceInChannel } = await import("./dashboard");
       await announceInChannel(
         env,
         incidentId,
@@ -118,7 +118,7 @@ export async function overlayIncidents(env: Env, components: Component[]): Promi
 /** Keep the pinned Slack card in step with the components; never fails the caller. */
 export async function refreshCardQuietly(env: Env, incidentId: string): Promise<void> {
   try {
-    const { refreshDashboard } = await import("./incidents/dashboard");
+    const { refreshDashboard } = await import("./dashboard");
     await refreshDashboard(env, incidentId);
   } catch {
     /* cosmetic */

@@ -2,8 +2,8 @@
 // Incidents for the web app: the status payload, one incident, and every write.
 // Writes reuse the SAME Incident DO command path as Slack (declareIncident /
 // postIncidentUpdate / resolve), so web and Slack never diverge.
-import { isRegionId, parseRegions, setIncidentRegions } from "../../regions";
-import { refreshCardQuietly, setIncidentComponents } from "../../incidentComponents";
+import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/regions";
+import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
 import { agoText, declareIncident, postIncidentUpdate } from "../../incidents/commands";
 import { isBareDrillTag } from "../../incidents/drills";

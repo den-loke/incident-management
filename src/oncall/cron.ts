@@ -16,7 +16,7 @@ import { sweepActionItemNudges } from "../postmortem/nudges";
 import { sweepStakeholderReminders } from "../incidents/reminders";
 import { sweepEscalationNudges } from "../incidents/escalate";
 import { sweepUnclaimedLeadPages } from "../incidents/leadPage";
-import { buildRouterSlack } from "../router";
+import { buildRouterSlack } from "../slack/eventRouter";
 
 // Cron expressions declared in wrangler.jsonc [triggers].
 const SHIFT_GEN_CRON = "0 0 * * *"; // daily at 00:00 UTC — top up the rotation

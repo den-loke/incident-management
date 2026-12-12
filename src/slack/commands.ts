@@ -196,7 +196,7 @@ async function handleDrill(
     return ephemeral("Paging the drill on-call…");
   }
   if (here) {
-    const { alreadyInIncidentText } = await import("../router");
+    const { alreadyInIncidentText } = await import("./eventRouter");
     return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
   }
   if (!arg || isBareDrillTag(arg)) {
@@ -243,7 +243,7 @@ async function handleDeclare(
   // Already in an incident's channel: don't open another from here (#200).
   const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
   if (here) {
-    const { alreadyInIncidentText } = await import("../router");
+    const { alreadyInIncidentText } = await import("./eventRouter");
     return ephemeral(alreadyInIncidentText(here));
   }
   if (!title) {
@@ -387,7 +387,7 @@ async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promis
  * update body naming another incident is normal (#394).
  */
 async function wrongIncidentNamed(env: Env, note: string, incidentId: string): Promise<string | undefined> {
-  const { otherIncidentNamed, wrongChannelText } = await import("../router");
+  const { otherIncidentNamed, wrongChannelText } = await import("./eventRouter");
   const other = await otherIncidentNamed(new D1Db(env.DB), note, incidentId);
   return other ? wrongChannelText(incidentId, other, "`/incident update <text>`") : undefined;
 }

@@ -12,8 +12,8 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
-import { readRegions, regionsLabel, type RegionId } from "../regions";
-import { readComponentIds } from "../incidentComponents";
+import { readRegions, regionsLabel, type RegionId } from "./regions";
+import { readComponentIds } from "./incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
