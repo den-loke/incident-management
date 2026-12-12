@@ -952,20 +952,18 @@ export default {
       }
       const id = decodeURIComponent(regionsMatch[1]);
       const regions = parseRegions(body.regions);
-      // Open incidents only, like severity, route and components (#312).
-      const current = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first<{ status: string }>();
-      if (current?.status === "resolved") return json({ error: "resolved" }, 409);
-      const ok = await setIncidentRegions(env, id, regions, session.user_id);
-      if (ok) {
-        await recordAudit(env, {
-          actor: `web:${session.user_id}`,
-          action: "incident.regions.set",
-          target_type: "incident",
-          target_id: id,
-          detail: { regions },
-        });
-      }
-      return ok ? json({ ok: true, regions }) : json({ error: "not_found" }, 404);
+      // Open incidents only, like severity, route and components (#312); the setter refuses a resolved one.
+      const outcome = await setIncidentRegions(env, id, regions, session.user_id);
+      if (outcome === "not_found") return json({ error: "not_found" }, 404);
+      if (outcome === "resolved") return json({ error: "resolved" }, 409);
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.regions.set",
+        target_type: "incident",
+        target_id: id,
+        detail: { regions },
+      });
+      return json({ ok: true, regions });
     }
     // PUT /api/incidents/:id/components {components: ["cmp_…"]} — [] = none marked (#231). Open incidents only.
     const componentsMatch = url.pathname.match(/^\/api\/incidents\/([^/]+)\/components$/);

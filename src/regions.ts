@@ -8,7 +8,7 @@
 
 import type { Env } from "./env";
 import { changeByLabel, changeByPlainLabel, type ChangeBy } from "./slack/escape";
-import { D1Db } from "./status/d1";
+import { changeIncidentField, type FieldOutcome } from "./incidents/store";
 
 export const REGIONS = [
   { id: "au", label: "Australia" },
@@ -54,9 +54,11 @@ export function regionsLabel(regions: readonly RegionId[]): string {
 }
 
 /**
- * Set an incident's affected regions. Records the change on the timeline,
+ * Set an open incident's affected regions. Records the change on the timeline,
  * refreshes the pinned Slack dashboard and says so in the channel (same shape
- * as a severity change). Returns false if the incident doesn't exist.
+ * as a severity change). The write is a compare-and-swap (#416), so concurrent
+ * changes can't both announce from the same value, and a resolved incident's
+ * regions are left alone.
  */
 export async function setIncidentRegions(
   env: Env,
@@ -65,24 +67,20 @@ export async function setIncidentRegions(
   actor?: string,
   /** `agent`: name of the MCP agent that changed it, named in the notice and the timeline (#304). */
   opts: { announce?: boolean; agent?: ChangeBy } = {},
-): Promise<boolean> {
-  const db = new D1Db(env.DB);
-  const inc = await db.get<{ status: string; regions: string }>(
-    "SELECT status, regions FROM incidents WHERE id = ?",
-    [incidentId],
-  );
-  if (!inc) return false;
-  const before = readRegions(inc.regions);
+): Promise<FieldOutcome> {
   const next = parseRegions(regions);
-  if (before.join(",") === next.join(",")) return true;
-
-  await db.run("UPDATE incidents SET regions = ? WHERE id = ?", [JSON.stringify(next), incidentId]);
-  await db.run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    [`iu_${crypto.randomUUID()}`, incidentId, `Affected regions set to ${regionsLabel(next)}${opts.agent ? ` by ${changeByPlainLabel(opts.agent)}` : ""}.`, inc.status, new Date().toISOString()],
+  const change = await changeIncidentField(
+    env,
+    incidentId,
+    "regions",
+    JSON.stringify(next),
+    () => `Affected regions set to ${regionsLabel(next)}${opts.agent ? ` by ${changeByPlainLabel(opts.agent)}` : ""}.`,
+    (stored) => readRegions(stored).join(",") === next.join(","),
   );
+  if (change.outcome !== "changed") return change.outcome;
+  const before = readRegions(change.before);
 
-  if (opts.announce === false) return true;
+  if (opts.announce === false) return "changed";
   try {
     const { refreshDashboard, announceInChannel } = await import("./incidents/dashboard");
     await refreshDashboard(env, incidentId);
@@ -98,5 +96,5 @@ export async function setIncidentRegions(
   } catch {
     /* non-fatal */
   }
-  return true;
+  return "changed";
 }

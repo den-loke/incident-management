@@ -290,8 +290,9 @@ export class Incident implements DurableObject {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             const incidentId = await this.requireIncidentId();
             const { setIncidentRegions, parseRegions } = await import("./regions");
-            const found = await setIncidentRegions(this.env, incidentId, parseRegions(regions), undefined, { agent });
-            return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
+            const outcome = await setIncidentRegions(this.env, incidentId, parseRegions(regions), undefined, { agent });
+            if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
+            return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
           }),
         );
       }
