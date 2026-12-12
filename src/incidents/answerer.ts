@@ -25,6 +25,7 @@ import { loadIncidentMaintenance } from "../maintenance/overlap";
 import { regionsLabel, type RegionId } from "../regions";
 import { PostmortemStore } from "../postmortem/store";
 import { neutralizeBroadcasts } from "../slack/escape";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 
@@ -387,14 +388,18 @@ export class FakeIncidentAnswerer implements IncidentAnswerer {
 }
 
 // --- Injection seam (mirrors the classifier seam in intent.ts). ---
-let answererOverride: ((env: Env) => IncidentAnswerer) | undefined;
 export function __setIncidentAnswerer(f: ((env: Env) => IncidentAnswerer) | undefined): void {
-  answererOverride = f;
+  setClientOverride("incidentAnswerer", f);
 }
 export function buildIncidentAnswerer(env: Env): IncidentAnswerer {
-  if (answererOverride) return answererOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIncidentAnswerer();
-  return new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
+  return buildClient<IncidentAnswerer>("incidentAnswerer", env, {
+    fake: () => new FakeIncidentAnswerer(),
+    // No API key: the rule-based fake, as before.
+    real: () =>
+      env.OPENAI_API_KEY
+        ? new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env))
+        : new FakeIncidentAnswerer(),
+  });
 }
 
 /**

@@ -8,23 +8,19 @@
 import { responseLabel } from "../status/types";
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import type { TwilioClient } from "../clients/twilio";
 import { RestTwilioClient } from "../clients/twilio";
 import { slackAlertDescription, type AlertRow } from "./alerts";
 import type { Responder } from "./rotation";
 import { escapeMrkdwn } from "../slack/escape";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test seam (same pattern as the other on-call/Slack modules).
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setNotifierSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("oncallNotifier", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("oncallNotifier", env);
 }
 
 // Twilio test seam. Distinct from the "is Twilio configured" check below: an

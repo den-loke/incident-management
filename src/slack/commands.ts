@@ -38,22 +38,18 @@ import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests
 import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
 import { FULL_RESPONSE_REQUIRED, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import {
   INCIDENT_STATUSES,
   type IncidentStatus,
 } from "../status/types";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // --- Test/bypass seam, mirroring the other Slack-touching services. ---
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setCommandsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("slashCommands", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("slashCommands", env);
 }
 
 // Slack requires a status the human types; only the three PRE-resolved

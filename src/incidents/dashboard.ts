@@ -17,8 +17,6 @@ import { readComponentIds } from "../incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { rolesFor } from "../roles/service";
@@ -48,16 +46,14 @@ import {
   CONTROL_SEVERITY_ACTION,
   CONTROL_RESOLVE_ACTION,
 } from "./controls";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test/bypass seam mirroring the other services.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setDashboardSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("dashboard", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("dashboard", env);
 }
 
 const STATUS_LABEL: Record<IncidentStatus, string> = {

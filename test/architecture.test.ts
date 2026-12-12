@@ -95,4 +95,14 @@ describe("architecture", () => {
     expect(mcp).toMatch(/\bsetSeverity\(env,/);
     expect(mcp).toMatch(/\bsetIncidentRegions\(env,/);
   });
+
+  it("real vs fake integrations is decided in one place, src/clients/deps.ts (#420)", () => {
+    // AUTH_MODE is about sign-in; only the auth module and the client registry
+    // may read it. Everything else asks useFakeIntegrations / slackClientFor.
+    const allowed = new Set(["../src/clients/deps.ts", "../src/auth/oidc.ts"]);
+    const offenders = Object.entries(sources)
+      .filter(([path, text]) => !allowed.has(path) && /AUTH_MODE\s*===/.test(text))
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
 });
