@@ -12,7 +12,8 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
-import { pickerLabel, selectableSeverities } from "../status/severityScheme";
+import { selectableSeverities } from "../status/severityScheme";
+import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
 import { REGIONS, parseRegions, readRegions, regionsLabel } from "../regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -33,7 +34,7 @@ import {
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
 import { INCIDENT_NAME_MAX } from "../incidents/drills";
-import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
+import { ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
 
 // Test/bypass seam mirroring the roles service.
@@ -348,26 +349,15 @@ export function declareModalView(): unknown {
         element: {
           type: "static_select",
           action_id: DECLARE_SEV_ACTION,
-          initial_option: {
-            text: { type: "plain_text", text: pickerLabel("sev2") },
-            value: "sev2",
-          },
-          // The scheme's tiers, each marked Engineering or Support (#381).
-          options: selectableSeverities().map((s) => ({
-            text: { type: "plain_text", text: pickerLabel(s) },
-            value: s,
-          })),
+          // initial_option must match an option exactly, description included.
+          initial_option: slackSeverityOption("sev2"),
+          // The scheme's tiers, each marked Engineering or Support (#381),
+          // with the team's short definition under each (#383).
+          options: selectableSeverities().map(slackSeverityOption),
         },
       },
-      {
-        type: "context",
-        elements: [
-          {
-            type: "mrkdwn",
-            text: SEVERITY_CRITERIA.map((c) => `*${c.label}:* ${c.headline}`).join("\n"),
-          },
-        ],
-      },
+      // The full definition of each tier (#383).
+      ...slackDefinitionsContext(),
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,

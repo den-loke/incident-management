@@ -31,8 +31,10 @@ generated with npm 11 so the `libc` fields are kept).
 
 From `NORTH_STAR.md`. Flag these as **blocking**:
 
-- **No config surfaces.** Single tenant, hard-coded process. New settings
-  screens, builders, per-tenant tables or a tenant column are out.
+- **Works with no setup.** Single tenant, hard-coded process. A few optional
+  settings may exist, each with a sensible default, and nobody has to visit them
+  to use the tool. A setting that is required before the tool works, a builder,
+  a per-tenant table or a tenant column is out.
 - **No live timers.** Time-driven work is a Durable Object alarm (per incident)
   or a cron sweep. `setTimeout`/`setInterval` for business logic is wrong.
 - **D1 is the source of truth.** The incident engine never calls Statuspage

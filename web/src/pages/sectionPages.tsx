@@ -11,6 +11,7 @@ import { MaintenanceSection } from "@/components/MaintenanceSection";
 import { AuditSection } from "@/components/AuditSection";
 import { DecisionGuideSection } from "@/components/DecisionGuideSection";
 import { McpAgentSettings } from "@/components/McpAgentSettings";
+import { SeverityDefinitionsSection } from "@/components/SeverityDefinitionsSection";
 import { FeatureRequestsSection } from "@/components/FeatureRequestsSection";
 import type { StatusResponse } from "@/types";
 import { PageHeader } from "@/components/ui/page";
@@ -104,6 +105,18 @@ export function McpAgentsPage() {
         description="Tokens that let AI agents (Claude, scripts, bots) read incidents and act on them through the MCP connector at /mcp."
       />
       <McpAgentSettings />
+    </div>
+  );
+}
+
+export function SeverityDefinitionsPage() {
+  return (
+    <div>
+      <PageHeader
+        title="Severity definitions"
+        description="What each severity means for this team, so everyone picks the same one. Optional: the defaults work as they are."
+      />
+      <SeverityDefinitionsSection />
     </div>
   );
 }
