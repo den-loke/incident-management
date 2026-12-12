@@ -114,6 +114,7 @@ const CHILD_TABLES = [
   "incident_suggestion_hints",
   "incident_external_links",
   "incident_channels",
+  "incident_lead_pages",
 ] as const;
 
 export interface PurgeResult {

@@ -325,6 +325,7 @@
             <li><strong>Rotation:</strong> weekly round-robin for the Engineering roster, handing over Monday at 10:00 in your time zone, planned four weeks ahead. Overrides win. Support is always on.</li>
             <li><strong>Alerts in:</strong> a signed webhook for any monitoring tool, with repeats merged by key and a resolved signal that closes the alert. A Zendesk receiver maps ticket priority to severity.</li>
             <li><strong>Alert to incident:</strong> <em>Create incident</em>, or <em>Add to open incident</em> to attach it to one already running. If it fires again or recovers, that incident's channel hears about it.</li>
+            <li><strong>Lead still missing:</strong> a partner or minor incident raised to SEV1 or SEV2 needs an Engineering Lead. If nobody takes it within 5 minutes (SEV1) or 10 minutes (SEV2), Engineering on-call is paged once, up the same ladder.</li>
             <li><strong>Partner status:</strong> upstream status pages are checked every 5 minutes. An outage tells Support without paging anyone, and clears itself on recovery.</li>
           </ul>
           <details>

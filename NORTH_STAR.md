@@ -65,7 +65,9 @@ durability beat features.
 - **On-call** (epic, see [`docs/SPEC_ONCALL.md`](docs/SPEC_ONCALL.md)): slices
   1 (rotation + shift-gen cron), 2 (HTTP alert ingestion), 3 (escalation ladder +
   sweep cron + Slack notifier + ack), 4 (Twilio SMS/voice paging behind the
-  `Notifier` interface + phone-ack webhooks, config-gated on `ONCALL_TWILIO_*`),
+  `Notifier` interface + phone-ack webhooks, config-gated on `ONCALL_TWILIO_*`; the
+  same ladder pages Engineering once when a SEV1/SEV2 partner or minor incident still
+  has no Engineering Lead after its window, #368),
   5 (alert→incident bridge — Create-incident button posts a back-link into the
   alert channel + `/incident escalate` out-of-band paging), 6 (web On-call
   section — `GET /api/oncall` + who's-on/rotation/open-alerts UI with
