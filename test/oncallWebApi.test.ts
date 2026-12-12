@@ -148,6 +148,10 @@ describe("on-call web section (slice 6)", () => {
       return [r.status, ((await r.json()) as { error?: string }).error] as const;
     };
     expect(await err({ components: ["cmp_does_not_exist"] })).toEqual([400, "unknown_component"]);
+    // A bare string or a non-string entry is refused, not saved as "no components" (#410).
+    expect(await err({ components: "cmp_office" })).toEqual([400, "invalid_components"]);
+    expect(await err({ components: ["cmp_office", 7] })).toEqual([400, "invalid_components"]);
+    expect(await err({ components: { id: "cmp_office" } })).toEqual([400, "invalid_components"]);
     expect(await err({ body: "x".repeat(5001) })).toEqual([400, "body_too_long"]);
     expect(await err({ ends_at: "2031-01-03T00:00:00Z" })).toEqual([400, "window_too_long"]);
     expect(await err({ components: Array.from({ length: 21 }, (_, i) => `c${i}`) })).toEqual([400, "too_many_components"]);

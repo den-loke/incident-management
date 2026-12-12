@@ -821,9 +821,11 @@ export default {
       if (given(body?.regions) && !(Array.isArray(body?.regions) && (body.regions as unknown[]).every((r) => isRegionId(r)))) {
         return json({ error: "invalid_regions" }, 400);
       }
-      const requested = Array.isArray(body?.components)
-        ? (body.components as unknown[]).filter((c): c is string => typeof c === "string")
-        : [];
+      // A string or a non-string entry used to be dropped silently, saving a window on no component (#410).
+      if (given(body?.components) && !(Array.isArray(body?.components) && (body.components as unknown[]).every((c) => typeof c === "string"))) {
+        return json({ error: "invalid_components" }, 400);
+      }
+      const requested = Array.isArray(body?.components) ? (body.components as string[]) : [];
       const components = [...new Set(requested)];
       if (components.length > 20) return json({ error: "too_many_components" }, 400);
       if (components.length > 0) {
