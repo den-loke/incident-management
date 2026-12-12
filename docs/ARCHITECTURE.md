@@ -78,6 +78,15 @@ alarm loop, `postUpdate` (open-only updates) and `resolve`. Known trade-off: a
 severity change racing a resolve can write its timeline line just after
 "Resolved"; the change itself is still refused.
 
+**Who writes `oncall_alerts` (#432).** Every write to the alert row is a named
+function in `src/oncall/alertStore.ts`: ingest and refire, ack and resolve, the
+Create incident claim, release and link, Add to open incident, the lead and
+drill pages, and the purge unlink. `test/architecture.test.ts` fails if any
+other file writes the table. Each guard lives with its statement. The link after
+a promotion only lands while the alert is still unlinked, so an attach that
+slipped in after the claim expired is never overwritten; the promotion reports
+the incident the alert is already in.
+
 > Runtime is Cloudflare Workers (`workerd`), TypeScript. Note this is **not** the
 > Bun runtime — production code runs on `workerd`. Use `nodejs_compat` where a
 > Node built-in is genuinely required.

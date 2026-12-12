@@ -10,6 +10,7 @@ import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { recordAudit } from "../audit/log";
 import type { AlertRow } from "../oncall/alerts";
+import { insertIncidentPage } from "../oncall/alertStore";
 
 export type DrillPageOutcome =
   | { result: "paged"; alertId: string; target: string }
@@ -63,11 +64,17 @@ export async function pageDrillOnCall(env: Env, incidentId: string, by: string):
 
   const id = `alert_${crypto.randomUUID()}`;
   const actor = by.replace(/^web:/, "");
-  await db.run(
-    `INSERT INTO oncall_alerts (id, source, dedup_key, title, body, severity, status, route, received_at, incident_id, attached_by, is_drill)
-     VALUES (?, 'drill', NULL, ?, ?, ?, 'firing', 'internal', ?, ?, ?, 1)`,
-    [id, inc.name, `Drill page for ${incidentId}.`, inc.severity, receivedAt, incidentId, actor],
-  );
+  await insertIncidentPage(env, {
+    id,
+    source: "drill",
+    title: inc.name,
+    body: `Drill page for ${incidentId}.`,
+    severity: inc.severity,
+    receivedAt,
+    incidentId,
+    attachedBy: actor,
+    isDrill: true,
+  });
   const alert = await db.get<AlertRow>("SELECT * FROM oncall_alerts WHERE id = ?", [id]);
   const { escalateNew } = await import("../oncall/escalation");
   await escalateNew(env, alert!);

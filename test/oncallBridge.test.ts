@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
 import { promoteAlertToIncident } from "../src/oncall/escalation";
+import { attachAlertToIncident } from "../src/oncall/attach";
 import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import {
   __setIncidentClientOverrides,
@@ -25,6 +26,7 @@ async function clean() {
     "DELETE FROM incident_channels WHERE incident_id IN (SELECT id FROM incidents WHERE name LIKE 'BR_%')",
   ).run();
   await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id IN (SELECT id FROM incidents WHERE name LIKE 'BR_%')").run();
+  await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = 'inc_bridge_other'").run();
   await env.DB.prepare("DELETE FROM incidents WHERE name LIKE 'BR_%'").run();
 }
 
@@ -89,6 +91,35 @@ describe("alert → incident bridge (slice 5)", () => {
     expect(made).toBe(1);
     expect(results[0]?.incidentId).toBeTruthy();
     expect(results[1]?.incidentId).toBe(results[0]?.incidentId);
+  });
+
+  it("a promotion that outlasts its claim never overwrites an attach that landed meanwhile (#432)", async () => {
+    const out = await ingestAlert(env as any, { title: "BR_slowdeclare", dedup_key: `${KEY}-slow` });
+    if (out.result !== "created") throw new Error("expected created");
+    const other = "inc_bridge_other";
+    await env.DB.prepare("INSERT INTO incidents (id, name, status, created_at) VALUES (?, 'BR_other', 'investigating', ?)")
+      .bind(other, new Date().toISOString())
+      .run();
+    // While the declare is still creating its channel, the claim expires and
+    // someone picks Add to open incident.
+    const slow = new (class extends FakeSlackClient {
+      async createChannel(name: string): Promise<string> {
+        await env.DB.prepare("UPDATE oncall_alerts SET promote_claimed_at = ? WHERE id = ?")
+          .bind(new Date(Date.now() - 10 * 60_000).toISOString(), out.alert.id)
+          .run();
+        const attached = await attachAlertToIncident(env as any, out.alert.id, other, "U_ENGINEER");
+        expect(attached.result).toBe("attached");
+        return super.createChannel(name);
+      }
+    })(false);
+    __setIncidentClientOverrides({ slack: () => slow, summarizer: () => new FakeSummarizer() });
+
+    const res = await promoteAlertToIncident(env as any, out.alert.id, "U_SUPPORT1");
+    const row = await env.DB.prepare("SELECT incident_id, attached_by FROM oncall_alerts WHERE id = ?")
+      .bind(out.alert.id)
+      .first<{ incident_id: string; attached_by: string }>();
+    expect(row).toEqual({ incident_id: other, attached_by: "U_ENGINEER" });
+    expect(res?.incidentId).toBe(other);
   });
 
   it("re-takes an abandoned promotion claim", async () => {

@@ -22,6 +22,16 @@ function incidentWriteOffenders(files: Record<string, string>): string[] {
     .map(([path]) => path);
 }
 
+/** Statements that write `oncall_alerts` (not oncall_alert_messages), across line breaks. */
+const ALERT_WRITE = /\b(?:UPDATE|INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+oncall_alerts\b/i;
+/** The only file allowed to write `oncall_alerts` (#432). */
+const ALERT_WRITERS = new Set(["../src/oncall/alertStore.ts"]);
+function alertWriteOffenders(files: Record<string, string>): string[] {
+  return Object.entries(files)
+    .filter(([path, text]) => !ALERT_WRITERS.has(path) && ALERT_WRITE.test(text))
+    .map(([path]) => path);
+}
+
 describe("architecture", () => {
   it("can see the source tree", () => {
     expect(Object.keys(sources).length).toBeGreaterThan(50);
@@ -85,6 +95,26 @@ describe("architecture", () => {
     // Other tables that merely start with "incident" are not the incidents row.
     expect(
       incidentWriteOffenders({ "../src/x.ts": 'run("UPDATE incident_updates SET body = ?"); run("INSERT INTO incident_roles")' }),
+    ).toEqual([]);
+  });
+
+  it("only the alert store writes oncall_alerts (#432)", () => {
+    expect(alertWriteOffenders(sources)).toEqual([]);
+    expect(ALERT_WRITE.test(sources["../src/oncall/alertStore.ts"])).toBe(true);
+    const planted = {
+      ...sources,
+      "../src/oncall/planted.ts": 'await db.run(`\n  update   oncall_alerts\n SET incident_id = ?`, [i]);',
+      "../src/incidents/planted.ts": 'env.DB.prepare("INSERT OR IGNORE INTO oncall_alerts (id) VALUES (?)")',
+      "../src/web/planted.ts": 'env.DB.prepare("DELETE FROM oncall_alerts WHERE id = ?")',
+    };
+    expect(alertWriteOffenders(planted)).toEqual([
+      "../src/oncall/planted.ts",
+      "../src/incidents/planted.ts",
+      "../src/web/planted.ts",
+    ]);
+    // Its sibling tables are not the alert row.
+    expect(
+      alertWriteOffenders({ "../src/x.ts": 'run("INSERT INTO oncall_alert_messages"); run("UPDATE oncall_escalations SET acked_at = ?")' }),
     ).toEqual([]);
   });
 
