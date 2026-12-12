@@ -10,6 +10,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { deleteDrillStatement, keepDrillUntil, markIncidentDrill } from "./store";
+import { unlinkAlertsStatement } from "../oncall/alertStore";
 import type { SlackClient } from "../clients/slack";
 
 const DRILL_PREFIX = /^\s*\[(e2e|drill|test)\]/i;
@@ -159,7 +160,7 @@ export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string
       env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id),
       // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
       // row and history; only the link to the drill goes, or the FK blocks the delete.
-      env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL, attached_by = NULL WHERE incident_id = ?").bind(id),
+      unlinkAlertsStatement(env, id),
       ...CHILD_TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE incident_id = ?`).bind(id)),
       deleteDrillStatement(env, id),
     ];

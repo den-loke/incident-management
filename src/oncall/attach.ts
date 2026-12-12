@@ -12,7 +12,8 @@ import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { escapeMrkdwn } from "../slack/escape";
 import { getAlert, type AlertRow } from "./alerts";
-import { PROMOTE_CLAIM_TTL_MS, ackAlert, latestAck } from "./escalation";
+import { ackAlert, latestAck } from "./escalation";
+import { attachAlert } from "./alertStore";
 import { ackerLabel, notifyIncidentOfAlert, refreshAlertMessages } from "./notifier";
 
 /** How many open incidents the Slack picker offers. */
@@ -86,15 +87,7 @@ export async function attachAlertToIncident(
   by: string,
 ): Promise<AttachOutcome> {
   const db = new D1Db(env.DB);
-  const res = await env.DB.prepare(
-    `UPDATE oncall_alerts SET incident_id = ?1, attached_by = ?2
-      WHERE id = ?3 AND incident_id IS NULL AND status IN ('firing','ack')
-        AND (promote_claimed_at IS NULL OR promote_claimed_at < ?4)
-        AND EXISTS (SELECT 1 FROM incidents WHERE id = ?1 AND status != 'resolved')`,
-  )
-    .bind(incidentId, by, alertId, new Date(Date.now() - PROMOTE_CLAIM_TTL_MS).toISOString())
-    .run();
-  if (!res.meta?.changes) return refusalFor(env, db, alertId, incidentId);
+  if (!(await attachAlert(env, alertId, incidentId, by))) return refusalFor(env, db, alertId, incidentId);
 
   const alert = (await getAlert(env, alertId)) as AlertRow;
   const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";

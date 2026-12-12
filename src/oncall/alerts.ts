@@ -10,6 +10,7 @@ import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { escapeMrkdwn } from "../slack/escape";
+import { insertFiringAlert, recordRefire, resolveOpenAlert } from "./alertStore";
 
 export interface AlertInput {
   title: string;
@@ -187,17 +188,12 @@ async function foldInto(
 ): Promise<{ outcome: IngestOutcome; refired: boolean }> {
   const now = new Date();
   const cutoff = new Date(now.getTime() - DUPLICATE_DELIVERY_MS).toISOString();
-  const res = await env.DB.prepare(
-    `UPDATE oncall_alerts SET refire_count = refire_count + 1, last_fired_at = ?
-      WHERE id = ? AND COALESCE(last_fired_at, received_at) <= ?`,
-  )
-    .bind(now.toISOString(), primary.id, cutoff)
-    .run();
+  const refired = await recordRefire(env, primary.id, now.toISOString(), cutoff);
   const refreshed = await db.get<AlertRow>(
     "SELECT * FROM oncall_alerts WHERE id = ?",
     [primary.id],
   );
-  return { outcome: { result: "deduped", alert: refreshed! }, refired: (res.meta?.changes ?? 0) > 0 };
+  return { outcome: { result: "deduped", alert: refreshed! }, refired };
 }
 
 /** Show the re-fire count on the alert's Slack page. Best-effort. */
@@ -264,12 +260,7 @@ export async function ingestAlert(
     const closed: AlertRow[] = [];
     for (const a of open) {
       // Conditional so two recoveries arriving together close (and announce) once.
-      const res = await env.DB.prepare(
-        "UPDATE oncall_alerts SET status = 'resolved' WHERE id = ? AND status IN ('firing','ack')",
-      )
-        .bind(a.id)
-        .run();
-      if (!res.meta?.changes) continue;
+      if (!(await resolveOpenAlert(env, a.id))) continue;
       closed.push(a);
       // Recovery from the monitoring source (alert webhook, Zendesk solved,
       // partner status page) closes the alert with no person involved.
@@ -306,25 +297,17 @@ export async function ingestAlert(
   }
 
   const id = uid("alert");
-  const inserted = await env.DB.prepare(
-    `INSERT INTO oncall_alerts (id, source, dedup_key, title, body, severity, status, route, received_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'firing', ?7, ?8
-      WHERE ?3 IS NULL OR NOT EXISTS (
-        SELECT 1 FROM oncall_alerts WHERE dedup_key = ?3 AND status IN ('firing','ack')
-      )`,
-  )
-    .bind(
-      id,
-      input.source ?? "http",
-      dedupKey,
-      input.title,
-      input.body ?? null,
-      input.severity ?? null,
-      input.route ?? "internal",
-      nowIso(),
-    )
-    .run();
-  if (!inserted.meta?.changes && dedupKey) {
+  const inserted = await insertFiringAlert(env, {
+    id,
+    source: input.source ?? "http",
+    dedupKey,
+    title: input.title,
+    body: input.body ?? null,
+    severity: input.severity ?? null,
+    route: input.route ?? "internal",
+    receivedAt: nowIso(),
+  });
+  if (!inserted && dedupKey) {
     // Another delivery of the same alert won the insert: fold into it.
     const open = await openByDedup(db, dedupKey);
     // Concurrent copies are one firing, never a re-fire (#187).
