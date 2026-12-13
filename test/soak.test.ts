@@ -5,6 +5,8 @@ import {
   SOAK_MAX_MS,
   SOAK_MIN_MS,
   extendSoak,
+  isUnreadableSoak,
+  isUnreadableSoakMention,
   parseSoakMention,
   parseSoakNote,
   soakDurationLabel,
@@ -25,6 +27,7 @@ import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { __setControlsSlackClient } from "../src/incidents/controls";
+import { __setRouterSlackClient } from "../src/slack/eventRouter";
 
 const H = 60 * 60_000;
 const SIGNING_SECRET = "e2e-signing-secret";
@@ -112,6 +115,32 @@ describe("monitoring soak: parsing (#280)", () => {
     expect(parseSoakNote("for 60 days")?.durationMs).toBe(SOAK_MAX_MS);
   });
 
+  it("reads seconds and weeks, clamped to the same range (#454)", () => {
+    expect(parseSoakNote("for 2 weeks: watching error rate")).toEqual({ durationMs: SOAK_MAX_MS, rest: "watching error rate" });
+    expect(parseSoakNote("for 1w")?.durationMs).toBe(SOAK_MAX_MS);
+    expect(parseSoakNote("for 30s, quick check")).toEqual({ durationMs: SOAK_MIN_MS, rest: "quick check" });
+    expect(parseSoakNote("for 45 seconds: quick watch")).toEqual({ durationMs: SOAK_MIN_MS, rest: "quick watch" });
+    expect(parseSoakNote("until 600 secs")?.durationMs).toBe(10 * 60_000);
+    expect(parseSoakMention("set status to monitoring for 3 weeks: watching replication")).toEqual({
+      durationMs: SOAK_MAX_MS,
+      rest: "watching replication",
+    });
+  });
+
+  it("flags a number-led 'for' phrase it can't read, but not an ordinary note (#454)", () => {
+    for (const note of ["for 3 months: x", "for 2 fortnights", "for 1 year", "for 99999h: x", "for 0h"]) {
+      expect(isUnreadableSoak(note)).toBe(true);
+    }
+    for (const note of ["for 3 customers, still checking", "for the record: fixed", "for 2 weeks: ok", "watching for 3 months"]) {
+      expect(isUnreadableSoak(note)).toBe(false);
+    }
+    expect(isUnreadableSoakMention("set status to monitoring for 3 months: x")).toBe(true);
+    expect(isUnreadableSoakMention("set status to monitoring until 99999d")).toBe(true);
+    // Conversational wording to the bot still just sets the status.
+    expect(isUnreadableSoakMention("set status to monitoring until the vendor confirms")).toBe(false);
+    expect(isUnreadableSoakMention("set status to monitoring for 3 weeks")).toBe(false);
+  });
+
   it("reads the phrase from a message to the bot", () => {
     expect(parseSoakMention("set status to monitoring until 24h: fix deployed")).toEqual({ durationMs: 24 * H, rest: "fix deployed" });
     expect(parseSoakMention("mark as monitoring")).toBeUndefined();
@@ -165,6 +194,7 @@ describe("monitoring soak: end to end (#280)", () => {
     __setDashboardSlackClient(() => fake);
     __setReminderSlackClient(() => fake);
     __setControlsSlackClient(() => fake);
+    __setRouterSlackClient(() => fake);
     await wipe();
   });
   afterEach(async () => {
@@ -177,6 +207,7 @@ describe("monitoring soak: end to end (#280)", () => {
     __setDashboardSlackClient(undefined);
     __setReminderSlackClient(undefined);
     __setControlsSlackClient(undefined);
+    __setRouterSlackClient(undefined);
     await wipe();
   });
 
@@ -215,6 +246,37 @@ describe("monitoring soak: end to end (#280)", () => {
     // Ordinary notes that don't start with "until" are untouched.
     await runCommand({ text: "status monitoring watching it until it settles", user_id: "U_BOB", channel_id: channelId });
     expect((await soakRow(incidentId))?.status).toBe("monitoring");
+  });
+
+  it("/incident status monitoring for 2 weeks starts the longest soak and says so (#454)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak weeks");
+    const text = await runCommand({ text: "status monitoring for 2 weeks: watching error rate", user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("I'll check back in 7 d");
+    const row = await soakRow(incidentId);
+    expect(row?.status).toBe("monitoring");
+    expect(Date.parse(row!.monitoring_until!) - Date.now()).toBeGreaterThan(7 * 24 * H - 5000);
+    const update = await env.DB.prepare(
+      "SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'monitoring'",
+    ).bind(incidentId).first<{ body: string }>();
+    expect(update?.body).toContain("watching error rate");
+    expect(update?.body).not.toContain("2 weeks");
+  });
+
+  it("/incident status monitoring for 30s starts the shortest soak (#454)", async () => {
+    const { channelId } = await declareIncident(env as any, "Soak seconds");
+    const text = await runCommand({ text: "status monitoring for 30s, quick check", user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("I'll check back in 5 min");
+  });
+
+  it("an unreadable 'for' phrase is refused, by slash and to the bot (#454)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Soak for unreadable");
+    const text = await runCommand({ text: "status monitoring for 3 months: long watch", user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("couldn't read");
+    const raw = "<@UBOT> set status to monitoring for 3 months: long watch";
+    const outcome = await applyIntent(env as any, incidentId, channelId, "U_EVE", ruleClassify(raw), raw);
+    expect(outcome).toEqual({ applied: "refused_soak" });
+    expect(fake.ephemeral.some((e) => e.user === "U_EVE" && e.text.includes("couldn't read"))).toBe(true);
+    expect((await soakRow(incidentId))?.status).not.toBe("monitoring");
   });
 
   it("a plain Monitoring status sets no check-back time", async () => {
