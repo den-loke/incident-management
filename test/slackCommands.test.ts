@@ -340,6 +340,30 @@ describe("channel-scoped commands", () => {
     expect(unknown.text).toContain("different person needs to confirm");
   });
 
+  it.each([
+    ["route minor {B} is only a support thing"],
+    ["route partner {B} is the partner outage"],
+    ["route full {B} needs engineering"],
+  ])("%s in A's channel changes neither incident's response (#471)", async (template) => {
+    const a = await declareVia("Checkout 500s");
+    const b = await declareVia("Sync lag");
+    const routing = async (id: string) =>
+      (await new D1Db(env.DB).get<{ routing_path: string | null }>("SELECT routing_path FROM incidents WHERE id = ?", [id]))?.routing_path;
+    const before = [await routing(a.incidentId), await routing(b.incidentId)];
+    const { text } = await runCommand({ text: template.replace("{B}", b.incidentId), user_id: "U_BOB", channel_id: a.channelId });
+    expect(text).toContain(`This channel is for ${a.incidentId}, and that names ${b.incidentId}`);
+    expect(text).toContain(`<#${b.channelId}>`);
+    expect([await routing(a.incidentId), await routing(b.incidentId)]).toEqual(before);
+  });
+
+  it("route still acts when the text names only this incident or an unknown id (#471)", async () => {
+    const a = await declareVia("Checkout 500s");
+    const own = await runCommand({ text: `route full ${a.incidentId} needs engineering`, user_id: "U_BOB", channel_id: a.channelId });
+    expect(own.text).not.toContain("This channel is for");
+    const unknown = await runCommand({ text: "route full see INC-99999 in the old tracker", user_id: "U_BOB", channel_id: a.channelId });
+    expect(unknown.text).not.toContain("This channel is for");
+  });
+
   it("update may name another incident (#394 leaves update alone)", async () => {
     const a = await declareVia("Checkout 500s");
     const b = await declareVia("Sync lag");
@@ -430,6 +454,24 @@ describe("/incident escalate", () => {
     expect(text).toContain("<@U_BOB> is you");
     expect(fake.posted.some((p) => p.channel === "U_DEV")).toBe(true);
     expect(fake.posted.some((p) => p.channel === "U_BOB")).toBe(false);
+  });
+
+  it("refuses a note that names another incident, paging nobody (#471)", async () => {
+    const a = await declareVia("Payments latency");
+    const b = await declareVia("Sync lag");
+    fake.posted.length = 0;
+    const { text } = await runCommand({ text: `escalate <@U_DEV|dev> ${a.incidentId} needs a DBA`, user_id: "U_BOB", channel_id: b.channelId });
+    expect(text).toContain(`This channel is for ${b.incidentId}, and that names ${a.incidentId}`);
+    expect(text).toContain(`<#${a.channelId}>`);
+    expect(text).not.toContain("Paging");
+    expect(fake.posted.some((p) => p.channel === "U_DEV")).toBe(false);
+  });
+
+  it("still pages when the note names this incident (#471)", async () => {
+    const { incidentId, channelId } = await declareVia("Payments latency");
+    fake.posted.length = 0;
+    const { text } = await runCommand({ text: `escalate <@U_DEV> ${incidentId} needs a DBA`, user_id: "U_BOB", channel_id: channelId });
+    expect(text).toContain("Paging <@U_DEV>");
   });
 
   it("requires a mention", async () => {
