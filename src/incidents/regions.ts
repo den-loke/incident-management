@@ -16,7 +16,7 @@
 // at most every CACHE_MS, the way the severity definitions are (#383).
 
 import type { Env } from "../env";
-import { changeByLabel, changeByPlainLabel, type ChangeBy } from "../slack/escape";
+import { changeByLabel, changeByPlainLabel, escapeMrkdwn, type ChangeBy } from "../slack/escape";
 import { changeIncidentField, type FieldOutcome } from "./store";
 
 export interface Region {
@@ -121,6 +121,17 @@ export function regionsLabel(regions: readonly RegionId[]): string {
 }
 
 /**
+ * regionsLabel escaped for Slack mrkdwn (#473). Region labels are typed by any
+ * signed-in member on the settings page, so a label like "<!here> EU" must show
+ * literally and ping nobody, the way component labels and incident names do.
+ * Use this wherever region labels reach Slack; keep regionsLabel for plain text
+ * (timeline, web, MCP).
+ */
+export function regionsMrkdwn(regions: readonly RegionId[]): string {
+  return escapeMrkdwn(regionsLabel(regions));
+}
+
+/**
  * Set an open incident's affected regions. Records the change on the timeline,
  * refreshes the pinned Slack dashboard and says so in the channel (same shape
  * as a severity change). The write is a compare-and-swap (#416), so concurrent
@@ -158,7 +169,7 @@ export async function setIncidentRegions(
     await announceInChannel(
       env,
       incidentId,
-      `:earth_asia: Affected regions changed from *${regionsLabel(before)}* to *${regionsLabel(next)}*${by}.`,
+      `:earth_asia: Affected regions changed from *${regionsMrkdwn(before)}* to *${regionsMrkdwn(next)}*${by}.`,
     );
   } catch {
     /* non-fatal */
