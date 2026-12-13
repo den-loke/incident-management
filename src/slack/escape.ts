@@ -93,3 +93,27 @@ export function agentPlainLabel(agentName: string): string {
   const flat = agentName.replace(/<(@[UW][A-Z0-9]+)(?:\|[^>]*)?>/g, "$1");
   return `${neutralizeBroadcasts(flat)} (agent)`;
 }
+
+// A fenced block (``` … ```) or an inline code span (` … `): left untouched.
+const CODE = /```[\s\S]*?```|`[^`\n]*`/g;
+
+/**
+ * Turn Markdown emphasis a model writes into Slack mrkdwn (#451): `**bold**`
+ * and `__bold__` become `*bold*`, `~~struck~~` becomes `~struck~`. Slack shows
+ * double markers literally. Code spans and fenced blocks are left as written.
+ * For AI-written text posted to Slack (question answers, catch-ups).
+ */
+export function markdownToMrkdwn(s: string): string {
+  const convert = (t: string) =>
+    t
+      .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "*$1*")
+      .replace(/(^|[^\w_])__(?=\S)([^\n]*?\S)__(?![\w_])/g, "$1*$2*")
+      .replace(/~~(?=\S)([^\n]*?\S)~~/g, "~$1~");
+  let out = "";
+  let last = 0;
+  for (const m of s.matchAll(CODE)) {
+    out += convert(s.slice(last, m.index)) + m[0];
+    last = m.index! + m[0].length;
+  }
+  return out + convert(s.slice(last));
+}

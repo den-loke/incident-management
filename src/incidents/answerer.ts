@@ -24,7 +24,7 @@ import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
 import { regionsLabel, type RegionId } from "./regions";
 import { PostmortemStore } from "../postmortem/store";
-import { neutralizeBroadcasts } from "../slack/escape";
+import { markdownToMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { buildClient, setClientOverride } from "../clients/deps";
 import { resolvedNotice } from "./openGuard";
 
@@ -384,7 +384,8 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "published) are answered from the post-mortem section only, not " +
     "from the timeline; list every action item asked about, one per " +
     "line if there are several, and say when the write-up is a draft. " +
-    "No preamble, no markdown headings."
+    "Format for Slack: use *single asterisks* for bold, never **double**; " +
+    "no preamble, no markdown headings."
   );
 }
 
@@ -426,7 +427,7 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
       };
       if (data.error) return fallbackAnswer(ctx);
       const text = data.choices?.[0]?.message?.content?.trim();
-      return text || fallbackAnswer(ctx);
+      return text ? markdownToMrkdwn(text) : fallbackAnswer(ctx);
     } catch {
       return fallbackAnswer(ctx);
     }
