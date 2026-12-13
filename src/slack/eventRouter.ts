@@ -181,7 +181,49 @@ export async function alreadyInIncidentReply(env: Env, incidentId: string): Prom
   return alreadyInIncidentText(incidentId, resolved);
 }
 
+/** The reaction that shows an @mention was picked up while the bot works on it (#456). */
+export const WORKING_REACTION = "eyes";
+
+/**
+ * Route one Slack event. An @mention the bot will handle gets an :eyes:
+ * reaction first, so the asker sees it was picked up while the classifier or
+ * answerer runs, and the reaction comes off once handling ends, whatever the
+ * outcome (#456). Both calls are best effort: a failure never blocks the reply.
+ * This runs inside the handed-off work (`waitUntil`), after Slack's 3s ack.
+ */
 export async function routeSlackEvent(
+  envelope: SlackEventEnvelope,
+  env: Env,
+): Promise<RouteResult> {
+  const target = workingReactionTarget(envelope);
+  if (!target) return routeEvent(envelope, env);
+  let slack: SlackClient | undefined;
+  try {
+    slack = buildRouterSlack(env);
+    await slack.addReaction(target.channel, target.ts, WORKING_REACTION);
+  } catch {
+    // Best effort: a missing scope or a deleted message doesn't stop the reply.
+  }
+  try {
+    return await routeEvent(envelope, env);
+  } finally {
+    try {
+      await slack?.removeReaction?.(target.channel, target.ts, WORKING_REACTION);
+    } catch {
+      // Best effort, as above.
+    }
+  }
+}
+
+/** The message to react to: a human's @mention the router will handle, or nothing. */
+function workingReactionTarget(envelope: SlackEventEnvelope): { channel: string; ts: string } | undefined {
+  const event = envelope.type === "event_callback" ? envelope.event : undefined;
+  if (!event || event.type !== "app_mention" || event.subtype) return undefined;
+  if (!event.channel || !event.ts || isBotEcho(envelope, event)) return undefined;
+  return { channel: event.channel, ts: event.ts };
+}
+
+async function routeEvent(
   envelope: SlackEventEnvelope,
   env: Env,
 ): Promise<RouteResult> {
