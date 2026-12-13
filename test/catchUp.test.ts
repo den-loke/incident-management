@@ -73,6 +73,9 @@ describe("member_joined_channel catch-up", () => {
     expect(prompt).toContain("Rolled back the bad deploy");
     expect(prompt).toContain("<@U_ENG>: error rate is dropping");
     expect(prompt).toContain("Engineering Lead: <@U_ENG>");
+    // Current time, record and messages all use one readable form (#458).
+    expect(prompt).toMatch(/^Current time: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+$/m);
+    expect(prompt).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
   });
 
   it("falls back to the plain status lines when the model gives nothing", async () => {
