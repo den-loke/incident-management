@@ -300,8 +300,21 @@ export function fetchOncall(): Promise<import("@/types").OncallSection> {
   });
 }
 
-export function ackAlert(alertId: string): Promise<void> {
-  return postJson(`/api/oncall/alerts/${encodeURIComponent(alertId)}/ack`, {});
+export type AckAlertResult =
+  | { result: "acked"; alertId: string }
+  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" };
+
+/** Ack an alert. An "ignored" answer is returned (not thrown) so the page can say why (#469). */
+export async function ackAlert(alertId: string): Promise<AckAlertResult> {
+  const res = await fetch(`/api/oncall/alerts/${encodeURIComponent(alertId)}/ack`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+  const j = (await res.json().catch(() => null)) as (AckAlertResult & { error?: string; message?: string }) | null;
+  if (!res.ok) throw new Error(j?.message ?? j?.error ?? `request failed (${res.status})`);
+  return j ?? { result: "ignored", reason: "no_open_escalation" };
 }
 
 // --- On-call roster (engineering) management ---

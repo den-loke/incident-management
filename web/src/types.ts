@@ -395,6 +395,8 @@ export interface OncallOpenAlert {
   severity: string | null;
   status: "firing" | "ack" | "resolved";
   incident_id: string | null;
+  /** "external" alerts post a notice and page nobody, so there is nothing to ack (#469). */
+  route?: "internal" | "external";
   received_at: string;
   trail: OncallEscalationTrailRow[];
 }
