@@ -363,11 +363,14 @@ export const ROUTE_USAGE =
 /** `/incident route <full|partner|minor>` — change the response (#202, #366). */
 async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
   const { setRoutingPath, parseRoute } = await import("../incidents/routing");
-  const want = arg.split(/\s+/)[0] ?? "";
+  const [want = "", ...restWords] = arg.trim().split(/\s+/);
   const to = parseRoute(want === "support-only" ? "support" : want);
   if (!to) return ephemeral(ROUTE_USAGE);
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  // "route minor INC-<other> is support only" typed here was meant for the other incident (#471).
+  const elsewhere = await wrongIncidentNamed(env, restWords.join(" "), incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
   const outcome = await setRoutingPath(env, incidentId, to, payload.user_id);
   if (outcome === "resolved") return ephemeral(resolvedNotice(incidentId));
   if (outcome === "full_required") {
@@ -384,8 +387,9 @@ async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promis
  * A state-changing slash command typed in one incident's channel whose note
  * names a DIFFERENT, known incident was most likely meant for that one: the
  * reply that points at the right channel, or undefined to carry on. The same
- * rule as @mention commands (#323); `/incident update` is exempt because an
- * update body naming another incident is normal (#394).
+ * rule as @mention commands (#323); used by status, resolve (#394), route and
+ * escalate (#471). `/incident update` is exempt because an update body naming
+ * another incident is normal (#394).
  */
 async function wrongIncidentNamed(env: Env, note: string, incidentId: string): Promise<string | undefined> {
   const { otherIncidentNamed, wrongChannelText } = await import("./eventRouter");
@@ -440,6 +444,9 @@ async function handleEscalate(
     return ephemeral("Usage: `/incident escalate <@user> [message]` — mention who to page.");
   }
   const { note } = parsed;
+  // A note naming another open incident means the page was meant for that one (#471).
+  const elsewhere = await wrongIncidentNamed(env, note, incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
   // Everyone mentioned up front is paged (#335), not only the first; yourself
   // and the incident app are refused with a reason instead of "paged".
   const slack = buildSlack(env);
