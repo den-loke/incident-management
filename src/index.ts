@@ -5,6 +5,7 @@
 // work runs from the cron triggers.
 import { configureSeverityScheme } from "./status/severityScheme";
 import { refreshSeverityDefinitions } from "./status/severityDefinitions";
+import { refreshRegions } from "./incidents/regions";
 import type { Env } from "./env";
 import { legacyDashboardRedirect } from "./auth/oidc";
 import { runOncallScheduled } from "./oncall/cron";
@@ -27,6 +28,8 @@ async function handleFetch(request: Request, env: Env, ctx: ExecutionContext): P
   // The team's severity definitions (#383) for the pickers the routes build
   // (Slack modals, MCP schemas). Cached; reloads at most every 30 s.
   await refreshSeverityDefinitions(env);
+  // The team's region list (#465), for the same synchronous pickers.
+  await refreshRegions(env);
 
   const routed = await dispatch(routes, request, env, ctx, url);
   if (routed) return routed;
@@ -73,6 +76,6 @@ export default {
     ctx: ExecutionContext,
   ): Promise<void> {
     configureSeverityScheme(env);
-    ctx.waitUntil(runOncallScheduled(event, env));
+    ctx.waitUntil(refreshRegions(env).then(() => runOncallScheduled(event, env)));
   },
 } satisfies ExportedHandler<Env>;

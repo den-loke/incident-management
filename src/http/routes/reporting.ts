@@ -6,6 +6,7 @@ import {
   severityDefinitionsView,
 } from "../../status/severityDefinitions";
 import { severitySchemeView } from "../../status/severityScheme";
+import { addItem, auditNoun, listItems, reorderItems, updateItem, type PickListKind } from "../../settings/pickLists";
 import { buildDecisionFlow } from "../../incidents/decisionFlow";
 import { recordAudit, listAudit } from "../../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../../status/types";
@@ -78,6 +79,63 @@ export const reportingRoutes: Route[] = [
       });
     }
     return json(severityDefinitionsView());
+  }),
+
+  // --- Regions and components (#465): two editable pick lists with seeded
+  // defaults. Any signed-in member can add, rename, reorder and archive or
+  // restore; every change is audited. Ids never change and nothing is deleted.
+  authed("GET", /^\/api\/lists\/(regions|components)$/, async ({ env, params }) =>
+    json({ items: await listItems(env, params[1] as PickListKind) }),
+  ),
+  authed("POST", /^\/api\/lists\/(regions|components)$/, async ({ request, env, session, params }) => {
+    const kind = params[1] as PickListKind;
+    const b = await Body.from(request);
+    const actor = `web:${session.user_id}`;
+    const r = await addItem(env, kind, b.raw.label, actor);
+    if ("error" in r) return json({ error: r.error }, r.status ?? 400);
+    await recordAudit(env, {
+      actor,
+      action: `${auditNoun(kind)}.add`,
+      target_type: auditNoun(kind),
+      target_id: r.ok.id,
+      detail: { label: r.ok.label },
+    });
+    return json({ item: r.ok, items: await listItems(env, kind) }, 201);
+  }),
+  authed("PUT", /^\/api\/lists\/(regions|components)\/order$/, async ({ request, env, session, params }) => {
+    const kind = params[1] as PickListKind;
+    const b = await Body.from(request);
+    const actor = `web:${session.user_id}`;
+    const r = await reorderItems(env, kind, b.raw.ids, actor);
+    if ("error" in r) return json({ error: r.error }, r.status ?? 400);
+    if (r.ok.before.join(",") !== r.ok.after.join(",")) {
+      await recordAudit(env, {
+        actor,
+        action: `${auditNoun(kind)}.reorder`,
+        target_type: auditNoun(kind),
+        target_id: kind,
+        detail: { before: r.ok.before, after: r.ok.after },
+      });
+    }
+    return json({ items: await listItems(env, kind) });
+  }),
+  authed("PATCH", /^\/api\/lists\/(regions|components)\/([^/]+)$/, async ({ request, env, session, params }) => {
+    const kind = params[1] as PickListKind;
+    const id = decodeURIComponent(params[2]);
+    const b = await Body.from(request);
+    const archived = b.boolean("archived", "invalid_archived");
+    if (!b.has("label") && archived === undefined) return json({ error: "nothing_to_change" }, 400);
+    const actor = `web:${session.user_id}`;
+    const r = await updateItem(env, kind, id, { label: b.has("label") ? b.raw.label : undefined, archived }, actor);
+    if ("error" in r) return json({ error: r.error }, r.status ?? 400);
+    const noun = auditNoun(kind);
+    const base = { actor, target_type: noun, target_id: id };
+    if (r.ok.renamed) {
+      await recordAudit(env, { ...base, action: `${noun}.rename`, detail: { label: r.ok.item.label, before: r.ok.before.label } });
+    }
+    if (r.ok.archived) await recordAudit(env, { ...base, action: `${noun}.archive`, detail: { label: r.ok.item.label } });
+    if (r.ok.restored) await recordAudit(env, { ...base, action: `${noun}.restore`, detail: { label: r.ok.item.label } });
+    return json({ item: r.ok.item, items: await listItems(env, kind) });
   }),
 
   // --- Decision flow. Static, hard-coded LOKE criteria. ---

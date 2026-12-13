@@ -11,7 +11,7 @@
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
 import { definitionsForAgents } from "../status/severityDefinitions";
-import { REGIONS, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../incidents/regions";
+import { activeRegions, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../incidents/regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
@@ -206,17 +206,23 @@ function limitArg(v: unknown): number | undefined {
 
 /** Analytics tools plus narrowly scoped live-response actions (raise, update,
  * status, severity). Resolve stays human-only. */
+// Getters, so tools/list always shows the live region list (#465): the team
+// can add, rename and archive regions, and only active ones can be picked.
 const REGIONS_SCHEMA = {
   type: "array",
-  items: { type: "string", enum: REGIONS.map((r) => r.id) },
-  description: `Affected regions (${REGIONS.map((r) => `${r.id} = ${r.label}`).join(", ")}). Omit or [] for all regions.`,
+  get items() {
+    return { type: "string", enum: activeRegions().map((r) => r.id) };
+  },
+  get description() {
+    return `Affected regions (${activeRegions().map((r) => `${r.id} = ${r.label}`).join(", ")}). Omit or [] for all regions.`;
+  },
 };
 
 /** Validate an MCP regions argument: omitted → all; unknown ids are an error. */
 function regionsArg(v: unknown): RegionId[] {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || !v.every((r) => isRegionId(r))) {
-    throw new Error(`regions must be a list of: ${REGIONS.map((r) => r.id).join(", ")}`);
+    throw new Error(`regions must be a list of: ${activeRegions().map((r) => r.id).join(", ")}`);
   }
   return parseRegions(v);
 }

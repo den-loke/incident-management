@@ -140,6 +140,18 @@ translation.
 - **Components** (e.g. `API`, `Dashboard`, `Webhooks`), each carrying a status:
   `operational` · `degraded_performance` · `partial_outage` · `major_outage` ·
   `under_maintenance`.
+  The list is one of the optional settings (#465): seeded by migrations 0025 and
+  0050, and editable on the web `Regions and components` page (`/api/lists/components`).
+  Ids never change (rename edits `name` only, so the Statuspage mirror's ids and
+  stored incident arrays keep pointing at the same component) and nothing is
+  deleted: archiving (`archived_at`) takes a component out of the pickers but
+  leaves its stored status alone. A component added there has no Statuspage
+  counterpart until one with the same id exists in Statuspage.
+- **Affected regions** live in the `regions` table on the same terms (seeded
+  `au`, `sg`, `uk`, `us`; `/api/lists/regions`). Incidents and maintenance windows
+  store a JSON array of region ids, where `[]` means all regions, including any
+  added later. Pickers read a per-isolate cache (`src/incidents/regions.ts`)
+  refreshed at the Worker's entry points, like the severity definitions.
 - **Incident lifecycle:** `investigating → identified → monitoring → resolved`.
 - **Incident updates:** an append-only timeline (body + status + timestamp),
   matching how Statuspage appends `incident_updates`.

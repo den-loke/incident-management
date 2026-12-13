@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 // Affected components for incidents (#231). An incident may mark which of the
-// fixed status-page components it affects; while it is open (and not a drill)
+// status-page components it affects; while it is open (and not a drill)
 // those components read as degraded on the Status page. Computed at read time,
 // so resolving the incident restores whatever state the component already had
 // (including an active maintenance window), and an incident always wins over
@@ -23,12 +23,18 @@ export function readComponentIds(stored: string | null | undefined): string[] {
   }
 }
 
-/** Keep only ids that are real components, de-duplicated, in the components' own order. Throws on unknown ids when `strict`. */
+/**
+ * Keep only ids of components people can pick (not archived, #465),
+ * de-duplicated, in the components' own order. Throws on unknown or archived
+ * ids when `strict`.
+ */
 export async function parseComponentIds(env: Env, v: unknown, strict = false): Promise<string[]> {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new Error("components must be a list of component ids");
   const want = new Set(v as string[]);
-  const all = await new D1Db(env.DB).all<{ id: string }>("SELECT id FROM components ORDER BY name");
+  const all = await new D1Db(env.DB).all<{ id: string }>(
+    "SELECT id FROM components WHERE archived_at IS NULL ORDER BY position, name",
+  );
   const known = new Set(all.map((c) => c.id));
   if (strict) {
     const bad = [...want].filter((id) => !known.has(id));
@@ -56,7 +62,7 @@ export async function setIncidentComponents(
   agent?: ChangeBy,
 ): Promise<FieldOutcome> {
   const db = new D1Db(env.DB);
-  const names = await db.all<{ id: string; name: string }>("SELECT id, name FROM components ORDER BY name");
+  const names = await db.all<{ id: string; name: string }>("SELECT id, name FROM components ORDER BY position, name");
   const labelOf = (ids: string[]) =>
     ids.length ? ids.map((id) => names.find((n) => n.id === id)?.name ?? id).join(", ") : "none";
   const label = labelOf(componentIds);

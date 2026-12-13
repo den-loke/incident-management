@@ -1,47 +1,114 @@
 /// <reference types="@cloudflare/workers-types" />
 // Affected regions for incidents and maintenance windows.
 //
-// A fixed list in code (NORTH_STAR: no config surfaces), matching the regions
-// LOKE runs separate platforms in. Stored per row as a JSON array of ids; an
-// EMPTY list means "all regions", so existing rows and anything declared
-// without picking regions read as all.
+// One of the few optional settings (NORTH_STAR invariant 1, #465): the list
+// lives in the `regions` table, seeded with the regions LOKE runs separate
+// platforms in, and the team can add, rename, reorder and archive regions on
+// the web settings page. Nobody has to visit it: the seeded list is the default.
+//
+// Stored per row as a JSON array of ids; an EMPTY list means "all regions"
+// (including any added later), so existing rows and anything declared without
+// picking regions read as all. An archived region drops out of the pickers and
+// out of "all", but rows that already name it still show it by name.
+//
+// Pickers are built synchronously (Slack modal views, MCP schemas), so the list
+// is cached in the isolate and refreshed from D1 at the Worker's entry points
+// at most every CACHE_MS, the way the severity definitions are (#383).
 
 import type { Env } from "../env";
 import { changeByLabel, changeByPlainLabel, type ChangeBy } from "../slack/escape";
 import { changeIncidentField, type FieldOutcome } from "./store";
 
-export const REGIONS = [
-  { id: "au", label: "Australia" },
-  { id: "sg", label: "Singapore" },
-  { id: "uk", label: "UK" },
-  { id: "us", label: "USA" },
-] as const;
+export interface Region {
+  id: string;
+  label: string;
+  /** Archived: hidden from pickers and from "all", still named on old rows. */
+  archived: boolean;
+}
 
-export type RegionId = (typeof REGIONS)[number]["id"];
+/** The seeded defaults (migration 0050), used until the table has been read. */
+export const DEFAULT_REGIONS: readonly Region[] = [
+  { id: "au", label: "Australia", archived: false },
+  { id: "sg", label: "Singapore", archived: false },
+  { id: "uk", label: "UK", archived: false },
+  { id: "us", label: "USA", archived: false },
+];
 
-const IDS = new Set<string>(REGIONS.map((r) => r.id));
+export type RegionId = string;
 
+const CACHE_MS = 30_000;
+let cached: readonly Region[] = DEFAULT_REGIONS;
+let loadedAt = 0;
+
+/** Every region in order, archived ones included (for naming stored rows). */
+export function allRegions(): readonly Region[] {
+  return cached;
+}
+
+/** The regions people can pick, in order. */
+export function activeRegions(): readonly Region[] {
+  return cached.filter((r) => !r.archived);
+}
+
+/**
+ * Reload the list from D1 when the cache is older than CACHE_MS (or `force`).
+ * Never throws: on a DB error the last known (or default) list stays, because
+ * a picker must still open.
+ */
+export async function refreshRegions(env: Pick<Env, "DB">, force = false): Promise<void> {
+  if (!force && Date.now() - loadedAt < CACHE_MS) return;
+  try {
+    const r = await env.DB.prepare("SELECT id, label, archived_at FROM regions ORDER BY position, id").all<{
+      id: string;
+      label: string;
+      archived_at: string | null;
+    }>();
+    const rows = r.results ?? [];
+    if (rows.length > 0) cached = rows.map((x) => ({ id: x.id, label: x.label, archived: Boolean(x.archived_at) }));
+    loadedAt = Date.now();
+  } catch {
+    /* keep what we have */
+  }
+}
+
+/** Forget the cache (tests). */
+export function __resetRegionsCache(): void {
+  cached = DEFAULT_REGIONS;
+  loadedAt = 0;
+}
+
+/** A region people can pick now (any case). */
 export function isRegionId(v: unknown): v is RegionId {
-  return typeof v === "string" && IDS.has(v.toLowerCase());
+  return typeof v === "string" && activeRegions().some((r) => r.id === v.toLowerCase());
 }
 
 /**
  * Normalise untrusted input (array of ids, any case) to a canonical region list:
- * known ids only, de-duplicated, in REGIONS order. Picking every region is the
- * same as picking none, so that collapses to [] (all).
+ * active ids only, de-duplicated, in list order. Picking every active region is
+ * the same as picking none, so that collapses to [] (all).
  */
 export function parseRegions(v: unknown): RegionId[] {
   if (!Array.isArray(v)) return [];
   const want = new Set(v.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase()));
-  const out = REGIONS.filter((r) => want.has(r.id)).map((r) => r.id);
-  return out.length === REGIONS.length ? [] : out;
+  const active = activeRegions();
+  const out = active.filter((r) => want.has(r.id)).map((r) => r.id);
+  return out.length === active.length ? [] : out;
 }
 
-/** Read a stored JSON column back into a region list ([] = all). */
+/**
+ * Read a stored JSON column back into a region list ([] = all). Keeps archived
+ * regions the row already names (so they still show), drops unknown ids, and
+ * never collapses: a stored list means exactly those regions.
+ */
 export function readRegions(stored: string | null | undefined): RegionId[] {
   if (!stored) return [];
   try {
-    return parseRegions(JSON.parse(stored));
+    const v = JSON.parse(stored);
+    if (!Array.isArray(v)) return [];
+    const want = new Set(v.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase()));
+    return allRegions()
+      .filter((r) => want.has(r.id))
+      .map((r) => r.id);
   } catch {
     return [];
   }
@@ -50,7 +117,7 @@ export function readRegions(stored: string | null | undefined): RegionId[] {
 /** "All regions", or e.g. "Australia, UK". */
 export function regionsLabel(regions: readonly RegionId[]): string {
   if (regions.length === 0) return "All regions";
-  return regions.map((id) => REGIONS.find((r) => r.id === id)?.label ?? id).join(", ");
+  return regions.map((id) => allRegions().find((r) => r.id === id)?.label ?? id).join(", ");
 }
 
 /**
