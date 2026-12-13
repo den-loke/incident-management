@@ -305,7 +305,7 @@ test, not the backbone.
 | `STATUSPAGE_API_BASE` | Override the Statuspage API URL (a fake, in tests) | ⬜ optional |
 | `RECALLAI_API_KEY` + region | Call transcription (later) | ⬜ optional |
 | `JIRA_BASE_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` / `JIRA_PROJECT_KEY` | Post-mortem action-item export to Jira | ⬜ optional |
-| `ONCALL_TZ` | Rotation changeover timezone (default `Australia/Melbourne`) | ⬜ (default) |
+| `ONCALL_TZ` | Rotation changeover timezone (default `Australia/Melbourne`); also the zone the bot gives times in when answering questions (UTC when unset) | ⬜ (default) |
 | `ONCALL_ROTATION_DAYS` | Shift length in days (default 7 = weekly) | ⬜ (default) |
 | `ONCALL_ACK_TIMEOUT_MIN` | Minutes before escalating a level (default 10) | ⬜ (default) |
 | `ONCALL_MANAGER` | Slack user id — level-1 backstop mention | ⬜ optional |
