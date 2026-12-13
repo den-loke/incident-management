@@ -12,7 +12,7 @@ import { D1Db } from "../status/d1";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL, responseLabel, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { RoleStore } from "../roles/store";
-import { neutralizeBroadcasts } from "../slack/escape";
+import { markdownToMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { buildRouterSlack } from "../slack/eventRouter";
 import { auditSlack } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
@@ -160,7 +160,8 @@ export class OpenAiCatchUpWriter implements CatchUpWriter {
       });
       const data = (await res.json()) as { choices?: { message?: { content?: string } }[]; error?: { message?: string } };
       if (data.error) return null;
-      return data.choices?.[0]?.message?.content?.trim() || null;
+      const text = data.choices?.[0]?.message?.content?.trim();
+      return text ? markdownToMrkdwn(text) : null;
     } catch {
       return null;
     }
