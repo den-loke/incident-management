@@ -396,6 +396,16 @@ export async function routeSlackEvent(
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-incident-command" };
     }
     const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent, event.text ?? "");
+    if (outcome.applied === "unknown") {
+      // A command missing what it needs (escalate with no person, a status with
+      // no value) changed nothing. Say so, rather than stay silent (#453).
+      const { missingFieldReply, stripMention } = await import("../incidents/intent");
+      const reply = missingFieldReply(intent.action) ?? (await answerMention(env, row.incident_id, stripMention(event.text ?? "") || "what's the status?"));
+      await buildRouterSlack(env)
+        .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event))
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: `${intent.action}-missing` };
+    }
     const MENTION_ACTION: Record<string, string> = {
       update: "incident.update.post",
       status: "incident.update.post",
