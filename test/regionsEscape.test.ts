@@ -44,9 +44,12 @@ describe("region labels reach Slack escaped (#473)", () => {
     __resetIncidentClientOverrides();
     __setDashboardSlackClient(undefined);
     __setStakeholderSlackClient(undefined);
-    for (const t of ["incident_roles", "incident_updates", "incidents", "incident_channels", "audit_log"]) {
-      await env.DB.prepare(`DELETE FROM ${t}`).run();
+    const mine = "SELECT id FROM incidents WHERE name LIKE 'ESC %'";
+    for (const t of ["incident_roles", "incident_updates", "incident_channels", "audit_log"]) {
+      const col = t === "audit_log" ? "target_id" : "incident_id";
+      await env.DB.prepare(`DELETE FROM ${t} WHERE ${col} IN (${mine})`).run();
     }
+    await env.DB.prepare("DELETE FROM incidents WHERE name LIKE 'ESC %'").run();
     await env.DB.prepare("UPDATE regions SET label = 'UK' WHERE id = 'uk'").run();
     __resetRegionsCache();
     await refreshRegions(e, true);
