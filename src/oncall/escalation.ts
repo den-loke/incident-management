@@ -9,7 +9,8 @@
 
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
-import { auditSystem } from "../audit/log";
+import { auditSystem, recordAudit } from "../audit/log";
+import { isIncidentSeverity, isRoutingPath } from "../status/types";
 import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
 import { alertDescription, getAlert } from "./alerts";
@@ -226,6 +227,11 @@ export async function promoteAlertToIncident(
     return link.incidentId ? { incidentId: link.incidentId } : null;
   }
 
+  // The incident's declare record (#460): who clicked Create incident and what
+  // it opened as, so the post-mortem and web timeline tell how it started
+  // instead of reading the incident's current severity as its declared one.
+  await auditPromotedDeclare(env, alert, incidentId, promotedBy);
+
   // Rewrite the page itself: link the incident, drop Create incident (#185).
   const linked = await getAlert(env, alertId);
   if (linked) await refreshAlertMessages(env, linked, await latestAck(db, alertId));
@@ -236,6 +242,36 @@ export async function promoteAlertToIncident(
     await notifyPromotion(env, pagingChannel, channelId, incidentId);
   }
   return { incidentId };
+}
+
+/**
+ * Write the `incident.declare` audit row for an incident opened from an alert.
+ * Severity and route are what the incident opened at (read back from D1), else
+ * what the alert asked for. Best-effort, like every audit write.
+ */
+async function auditPromotedDeclare(
+  env: Env,
+  alert: AlertRow,
+  incidentId: string,
+  promotedBy: string | undefined,
+): Promise<void> {
+  const opened = await new D1Db(env.DB)
+    .get<{ severity: string | null; routing_path: string | null }>(
+      "SELECT severity, routing_path FROM incidents WHERE id = ?",
+      [incidentId],
+    )
+    .catch(() => null);
+  const severity = isIncidentSeverity(opened?.severity) ? opened.severity : isIncidentSeverity(alert.severity) ? alert.severity : null;
+  const routing_path = isRoutingPath(opened?.routing_path) ? opened.routing_path : isRoutingPath(alert.route) ? alert.route : null;
+  const web = promotedBy?.startsWith("web:");
+  await recordAudit(env, {
+    actor: !promotedBy ? "system:promotion" : web ? promotedBy : `slack:${promotedBy}`,
+    action: "incident.declare",
+    target_type: "incident",
+    target_id: incidentId,
+    detail: { name: alert.title, severity, routing_path, via: "alert", alert_id: alert.id, alert_source: alert.source },
+    source: !promotedBy ? "system" : web ? "web" : "slack",
+  });
 }
 
 /**

@@ -10,6 +10,9 @@ import {
 } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { declaredEntry } from "../src/postmortem/service";
+import { loadIncidentView } from "../src/ui/statusPage";
+import { D1Db } from "../src/status/d1";
 
 const KEY = "test_bridge_alert";
 const FALLBACK = "C_bridge_fallback";
@@ -78,6 +81,49 @@ describe("alert → incident bridge (slice 5)", () => {
 
     expect(second?.incidentId).toBe(first?.incidentId);
     expect(fake.posted.length).toBe(postsAfterFirst); // no duplicate notice / channel
+  });
+
+  it("records who promoted it and what it opened as, so a later severity raise isn't read as the declare (#460)", async () => {
+    const out = await ingestAlert(env as any, {
+      title: "BR_partner",
+      dedup_key: `${KEY}-declare`,
+      severity: "sev3",
+      route: "external",
+      source: "partner",
+    });
+    if (out.result !== "created") throw new Error("expected created");
+    const res = await promoteAlertToIncident(env as any, out.alert.id, "U_SUPPORT1");
+    const incidentId = res!.incidentId;
+    try {
+      const row = await env.DB.prepare(
+        "SELECT actor, detail FROM audit_log WHERE action = 'incident.declare' AND target_type = 'incident' AND target_id = ?",
+      ).bind(incidentId).first<{ actor: string; detail: string }>();
+      expect(row?.actor).toBe("slack:U_SUPPORT1");
+      const detail = JSON.parse(row!.detail);
+      expect(detail).toMatchObject({ severity: "sev3", routing_path: "external", via: "alert", alert_id: out.alert.id });
+
+      // Raised to SEV1 later: the declare still reads SEV3, from the alert.
+      await env.DB.prepare("UPDATE incidents SET severity = 'sev1' WHERE id = ?").bind(incidentId).run();
+      const inc = await env.DB.prepare("SELECT * FROM incidents WHERE id = ?").bind(incidentId).first<any>();
+      const entry = await declaredEntry(new D1Db(env.DB), inc);
+      expect(entry.body).toContain("from an alert by <@U_SUPPORT1> as SEV3");
+      const view = await loadIncidentView(env as any, incidentId);
+      expect(view?.declared_severity).toBe("sev3");
+      expect(view?.declared_by).toBe("slack:U_SUPPORT1");
+    } finally {
+      await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(incidentId).run();
+    }
+  });
+
+  it("a web promotion is declared by the web user (#460)", async () => {
+    const out = await ingestAlert(env as any, { title: "BR_webpromote", dedup_key: `${KEY}-web` });
+    if (out.result !== "created") throw new Error("expected created");
+    const res = await promoteAlertToIncident(env as any, out.alert.id, "web:U_ENGINEER");
+    const row = await env.DB.prepare(
+      "SELECT actor, source FROM audit_log WHERE action = 'incident.declare' AND target_id = ?",
+    ).bind(res!.incidentId).first<{ actor: string; source: string }>();
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(res!.incidentId).run();
+    expect(row).toEqual({ actor: "web:U_ENGINEER", source: "web" });
   });
 
   it("concurrent promotions of one alert open exactly one incident", async () => {

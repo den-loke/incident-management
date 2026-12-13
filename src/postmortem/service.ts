@@ -141,8 +141,10 @@ export async function declaredEntry(db: D1Db, incident: Incident): Promise<Timel
   const severity = isIncidentSeverity(detail.severity) ? detail.severity : row ? "sev2" : incident.severity;
   const route = isRoutingPath(detail.routing_path) ? detail.routing_path : row ? "internal" : incident.routing_path;
   const who = row ? declarerLabel(row.actor) : null;
+  // Opened with Create incident on an alert page (#460): say so.
+  const fromAlert = detail.via === "alert" ? " from an alert" : "";
   return {
-    body: `Incident declared${who ? ` by ${who}` : ""} as ${severity.toUpperCase()} (${responseLabel(route, severity)}).`,
+    body: `Incident declared${fromAlert}${who ? ` by ${who}` : ""} as ${severity.toUpperCase()} (${responseLabel(route, severity)}).`,
     status: "declared",
     created_at: incident.created_at,
   };
