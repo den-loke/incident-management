@@ -288,6 +288,28 @@ export async function postIncidentUpdate(
   status?: IncidentStatus,
   opts: { by?: string; /** Monitoring check-back, nominal ms (#280). */ soakMs?: number } = {},
 ): Promise<boolean> {
+  return (await postIncidentUpdateWithResult(env, incidentId, body, status, opts)).ok;
+}
+
+/** What happened to an update: saved or not, and whether the channel post failed. */
+export interface UpdateResult {
+  /** False only when the incident is resolved (nothing was written). */
+  ok: boolean;
+  /**
+   * Set when the update was saved but couldn't be posted to the incident's
+   * channel (e.g. the channel was archived) (#452).
+   */
+  slackError?: string;
+}
+
+/** postIncidentUpdate, also saying whether the channel post failed (#452). */
+export async function postIncidentUpdateWithResult(
+  env: Env,
+  incidentId: string,
+  body: string,
+  status?: IncidentStatus,
+  opts: { by?: string; /** Monitoring check-back, nominal ms (#280). */ soakMs?: number } = {},
+): Promise<UpdateResult> {
   const latest = latestUpdateParts(body, opts.by);
   const soakMs = status === "monitoring" ? opts.soakMs : undefined;
   // A status change is announced as one (#224): "Status changed from
@@ -302,8 +324,8 @@ export async function postIncidentUpdate(
   }
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, announce, requireOpen: true }));
-  const out = (await res.json()) as { ok: boolean };
-  if (!out.ok) return false;
+  const out = (await res.json()) as { ok: boolean; slackError?: string };
+  if (!out.ok) return { ok: false };
   if (latest.text) {
     // The pinned card shows the latest human update, who wrote it and when (#224).
     try {
@@ -339,7 +361,7 @@ export async function postIncidentUpdate(
   } catch {
     /* non-fatal */
   }
-  return true;
+  return out.slackError ? { ok: true, slackError: out.slackError } : { ok: true };
 }
 
 /**

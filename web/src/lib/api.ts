@@ -128,15 +128,29 @@ export function setSeverity(incidentId: string, severity: string): Promise<void>
   });
 }
 
-export function postUpdate(
+/**
+ * Post an update. Resolves to a warning message when the update was saved but
+ * couldn't be posted to the incident's Slack channel (#452), else undefined.
+ */
+export async function postUpdate(
   incidentId: string,
   body: string,
   status?: IncidentStatus,
-): Promise<void> {
-  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/updates`, {
-    body,
-    status,
+): Promise<string | undefined> {
+  const res = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/updates`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ body, status }),
   });
+  let j: { error?: string; message?: string; warning?: string } | undefined;
+  try {
+    j = (await res.json()) as typeof j;
+  } catch {
+    /* not JSON */
+  }
+  if (!res.ok) throw new Error(j?.message ?? j?.error ?? `request failed (${res.status})`);
+  return j?.warning ? (j.message ?? "Update saved, but it couldn't be posted to Slack.") : undefined;
 }
 
 export function requestResolve(incidentId: string, body?: string): Promise<void> {

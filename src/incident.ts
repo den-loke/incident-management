@@ -328,7 +328,7 @@ export class Incident implements DurableObject {
     body: string,
     status?: IncidentStatus,
     announce?: string,
-  ): Promise<{ ok: true }> {
+  ): Promise<{ ok: true; slackError?: string }> {
     const incidentId = await this.requireIncidentId();
     const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
     const nextStatus =
@@ -340,8 +340,18 @@ export class Incident implements DurableObject {
     await sink.appendIncidentUpdate(incidentId, body, nextStatus);
     await this.state.storage.put(KEY.status, nextStatus);
 
+    // The update is saved above. If the channel post fails (someone archived
+    // the channel, Slack is down), say so instead of throwing: a thrown error
+    // here reached the web as a 500 for an update that had been applied, and a
+    // retry posted it twice (#452).
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, announce ?? body);
+    try {
+      await this.postAndRecord(slack, incidentId, channelId, announce ?? body);
+    } catch (e) {
+      const slackError = e instanceof Error ? e.message : String(e);
+      console.error(`[incident] ${incidentId}: update saved but the channel post failed: ${slackError}`);
+      return { ok: true, slackError };
+    }
     await this.proposeStatuspage(slack, incidentId, body, nextStatus);
 
     return { ok: true };

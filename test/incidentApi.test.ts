@@ -130,6 +130,49 @@ describe("incident management API", () => {
     expect(await latest()).toEqual({ latest_update: "watching error rates", latest_update_by: "<@U1>" });
   });
 
+  it("saves a web update whose channel was archived and says so, not a 500 (#452)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (
+      await post("/api/incidents", cookie, { name: "Checkout 500s" })
+    ).json()) as { incidentId: string };
+
+    // Someone archives the incident channel in Slack: every post to it now fails.
+    class ArchivedSlack extends FakeSlackClient {
+      override async postMessage(): Promise<string> {
+        throw new Error("slack chat.postMessage failed: is_archived");
+      }
+    }
+    __setIncidentClientOverrides({
+      slack: () => new ArchivedSlack(false),
+      summarizer: () => new FakeSummarizer(true),
+    });
+
+    const res = await post(`/api/incidents/${incidentId}/updates`, cookie, {
+      body: "still seeing 500s on checkout",
+      status: "identified",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const out = (await res.json()) as { ok: boolean; warning?: string; message?: string };
+    expect(out).toMatchObject({ ok: true, warning: "slack_post_failed" });
+    expect(out.message).toMatch(/archived/);
+
+    // Applied once, and the pinned-card fields agree with the timeline.
+    const row = await env.DB.prepare("SELECT status, latest_update FROM incidents WHERE id = ?")
+      .bind(incidentId)
+      .first<{ status: string; latest_update: string | null }>();
+    expect(row).toEqual({ status: "identified", latest_update: "still seeing 500s on checkout" });
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ? AND body = ?")
+      .bind(incidentId, "still seeing 500s on checkout")
+      .first<{ n: number }>();
+    expect(count?.n).toBe(1);
+
+    // A plain update behaves the same way.
+    const plain = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "second try after archive" });
+    expect(plain.status).toBe(200);
+    expect(((await plain.json()) as { warning?: string }).warning).toBe("slack_post_failed");
+  });
+
   it("refuses to resolve through an update: that's a two-person sign-off (#195)", async () => {
     const cookie = await authedCookie();
     const declared = (await (

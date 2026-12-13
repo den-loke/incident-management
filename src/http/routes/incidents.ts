@@ -5,7 +5,7 @@
 import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/regions";
 import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
-import { agoText, declareIncident, postIncidentUpdate } from "../../incidents/commands";
+import { agoText, declareIncident, postIncidentUpdateWithResult } from "../../incidents/commands";
 import { isBareDrillTag } from "../../incidents/drills";
 import { requestResolve, confirmResolve } from "../../incidents/jointResolve";
 import { setSeverity } from "../../incidents/severity";
@@ -219,10 +219,10 @@ export const incidentRoutes: Route[] = [
     // Name the signed-in person, exactly as the Slack paths do (#311):
     // "<@U>: text" for a plain update, "... by <@U>: text" for a status change.
     const by = `<@${session.user_id}>`;
-    const posted = status
-      ? await postIncidentUpdate(env, decodeURIComponent(params[1]), text, status, { by })
-      : await postIncidentUpdate(env, decodeURIComponent(params[1]), `${by}: ${text}`);
-    if (!posted) {
+    const result = status
+      ? await postIncidentUpdateWithResult(env, decodeURIComponent(params[1]), text, status, { by })
+      : await postIncidentUpdateWithResult(env, decodeURIComponent(params[1]), `${by}: ${text}`);
+    if (!result.ok) {
       return json({ error: "resolved" }, 409);
     }
     await recordAudit(env, {
@@ -232,6 +232,16 @@ export const incidentRoutes: Route[] = [
       target_id: decodeURIComponent(params[1]),
       detail: { status: status ?? null },
     });
+    if (result.slackError) {
+      // Saved, but not in Slack (#452): say so, so nobody retries and posts it twice.
+      return json({
+        ok: true,
+        warning: "slack_post_failed",
+        message: /is_archived|channel_not_found/.test(result.slackError)
+          ? "Update saved, but it couldn't be posted to the incident's Slack channel: the channel is archived or gone. Don't post it again."
+          : "Update saved, but it couldn't be posted to the incident's Slack channel. Don't post it again.",
+      });
+    }
     return json({ ok: true });
   }),
 
