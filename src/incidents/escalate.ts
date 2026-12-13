@@ -4,6 +4,8 @@
 //      otherwise the channel says it failed and to try someone else;
 //   2. the target joining the channel, posting in it or claiming a role is
 //      recorded as an acknowledgement, and the channel sees "X acknowledged";
+//      someone who is already in the channel when escalated counts as
+//      acknowledged at once ("is already here"), with no nudge later (#459);
 //   3. if nobody acknowledges within a short window (by severity), the channel
 //      gets one note naming who is on call next (sweepEscalationNudges).
 
@@ -67,14 +69,20 @@ export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateAr
     )
     .then(() => true)
     .catch(() => false);
+  // Already in the channel (they joined or spoke moments ago, or were watching):
+  // that is an acknowledgement, so no "No sign of" note later (#459). A failed
+  // lookup counts as not present: the join/post acknowledgement still applies.
+  const present = delivered && slack.isMember ? await slack.isMember(a.channelId, a.target).catch(() => false) : false;
   const text = delivered
-    ? `<@${a.from}> escalated to <@${a.target}> for more hands${a.reason}`
+    ? `<@${a.from}> escalated to <@${a.target}> for more hands${a.reason}` +
+      (present ? `\n:white_check_mark: <@${a.target}> is already here.` : "")
     : `:warning: <@${a.from}> tried to escalate to <@${a.target}> but the direct message could not be delivered. Mention them here or try someone else.`;
   await slack.postMessage(a.channelId, text).catch(() => {});
   await auditSlack(env, a.from, "incident.escalate", { type: "incident", id: a.incidentId }, {
     target: a.target,
     via: a.via,
     delivered,
+    ...(present ? { present: true } : {}),
   });
   return delivered;
 }
@@ -102,14 +110,15 @@ export async function acknowledgeEscalation(
   );
   let pending = false;
   for (const r of rows) {
-    let d: { target?: string; delivered?: boolean } = {};
+    let d: { target?: string; delivered?: boolean; present?: boolean } = {};
     try {
       d = r.detail ? JSON.parse(r.detail) : {};
     } catch {
       /* ignore malformed detail */
     }
     // A failed DM was reported as failed; arriving later is not an acknowledgement.
-    if (r.action === "incident.escalate" && d.target === userId) pending = d.delivered !== false;
+    // Someone already here was acknowledged when escalated (#459).
+    if (r.action === "incident.escalate" && d.target === userId) pending = d.delivered !== false && d.present !== true;
     if (r.action === "incident.escalate.ack" && r.actor === `slack:${userId}`) pending = false;
   }
   if (!pending) return false;
@@ -167,7 +176,7 @@ export async function sweepEscalationNudges(
   // Latest open escalation per incident + target; an ack or a nudge closes it.
   const open = new Map<string, Pending>();
   for (const r of rows) {
-    let d: { target?: string; delivered?: boolean } = {};
+    let d: { target?: string; delivered?: boolean; present?: boolean } = {};
     try {
       d = r.detail ? JSON.parse(r.detail) : {};
     } catch {
@@ -176,8 +185,9 @@ export async function sweepEscalationNudges(
     if (r.action === "incident.escalate") {
       if (!d.target) continue;
       const key = `${r.incident_id}|${d.target}`;
-      // A failed DM was already reported to the channel at the time.
-      if (d.delivered === false) open.delete(key);
+      // A failed DM was already reported to the channel at the time; someone
+      // already in the channel was acknowledged then (#459).
+      if (d.delivered === false || d.present === true) open.delete(key);
       else
         open.set(key, {
           incidentId: r.incident_id,
