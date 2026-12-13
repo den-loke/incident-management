@@ -27,8 +27,29 @@ export const SOAK_MAX_MS = 7 * 24 * 60 * MINUTE;
 /** What "Extend 24h" adds (nominal time). */
 export const SOAK_EXTEND_MS = 24 * 60 * MINUTE;
 
-const UNIT_MS: Record<string, number> = { m: MINUTE, h: 60 * MINUTE, d: 24 * 60 * MINUTE };
-const DURATION = String.raw`(\d{1,4}(?:\.\d)?)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\b`;
+// Seconds and weeks are read too, then clamped like any other duration, so
+// "for 30s" waits the shortest soak and "for 2 weeks" the longest (#454).
+const UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: MINUTE,
+  h: 60 * MINUTE,
+  d: 24 * 60 * MINUTE,
+  w: 7 * 24 * 60 * MINUTE,
+};
+const DURATION = String.raw`(\d{1,4}(?:\.\d)?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`;
+/**
+ * "for <number> <time word>" that we couldn't read ("for 3 months", "for
+ * 99999h"). Only a number followed by a time word, so "for 3 customers" is
+ * still an ordinary note (#454).
+ */
+const FOR_TIME_WORD = new RegExp(
+  String.raw`^for\s+\d[\d.,]*\s*(?:[smhdwy]|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|wks?|weeks?|fortnights?|mos?|months?|yrs?|years?)\b`,
+  "i",
+);
+
+/** The refusal for a check-back phrase we couldn't read; the status is left alone. */
+export const SOAK_UNREADABLE_TEXT =
+  "I couldn't read that as a check-back time. Try `until 24h: note` or `until 2d: note` (5 minutes to 7 days). The status was not changed.";
 
 function durationMs(amount: string, unit: string): number | undefined {
   const ms = Number(amount) * UNIT_MS[unit[0].toLowerCase()];
@@ -58,12 +79,24 @@ export function parseSoakNote(note: string): SoakRequest | undefined {
 
 /**
  * A note that starts with "until <something>" but isn't a duration we can read
- * ("until banana", "until 0h", "until tomorrow"): the person wanted a soak, so
- * the caller refuses rather than saving the words as the note (#332).
+ * ("until banana", "until 0h", "until tomorrow"), or with "for <number> <time
+ * word>" we can't read ("for 3 months"): the person wanted a soak, so the
+ * caller refuses rather than saving the words as the note (#332, #454).
  */
 export function isUnreadableSoak(note: string): boolean {
   const t = note.trim();
-  return /^until\s+\S/i.test(t) && !parseSoakNote(t);
+  return (/^until\s+\S/i.test(t) || FOR_TIME_WORD.test(t)) && !parseSoakNote(t);
+}
+
+/**
+ * The same, in a message to the bot ("set status to monitoring for 3 months").
+ * Narrower than the slash command: only a number-led phrase counts, so a
+ * conversational "monitoring until the vendor confirms" still just sets the
+ * status (#454).
+ */
+export function isUnreadableSoakMention(raw: string): boolean {
+  const m = raw.match(/\bmonitoring\s+((?:until|for)\s+\d[\s\S]*)$/i);
+  return !!m && isUnreadableSoak(m[1]);
 }
 
 /**

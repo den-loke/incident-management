@@ -379,7 +379,9 @@ export type IntentOutcome =
   /** Refused: an escalation to yourself or an app; the asker was told why (#335). */
   | { applied: "refused_escalate" }
   /** A Support-led route asked for at SEV1/SEV2 (#366). */
-  | { applied: "refused_route" };
+  | { applied: "refused_route" }
+  /** A Monitoring check-back time we couldn't read; the asker was told (#454). */
+  | { applied: "refused_soak" };
 
 /**
  * Dispatch a classified intent through the SHARED command functions — the same
@@ -416,10 +418,21 @@ export async function applyIntent(
     case "status": {
       if (!intent.status) return { applied: "unknown" };
       // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
-      const { parseSoakMention, parseSoakNote } = await import("./soak");
+      const { parseSoakMention, parseSoakNote, isUnreadableSoak, isUnreadableSoakMention, SOAK_UNREADABLE_TEXT } = await import("./soak");
       const typed = intent.text?.trim() ?? "";
       const inNote = intent.status === "monitoring" ? parseSoakNote(typed) : undefined;
       const soak = inNote ?? (intent.status === "monitoring" && raw ? parseSoakMention(stripMention(raw)) : undefined);
+      // A check-back time we can't read ("for 3 months") is refused, not
+      // silently dropped: the asker would think reminders were paused (#454).
+      if (
+        intent.status === "monitoring" &&
+        !soak &&
+        ((/^(?:until|for)\s+\d/i.test(typed) && isUnreadableSoak(typed)) || (raw && isUnreadableSoakMention(stripMention(raw))))
+      ) {
+        const { buildRouterSlack } = await import("../slack/eventRouter");
+        await buildRouterSlack(env).postEphemeral(channelId, userId, SOAK_UNREADABLE_TEXT).catch(() => {});
+        return { applied: "refused_soak" };
+      }
       // The note never repeats the check-back phrase: what follows it, as typed.
       const rest = soak ? soak.rest : typed;
       const note = rest || `Status set to *${intent.status}* by <@${userId}>.`;
