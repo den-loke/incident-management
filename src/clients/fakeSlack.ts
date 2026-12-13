@@ -15,6 +15,8 @@ export class FakeSlackClient implements SlackClient {
   updated: { channel: string; ts: string; text: string; blocks: unknown[] }[] = [];
   pinned: { channel: string; ts: string }[] = [];
   reactions: { channel: string; ts: string; emoji: string }[] = [];
+  /** Every reaction call in order, removals included (live `reactions` drops removed ones). */
+  reactionLog: { op: "add" | "remove"; channel: string; ts: string; emoji: string }[] = [];
   publishedViews: { userId: string; blocks: unknown[] }[] = [];
   openedViews: { triggerId: string; view: unknown }[] = [];
   invited: { channel: string; userIds: string[] }[] = [];
@@ -115,11 +117,13 @@ export class FakeSlackClient implements SlackClient {
 
   async addReaction(channel: string, ts: string, emoji: string): Promise<void> {
     this.reactions.push({ channel, ts, emoji });
+    this.reactionLog.push({ op: "add", channel, ts, emoji });
     if (this.log) console.log(`[fake-slack] addReaction(${channel}, ${ts}, :${emoji}:)`);
   }
 
   async removeReaction(channel: string, ts: string, emoji: string): Promise<void> {
     this.reactions = this.reactions.filter((r) => !(r.channel === channel && r.ts === ts && r.emoji === emoji));
+    this.reactionLog.push({ op: "remove", channel, ts, emoji });
     if (this.log) console.log(`[fake-slack] removeReaction(${channel}, ${ts}, :${emoji}:)`);
   }
 
