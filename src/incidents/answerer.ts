@@ -48,6 +48,12 @@ export interface IncidentContext {
   };
   timeline: { at: string; status: string; body: string }[];
   /**
+   * IANA time zone the context's times are shown in (#458): the workspace's
+   * ONCALL_TZ, else UTC. Every time carries its date and zone, so the model
+   * never shortens one to a bare clock time.
+   */
+  timeZone?: string;
+  /**
    * Planned maintenance windows that overlap this incident or ended in the hour
    * before it was declared (#286). All of them, not narrowed by region or
    * component, so "is any maintenance open right now?" has a factual answer.
@@ -91,6 +97,35 @@ export interface IncidentContext {
   };
 }
 
+/**
+ * A readable, unambiguous time for the context (#458): "13 Dec 2026, 02:21 UTC"
+ * or "13 Dec 2026, 13:21 AEDT". Unparseable input is returned unchanged; an
+ * unknown zone falls back to UTC.
+ */
+export function readableTime(iso: string, timeZone = "UTC"): string {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return iso;
+  const format = (tz: string) =>
+    new Intl.DateTimeFormat("en-AU", {
+      timeZone: tz,
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    }).formatToParts(d);
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = format(timeZone);
+  } catch {
+    parts = format("UTC");
+  }
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")} ${get("timeZoneName")}`;
+}
+
 function fmtDuration(seconds: number | null): string {
   if (seconds == null) return "n/a";
   if (seconds < 60) return `${seconds}s`;
@@ -111,13 +146,13 @@ function clip(text: string | null | undefined, max = 600): string {
 }
 
 /** The post-mortem section of the rendered context (#307). */
-function renderPostmortem(pm: IncidentContext["postmortem"]): string {
+function renderPostmortem(pm: IncidentContext["postmortem"], t: (iso: string) => string): string {
   if (pm === undefined) return "  (could not be loaded; say you can't tell rather than that there is none)";
   if (pm === null) return "  (none saved yet: no draft, nothing published, no action items)";
   const state =
     pm.status === "published"
-      ? `PUBLISHED${pm.publishedAt ? ` at ${pm.publishedAt}` : ""}`
-      : `DRAFT, not published yet (last saved ${pm.updatedAt}); its wording may still change`;
+      ? `PUBLISHED${pm.publishedAt ? ` at ${t(pm.publishedAt)}` : ""}`
+      : `DRAFT, not published yet (last saved ${t(pm.updatedAt)}); its wording may still change`;
   const items = pm.actionItems.length
     ? pm.actionItems
         .map(
@@ -217,6 +252,7 @@ export async function buildIncidentContext(
     roles,
     onCall,
     durations: deriveDurationsSeconds(detail),
+    timeZone: env.ONCALL_TZ || "UTC",
     timeline: detail.updates.map((u) => ({
       at: u.created_at,
       status: u.status,
@@ -237,28 +273,30 @@ export async function buildIncidentContext(
 
 /** Render the context as a compact text block for the model / the fake. */
 export function renderContext(ctx: IncidentContext): string {
+  const t = (iso: string) => readableTime(iso, ctx.timeZone);
   const roleLines = ctx.roles.length
     ? ctx.roles.map((r) => `  ${r.role}: <@${r.holder}>`).join("\n")
     : "  (none claimed)";
   const timeline = ctx.timeline.length
-    ? ctx.timeline.map((t) => `  [${t.at}] (${t.status}) ${t.body}`).join("\n")
+    ? ctx.timeline.map((u) => `  [${t(u.at)}] (${u.status}) ${u.body}`).join("\n")
     : "  (no updates yet)";
   const maintenance = ctx.maintenance?.length
     ? ctx.maintenance
         .map(
           (m) =>
             `  "${m.title}": ${m.inProgress ? "IN PROGRESS now" : "finished"}, ` +
-            `${m.startsAt} to ${m.endsAt}; regions: ${m.regions}; components: ${m.components}`,
+            `${t(m.startsAt)} to ${t(m.endsAt)}; regions: ${m.regions}; components: ${m.components}`,
         )
         .join("\n")
     : "  (none during this incident or in the hour before it was declared)";
   const lines = [
     `Incident ${ctx.incidentId}: ${ctx.name}`,
+    `Current state (live from the incident record, as of now):`,
     `Status: ${ctx.status}`,
     `Severity: ${ctx.severity}`,
     `Routing: ${ctx.routingPath}`,
-    `Declared: ${ctx.createdAt}`,
-    `Resolved: ${ctx.resolvedAt ?? "not resolved"}`,
+    `Declared: ${t(ctx.createdAt)}`,
+    `Resolved: ${ctx.resolvedAt ? t(ctx.resolvedAt) : "not resolved"}`,
     `On-call right now (from the on-call rotation; not the same as the incident roles below): ${ctx.onCall ?? "no rotation configured"}`,
     `Time to identify: ${fmtDuration(ctx.durations.time_to_identify_seconds)}`,
     `Time to resolve: ${fmtDuration(ctx.durations.time_to_resolve_seconds)}`,
@@ -266,7 +304,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline:\n${timeline}`,
-    `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem)}`,
+    `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem, t)}`,
   ];
   const home = ctx.askedFrom;
   if (!home) return lines.join("\n");
@@ -275,7 +313,7 @@ export function renderContext(ctx: IncidentContext): string {
     ? home.roles.map((r) => `  ${r.role}: <@${r.holder}>`).join("\n")
     : "  (none claimed)";
   const latest = home.latestUpdate
-    ? `[${home.latestUpdate.at}] (${home.latestUpdate.status}) ${home.latestUpdate.body}`
+    ? `[${t(home.latestUpdate.at)}] (${home.latestUpdate.status}) ${home.latestUpdate.body}`
     : "(no updates yet)";
   return [
     `THE INCIDENT ASKED ABOUT (named in the question; it is NOT the channel the question was asked in):`,
@@ -283,10 +321,11 @@ export function renderContext(ctx: IncidentContext): string {
     ``,
     `THIS INCIDENT (the channel the question was asked in; "this", "here", "ours" and "we" mean this one):`,
     `Incident ${home.incidentId}: ${home.name}`,
+    `Current state (live from the incident record, as of now):`,
     `Status: ${home.status}`,
     `Severity: ${home.severity}`,
-    `Declared: ${home.createdAt}`,
-    `Resolved: ${home.resolvedAt ?? "not resolved"}`,
+    `Declared: ${t(home.createdAt)}`,
+    `Resolved: ${home.resolvedAt ? t(home.resolvedAt) : "not resolved"}`,
     `Roles:\n${homeRoles}`,
     `Latest update: ${latest}`,
   ].join("\n");
@@ -323,8 +362,17 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "provided. Be concise (1-3 sentences), factual, and never invent " +
     "facts that are not in the context. " +
     canDo +
-    "The context holds the incident's timeline updates only, not other " +
-    "channel messages, so never claim that nothing new has been reported. " +
+    "The Status, Severity and Resolved lines are the incident's live, " +
+    "current values from its record: when asked for the status (\"what's " +
+    "the status?\", \"is it resolved?\", \"where are we?\"), lead with " +
+    "them, then add the latest timeline update if useful. Never say the " +
+    "current status is unknown or not in the context. " +
+    "Separately, the timeline holds the incident's posted updates only, " +
+    "not other chat messages in the channel, so never claim that nothing " +
+    "new has been said there. " +
+    "Every time in the context has its date and time zone; when you give " +
+    "a time, keep the date and zone as written (e.g. \"13 Dec 2026, 02:21 " +
+    "UTC\"), never a bare clock time. " +
     "Refer to people with their Slack mention as given (e.g. <@U123>). " +
     "When the context holds two incidents, the question was asked in " +
     "the channel of the one labelled THIS INCIDENT and names the other: " +

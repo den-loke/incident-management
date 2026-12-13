@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildIncidentContext,
   renderContext,
+  readableTime,
   fallbackAnswer,
   answerSystemPrompt,
   answerMention,
@@ -132,7 +133,7 @@ describe("incident answerer", () => {
       ctx = await buildIncidentContext(env as any, incidentId);
       text = renderContext(ctx!);
       expect(ctx!.postmortem!.publishedAt).toBeTruthy();
-      expect(text).toContain(`PUBLISHED at ${ctx!.postmortem!.publishedAt}`);
+      expect(text).toContain(`PUBLISHED at ${readableTime(ctx!.postmortem!.publishedAt!, ctx!.timeZone)}`);
     } finally {
       await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(incidentId).run();
       await env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(incidentId).run();
@@ -171,6 +172,43 @@ describe("incident answerer", () => {
     expect(text).toContain("Alice");
     expect(text).toContain("looking");
     expect(text).toContain("1h 0m"); // total duration formatted
+  });
+
+  it("states the current status as live and gives every time a date and zone (#458)", () => {
+    const ctx: IncidentContext = {
+      incidentId: "INC-227",
+      name: "Menu sync lag",
+      status: "resolved",
+      severity: "SEV3",
+      routingPath: "internal",
+      createdAt: "2026-12-12T11:40:00.000Z",
+      resolvedAt: "2026-12-12T12:03:48.000Z",
+      roles: [],
+      onCall: null,
+      durations: { total_seconds: null, time_to_identify_seconds: null, time_to_resolve_seconds: null },
+      timeline: [{ at: "2026-12-12T12:03:48.000Z", status: "resolved", body: "sync caught up" }],
+      timeZone: "Australia/Melbourne",
+    };
+    const text = renderContext(ctx);
+    expect(text).toContain("Current state (live from the incident record");
+    expect(text).toContain("Status: resolved");
+    // 12:03 UTC is 23:03 the same day in Melbourne (AEDT, UTC+11).
+    expect(text).toContain("Resolved: 12 Dec 2026, 23:03 AEDT");
+    expect(text).toContain("Declared: 12 Dec 2026, 22:40 AEDT");
+    expect(text).toContain("[12 Dec 2026, 23:03 AEDT] (resolved) sync caught up");
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T/); // no raw ISO left
+
+    const prompt = answerSystemPrompt(ctx);
+    expect(prompt).toContain("live, current values");
+    expect(prompt).toContain("Never say the current status is unknown");
+    expect(prompt).toContain("never a bare clock time");
+    expect(prompt).not.toContain("timeline updates only");
+  });
+
+  it("readableTime falls back to UTC and leaves junk alone (#458)", () => {
+    expect(readableTime("2026-12-13T02:21:07.000Z")).toBe("13 Dec 2026, 02:21 UTC");
+    expect(readableTime("2026-12-13T02:21:07.000Z", "Not/AZone")).toBe("13 Dec 2026, 02:21 UTC");
+    expect(readableTime("x")).toBe("x");
   });
 
   it("fallbackAnswer is grounded in status/severity/roles", () => {
