@@ -108,6 +108,41 @@ export function invalidSeverityReply(level: string): string {
   return `There's no ${level}. Severity is ${codes.slice(0, -1).join(", ")} or ${codes[codes.length - 1]}.`;
 }
 
+/**
+ * The reply to a command that came back without the one thing it needs: an
+ * escalate with no person, a status, severity or route with no value. Without
+ * it the bot said nothing at all, which reads as "the page went out" (#453).
+ * Undefined for actions that never miss a field.
+ */
+export function missingFieldReply(action: IntentAction): string | undefined {
+  switch (action) {
+    case "escalate":
+      return "Who should I page? I can only page a person, not @here, a channel or a team name. Mention them, for example `escalate to @name`. Nobody was paged.";
+    case "status":
+      return "Which status? Say `set status to investigating`, `identified` or `monitoring`. Nothing changed.";
+    case "severity": {
+      const codes = selectableSeverities().map(severityCode);
+      return `Which severity? Say \`set severity to ${codes[1] ?? codes[0]}\`; the levels are ${codes.slice(0, -1).join(", ")} and ${codes[codes.length - 1]}. Nothing changed.`;
+    }
+    case "route":
+      return "Support only or needs Engineering? Say `support only` or `needs engineering`. Nothing changed.";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * A Slack user id from a model's `target`: bare (U123) or as a mention token
+ * (<@U123|name>). Anything else ("here", "database team", "#infra") is not a
+ * person to page and is dropped, so it can't be DMed as if it were (#453).
+ */
+export function userIdTarget(target: unknown): string | undefined {
+  if (typeof target !== "string") return undefined;
+  const t = target.trim();
+  const m = /^<@([A-Z0-9_]+)(?:\|[^>]*)?>$/i.exec(t) ?? /^@?([UW][A-Z0-9_]{2,})$/.exec(t);
+  return m ? m[1] : undefined;
+}
+
 /** The first severity level named in the text, in the stored form or the scheme's codes (#381). */
 export function severityInText(lower: string): IncidentSeverity | undefined {
   for (const m of lower.matchAll(/\b(sev[1-4]|p[0-4])\b/g)) {
@@ -299,7 +334,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
       const parsed = JSON.parse(data.choices?.[0]?.message?.content ?? "{}") as Partial<Intent>;
       const action = (parsed.action ?? "unknown") as IntentAction;
       // A target may come back bare (U123) or the model may miss it; backfill from text.
-      const target = parsed.target ?? firstUserMention(text);
+      const target = userIdTarget(parsed.target) ?? firstUserMention(text);
       const routing_path = isRoutingPath((parsed as { routing_path?: unknown }).routing_path)
         ? ((parsed as { routing_path?: RoutingPath }).routing_path)
         : undefined;

@@ -657,3 +657,60 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted).toHaveLength(0);
   });
 });
+
+describe("a command missing what it needs gets a reply, not silence (#453)", () => {
+  let slack: FakeSlackClient;
+  beforeEach(() => {
+    slack = new FakeSlackClient();
+    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
+    __setRouterSlackClient(() => slack);
+    __setIncidentAnswerer(() => new FakeIncidentAnswerer());
+  });
+  afterEach(async () => {
+    __resetIncidentClientOverrides();
+    __setRouterSlackClient(undefined);
+    __setIntentClassifier(undefined);
+    __setIncidentAnswerer(undefined);
+    for (const t of ["incident_updates", "incident_roles", "incident_channels", "incidents"]) {
+      await env.DB.prepare(`DELETE FROM ${t}`).run();
+    }
+  });
+
+  function mention(channel: string, text: string) {
+    return { type: "event_callback", event: { type: "app_mention", channel, user: "U_DEN", text, ts: "1700000000.000100" } } as Parameters<typeof routeSlackEvent>[0];
+  }
+
+  for (const [action, typed, expected] of [
+    ["escalate", "<@U_BOT> escalate to <!here>", "Who should I page?"],
+    ["escalate", "<@U_BOT> page the database team please", "Nobody was paged."],
+    ["status", "<@U_BOT> set the status", "Which status?"],
+    ["severity", "<@U_BOT> change the severity", "Which severity?"],
+    ["route", "<@U_BOT> change the routing", "Support only or needs Engineering?"],
+  ] as const) {
+    it(`${action} with nothing to act on: "${typed}"`, async () => {
+      __setIntentClassifier(() => ({ classify: async () => ({ action }) }));
+      const { incidentId, channelId } = await declareIncident(env as any, `Missing ${action} ${typed.length}`);
+      const before = slack.posted.length;
+      const res = await routeSlackEvent(mention(channelId, typed), env as any);
+      expect(res).toMatchObject({ action: "answered", incidentId, intent: `${action}-missing` });
+      const replies = slack.posted.slice(before).filter((p) => p.channel === channelId);
+      expect(replies).toHaveLength(1);
+      expect(replies[0].text).toContain("<@U_DEN>");
+      expect(replies[0].text).toContain(expected);
+      // In a thread under the question, and no DM was sent to anyone.
+      expect(replies[0].threadTs).toBe("1700000000.000100");
+      expect(slack.posted.slice(before).every((p) => p.channel === channelId)).toBe(true);
+    });
+  }
+
+  it("a model target that isn't a Slack user id is not paged", async () => {
+    const { userIdTarget } = await import("../src/incidents/intent");
+    expect(userIdTarget("U123ABC")).toBe("U123ABC");
+    expect(userIdTarget("<@U123ABC|den>")).toBe("U123ABC");
+    expect(userIdTarget("here")).toBeUndefined();
+    expect(userIdTarget("<!here>")).toBeUndefined();
+    expect(userIdTarget("database team")).toBeUndefined();
+    expect(userIdTarget("#infra")).toBeUndefined();
+    expect(userIdTarget(undefined)).toBeUndefined();
+  });
+});
