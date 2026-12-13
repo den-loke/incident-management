@@ -109,6 +109,22 @@ describe("on-call web section (slice 6)", () => {
     expect(a?.status).toBe("ack");
   });
 
+  it("POST ack: 404 for an unknown alert, 'ignored' for one that paged nobody (#469)", async () => {
+    const c = await cookie();
+    expect((await post(`/api/oncall/alerts/alert_missing/ack`, c, {})).status).toBe(404);
+
+    const out = await ingestAlert(env as any, { title: "WA_external", dedup_key: KEY, route: "external" });
+    if (out.result !== "created") throw new Error("expected created");
+    const res = await post(`/api/oncall/alerts/${out.alert.id}/ack`, c, {});
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ result: "ignored", reason: "no_open_escalation" });
+
+    const section = await buildOncallSection(env as any);
+    const mine = section.open_alerts.find((a) => a.id === out.alert.id);
+    expect(mine?.route).toBe("external");
+    expect(mine?.trail).toEqual([]);
+  });
+
   it("POST promote links an incident (404 for unknown alert)", async () => {
     const out = await ingestAlert(env as any, { title: "WA_promote", dedup_key: KEY, severity: "sev1" });
     if (out.result !== "created") throw new Error("expected created");

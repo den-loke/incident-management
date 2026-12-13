@@ -14,6 +14,7 @@ import { RosterEditor } from "@/components/RosterEditor";
 import { fmtDuration } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { uname } from "@/lib/utils";
+import { ackRefusalText, canAckAlert } from "@/lib/oncallAck";
 
 /** Schedules read better with the weekday. */
 const fmtW = (iso: string) => fmt(iso, { weekday: true });
@@ -26,10 +27,12 @@ function AlertStatusBadge({ status }: { status: OncallOpenAlert["status"] }) {
 function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange: () => void; names?: Record<string, string> }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setErr(null);
+    setNote(null);
     try {
       await fn();
       onChange();
@@ -53,11 +56,23 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
       meta={<>Received {fmtW(alert.received_at)}</>}
       aside={
         <>
-          {alert.status === "firing" && (
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api.ackAlert(alert.id))}>
+          {canAckAlert(alert) ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const out = await api.ackAlert(alert.id);
+                  if (out.result === "ignored") setNote(ackRefusalText(out.reason));
+                })
+              }
+            >
               {busy ? "…" : "Ack"}
             </Button>
-          )}
+          ) : alert.status === "firing" && alert.route === "external" ? (
+            <span className="text-xs text-muted-foreground">Notice only, nobody paged</span>
+          ) : null}
           {alert.incident_id ? (
             <span className="text-xs text-muted-foreground">Incident linked</span>
           ) : (
@@ -79,6 +94,7 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
           ))}
         </ol>
       )}
+      {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
       {err && <p className="mt-1 text-xs text-muted-foreground">Error: {err}</p>}
     </ListRow>
   );
