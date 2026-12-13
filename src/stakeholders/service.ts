@@ -14,7 +14,7 @@
 
 import { selectableSeverities } from "../status/severityScheme";
 import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
-import { activeRegions, parseRegions, readRegions, regionsLabel } from "../incidents/regions";
+import { activeRegions, parseRegions, readRegions, regionsMrkdwn } from "../incidents/regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -207,7 +207,7 @@ export function homeBlocks(
         type: "mrkdwn",
         text:
           `${STATUS_EMOJI[inc.status]} ${namePart}\n` +
-          `${SEVERITY_LABEL[inc.severity]} · ${regionsLabel(readRegions(inc.regions))} · ${inc.status} · ${when}${dashboardTail}`,
+          `${SEVERITY_LABEL[inc.severity]} · ${regionsMrkdwn(readRegions(inc.regions))} · ${inc.status} · ${when}${dashboardTail}`,
       },
     });
   }
