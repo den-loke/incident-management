@@ -135,6 +135,33 @@ describe("unanswered escalations (#279)", () => {
     expect(slack.ephemeral.some((e) => e.user === "U_ALICE" && e.text.includes("Catching you up"))).toBe(true);
   });
 
+  it("escalating someone already in the channel acknowledges at once, with no nudge or second ack (#459)", async () => {
+    slack.members.set(channelId, new Set(["U_ALICE"]));
+    slack.posted.length = 0;
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    const note = slack.posted.find((p) => p.channel === channelId && p.text.includes("escalated to <@U_ALICE>"));
+    expect(note?.text).toContain("<@U_ALICE> is already here.");
+    // They still get the DM.
+    expect(slack.posted.some((p) => p.channel === "U_ALICE")).toBe(true);
+    expect((await sweepEscalationNudges(env as any, slack, new Date(Date.now() + 6 * MIN))).nudged).toBe(0);
+    expect(nudges()).toHaveLength(0);
+    // Their next message is not a second "acknowledged" line.
+    await say("U_ALICE", "on it");
+    expect(slack.posted.some((p) => p.text.includes("<@U_ALICE> acknowledged"))).toBe(false);
+  });
+
+  it("someone not in the channel is still nudged, and a failed membership lookup changes nothing (#459)", async () => {
+    slack.members.set(channelId, new Set(["U_BOB"]));
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    expect(slack.posted.some((p) => p.text.includes("is already here"))).toBe(false);
+    slack.isMember = async () => {
+      throw new Error("slack conversations.members failed: missing_scope");
+    };
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_CAROL> need eyes"), env as any);
+    expect(slack.posted.some((p) => p.text.includes("is already here"))).toBe(false);
+    expect((await sweepEscalationNudges(env as any, slack, new Date(Date.now() + 6 * MIN))).nudged).toBe(2);
+  });
+
   it("stops watching once the incident is resolved", async () => {
     await routeSlackEvent(mention("<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
     await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
