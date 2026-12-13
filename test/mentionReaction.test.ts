@@ -26,7 +26,8 @@ describe("@mention working reaction (#456)", () => {
     __setIntentClassifier(() => new FakeIntentClassifier());
     __setIncidentAnswerer(() => new FakeIncidentAnswerer());
   });
-  afterEach(async () => {
+  // Each test declares its own uniquely named incident, so no table is wiped here.
+  afterEach(() => {
     __resetIncidentClientOverrides();
     __setRouterSlackClient(undefined);
     __setJointResolveSlackClient(undefined);
@@ -35,9 +36,6 @@ describe("@mention working reaction (#456)", () => {
     __setControlsSlackClient(undefined);
     __setIntentClassifier(undefined);
     __setIncidentAnswerer(undefined);
-    for (const t of ["incident_resolution_requests", "incident_updates", "incident_roles", "incident_channels", "incidents"]) {
-      await env.DB.prepare(`DELETE FROM ${t}`).run();
-    }
   });
 
   function mention(channel: string, text: string, ts = "1700000000.000100", extra: Record<string, unknown> = {}) {
