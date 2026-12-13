@@ -2,7 +2,7 @@
 // truth) and returns a JSON-serializable snapshot. See docs/ARCHITECTURE.md §5–6.
 // The React SPA (web/) renders this; the Worker no longer renders HTML.
 
-import { REGIONS, readRegions, type RegionId } from "../incidents/regions";
+import { allRegions, readRegions, type RegionId } from "../incidents/regions";
 import { overlayIncidents, readComponentIds, type ComponentWithIncident } from "../incidents/incidentComponents";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
@@ -56,7 +56,7 @@ export interface StatusPayload {
   incidents: IncidentView[];
   maintenance: MaintenanceWindow[];
   /** The fixed region list, for pickers and labels. */
-  regions: { id: string; label: string }[];
+  regions: { id: string; label: string; archived: boolean }[];
 }
 
 /**
@@ -96,7 +96,8 @@ export async function loadStatus(
     components,
     incidents: views,
     maintenance: await listMaintenance(env),
-    regions: REGIONS.map((r) => ({ id: r.id, label: r.label })),
+    // Every region, archived ones flagged, so old rows still show by name (#465).
+    regions: allRegions().map((r) => ({ id: r.id, label: r.label, archived: r.archived })),
   };
 }
 

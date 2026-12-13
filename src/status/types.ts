@@ -133,6 +133,10 @@ export interface Component {
   name: string;
   status: ComponentStatus;
   updated_at: string;
+  /** Order on the status page and in pickers (#465). */
+  position?: number;
+  /** Set when archived (#465): hidden from pickers, still named where already used. */
+  archived_at?: string | null;
 }
 
 export interface Incident {

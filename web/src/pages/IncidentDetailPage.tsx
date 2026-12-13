@@ -12,7 +12,8 @@ import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
-import { ComponentPicker, componentsLabel, type PickableComponent } from "@/components/ComponentPicker";
+import { activeRegions } from "@/types";
+import { ComponentPicker, componentsLabel, pickableIds, type PickableComponent } from "@/components/ComponentPicker";
 import type { IncidentMaintenance, RegionId } from "@/types";
 import { uname } from "@/lib/utils";
 import { actorLabel } from "@/components/AuditSection";
@@ -278,7 +279,8 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
             type="button"
             className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             onClick={() => {
-              setValue(incident.regions ?? []);
+              // An archived region can't be picked again, so editing starts without it (#465).
+              setValue((incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id)));
               setEditing(true);
             }}
           >
@@ -347,7 +349,7 @@ function ComponentsProp({
               type="button"
               className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               onClick={() => {
-                setValue(current);
+                setValue(pickableIds(current, all));
                 setEditing(true);
               }}
             >

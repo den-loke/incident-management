@@ -15,7 +15,9 @@ import { MAINTENANCE_LABEL } from "@/types";
 /** Schedules read better with the weekday. */
 const fmtW = (iso: string) => fmt(iso, { weekday: true });
 
-function ScheduleDialog({ onDone, components: all }: { onDone: () => void; components: Component[] }) {
+function ScheduleDialog({ onDone, components }: { onDone: () => void; components: Component[] }) {
+  // Archived components can't be picked (#465).
+  const all = components.filter((c) => !c.archived_at);
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");

@@ -3,7 +3,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import App from "@/App";
 import { applyLegacyRedirect } from "@/lib/router";
-import { applySeverityDefinitions, applySeverityScheme } from "@/types";
+import { applyRegions, applySeverityDefinitions, applySeverityScheme } from "@/types";
 import "@/index.css";
 
 // Old #/path and ?incident=INC-n links (Slack, reports) → real paths.
@@ -17,10 +17,12 @@ const getJson = (path: string) =>
   fetch(path, { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
-Promise.all([getJson("/api/severity-scheme"), getJson("/api/severity-definitions")])
-  .then(([scheme, definitions]) => {
+// The team's regions (#465) also need a session; signed out the defaults stay.
+Promise.all([getJson("/api/severity-scheme"), getJson("/api/severity-definitions"), getJson("/api/lists/regions")])
+  .then(([scheme, definitions, regions]) => {
     applySeverityScheme(scheme);
     applySeverityDefinitions(definitions);
+    applyRegions(regions);
   })
   .catch(() => {})
   .finally(() => {

@@ -20,6 +20,7 @@ import {
   DecisionGuidePage,
   McpAgentsPage,
   SeverityDefinitionsPage,
+  RegionsComponentsPage,
   FeatureRequestsPage,
 } from "@/pages/sectionPages";
 import type { StatusResponse } from "@/types";
@@ -81,6 +82,7 @@ function Routed({ data, onChange }: { data: StatusResponse; onChange: () => void
       <Route path="/insights" element={<InsightsPage />} />
       <Route path="/teams" element={<TeamsPage />} />
       <Route path="/severity-definitions" element={<SeverityDefinitionsPage />} />
+      <Route path="/regions-components" element={<RegionsComponentsPage />} />
       <Route path="/audit" element={<AuditPage data={data} />} />
       <Route path="/mcp-agents" element={<McpAgentsPage />} />
       <Route path="/decision-guide" element={<DecisionGuidePage />} />

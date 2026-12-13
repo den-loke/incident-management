@@ -14,7 +14,7 @@
 
 import { selectableSeverities } from "../status/severityScheme";
 import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
-import { REGIONS, parseRegions, readRegions, regionsLabel } from "../incidents/regions";
+import { activeRegions, parseRegions, readRegions, regionsLabel } from "../incidents/regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -389,7 +389,7 @@ export function declareModalView(): unknown {
           type: "multi_static_select",
           action_id: DECLARE_REGIONS_ACTION,
           placeholder: { type: "plain_text", text: "All regions" },
-          options: REGIONS.map((r) => ({ text: { type: "plain_text", text: r.label }, value: r.id })),
+          options: activeRegions().map((r) => ({ text: { type: "plain_text", text: r.label }, value: r.id })),
         },
       },
     ],

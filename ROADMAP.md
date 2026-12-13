@@ -18,6 +18,9 @@ configuration layer collapses into opinionated defaults written in code.
   resolved`, and a fixed severity scale of up to four ranks; a deploy variable picks
   SEV1–SEV3, P0–P3 or P1–P4 naming; the team can reword what each tier means on
   the optional Severity definitions page, #383, but not add or rename tiers).
+- **Regions and components** → seeded lists the team may add to, rename, reorder
+  and archive on the optional Regions and components page (#465). Ids never
+  change and nothing is deleted.
 - **Declare form** → one fixed form.
 - **Workflows / automation** → hard-coded rules in the DO, not a trigger→action
   builder. (E.g. "on severity ≥ Major, prompt to update the status page.")

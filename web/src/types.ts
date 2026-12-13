@@ -160,6 +160,10 @@ export interface Component {
   name: string;
   status: ComponentStatus;
   updated_at: string;
+  /** Order on the status page and in pickers (#465). */
+  position?: number;
+  /** Set when archived (#465): not pickable, still named where already used. */
+  archived_at?: string | null;
   /** The open incident pulling this component down, when there is one. */
   incident?: { id: string; name: string };
 }
@@ -443,11 +447,38 @@ export interface OncallSection {
   user_names?: Record<string, string>;
 }
 
-/** Regions LOKE runs separate platforms in. Fixed list; mirrors src/regions.ts. */
-export const REGIONS = [
+export interface Region {
+  id: string;
+  label: string;
+  /** Archived (#465): not pickable, still named on incidents that have it. */
+  archived?: boolean;
+}
+
+/**
+ * The team's regions in order (#465), archived ones included. Starts as the
+ * seeded defaults and is replaced from /api/lists/regions at start-up (and by
+ * the settings page after an edit), so every picker shows the same list.
+ */
+export const REGIONS: Region[] = [
   { id: "au", label: "Australia" },
   { id: "sg", label: "Singapore" },
   { id: "uk", label: "UK" },
   { id: "us", label: "USA" },
-] as const;
-export type RegionId = (typeof REGIONS)[number]["id"];
+];
+export type RegionId = string;
+
+/** Replace the region list in place from the API's items; anything malformed is ignored. */
+export function applyRegions(view: { items?: unknown } | null | undefined): void {
+  const items = view?.items;
+  if (!Array.isArray(items) || items.length === 0) return;
+  const next: Region[] = [];
+  for (const i of items as Array<{ id?: unknown; label?: unknown; archived?: unknown }>) {
+    if (typeof i?.id === "string" && typeof i.label === "string") next.push({ id: i.id, label: i.label, archived: Boolean(i.archived) });
+  }
+  if (next.length) REGIONS.splice(0, REGIONS.length, ...next);
+}
+
+/** The regions people can pick now. */
+export function activeRegions(): Region[] {
+  return REGIONS.filter((r) => !r.archived);
+}

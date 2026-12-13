@@ -41,8 +41,11 @@ export const maintenanceRoutes: Route[] = [
     const components = [...new Set(b.list("components", isString, "invalid_components") ?? [])];
     if (components.length > 20) return json({ error: "too_many_components" }, 400);
     if (components.length > 0) {
-      // Only real components: an unknown id used to be accepted and then did nothing.
-      const known = new Set((await new InternalStatusSink(new D1Db(env.DB)).listComponents()).map((c) => c.id));
+      // Only real, active components: an unknown id used to be accepted and then
+      // did nothing, and an archived one can't be picked (#465).
+      const known = new Set(
+        (await new InternalStatusSink(new D1Db(env.DB)).listComponents()).filter((c) => !c.archived_at).map((c) => c.id),
+      );
       if (components.some((c) => !known.has(c))) return json({ error: "unknown_component" }, 400);
     }
     const w = await scheduleMaintenance(env, {
