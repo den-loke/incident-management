@@ -242,4 +242,73 @@ describe("on-call web section (slice 6)", () => {
     // cleanup this override (not matched by shift_wa_ prefix)
     await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = ?").bind(id).run();
   });
+  it("POST override refuses a window that has ended or is longer than 90 days (#477)", async () => {
+    const c = await cookie();
+    const past = await post("/api/oncall/overrides", c, {
+      responder: RESP[1],
+      starts_at: "1990-01-01T00:00:00Z",
+      ends_at: "1990-01-01T00:01:00Z",
+    });
+    expect(past.status).toBe(400);
+    expect(((await past.json()) as { error: string }).error).toBe("already_ended");
+
+    const day = 24 * 3600_000;
+    const long = await post("/api/oncall/overrides", c, {
+      responder: RESP[1],
+      starts_at: new Date(Date.now() + 3600_000).toISOString(),
+      ends_at: new Date(Date.now() + 3600_000 + 91 * day).toISOString(),
+    });
+    expect(long.status).toBe(400);
+    expect(((await long.json()) as { error: string }).error).toBe("window_too_long");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM oncall_shifts WHERE responder = ? AND is_override = 1")
+      .bind(RESP[1]).first<{ n: number }>();
+    expect(n?.n).toBe(0);
+  });
+
+  it("an override can be cancelled: a started one ends now, a future one never starts (#477)", async () => {
+    const c = await cookie();
+    expect((await post("/api/oncall/overrides/shift_wa_test/cancel", null, {})).status).toBe(401);
+    expect((await post("/api/oncall/overrides/shift_nope/cancel", c, {})).status).toBe(404);
+
+    // A future override for RESP[1]: listed with its id, then cancelled.
+    const start = new Date(Date.now() + 3600_000).toISOString();
+    const ok = await post("/api/oncall/overrides", c, {
+      responder: RESP[1],
+      starts_at: start,
+      ends_at: new Date(Date.now() + 7200_000).toISOString(),
+    });
+    const futureId = ((await ok.json()) as { id: string }).id;
+    let section = (await (await get("/api/oncall", c)).json()) as { upcoming: { id: string; is_override: number }[] };
+    expect(section.upcoming.some((s) => s.id === futureId && s.is_override === 1)).toBe(true);
+
+    const cf = await post(`/api/oncall/overrides/${futureId}/cancel`, c, {});
+    expect(cf.status).toBe(200);
+    const futureRow = await env.DB.prepare("SELECT starts_at, ends_at FROM oncall_shifts WHERE id = ?")
+      .bind(futureId).first<{ starts_at: string; ends_at: string }>();
+    expect(futureRow?.ends_at).toBe(futureRow?.starts_at); // kept, zero length
+    section = (await (await get("/api/oncall", c)).json()) as typeof section;
+    expect(section.upcoming.some((s) => s.id === futureId)).toBe(false);
+    // A second cancel is refused and nothing changes.
+    expect((await post(`/api/oncall/overrides/${futureId}/cancel`, c, {})).status).toBe(409);
+
+    // The seeded override (RESP[0], started an hour ago) is on call; ending it hands back.
+    const before = (await (await get("/api/oncall", c)).json()) as { now: { id: string } | null };
+    expect(before.now?.id).toBe(RESP[0]);
+    const cs = await post("/api/oncall/overrides/shift_wa_test/cancel", c, {});
+    expect(cs.status).toBe(200);
+    const startedRow = await env.DB.prepare("SELECT ends_at FROM oncall_shifts WHERE id = 'shift_wa_test'").first<{ ends_at: string }>();
+    expect(Date.parse(startedRow!.ends_at)).toBeLessThanOrEqual(Date.now());
+    const after = (await (await get("/api/oncall", c)).json()) as { now: { id: string } | null; upcoming: { id: string }[] };
+    expect(after.upcoming.some((s) => s.id === "shift_wa_test")).toBe(false);
+
+    // Base shifts can't be cancelled through this route.
+    await env.DB.prepare("INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 0)")
+      .bind("shift_wa_base", RESP[1], new Date(Date.now() - 60_000).toISOString(), new Date(Date.now() + 60_000).toISOString()).run();
+    expect((await post("/api/oncall/overrides/shift_wa_base/cancel", c, {})).status).toBe(404);
+
+    const audits = await env.DB.prepare("SELECT target_id, detail FROM audit_log WHERE action = 'oncall.override.cancel' AND target_id IN (?, ?)")
+      .bind(RESP[0], RESP[1]).all<{ target_id: string; detail: string }>();
+    expect(audits.results.map((r) => JSON.parse(r.detail).shift_id).sort()).toEqual(["shift_wa_test", futureId].sort());
+    await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = ?").bind(futureId).run();
+  });
 });

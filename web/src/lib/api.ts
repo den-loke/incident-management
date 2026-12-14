@@ -377,6 +377,11 @@ export function setOncallOverride(
   });
 }
 
+/** End an override early; it stays in history (#477). */
+export function cancelOncallOverride(id: string): Promise<void> {
+  return postJson(`/api/oncall/overrides/${encodeURIComponent(id)}/cancel`, {});
+}
+
 // --- Scheduled maintenance ---
 
 export function scheduleMaintenance(input: {
