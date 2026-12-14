@@ -113,6 +113,21 @@ export async function postRolesPanel(
   await buildSlack(env).postBlocks(channelId, text, blocks);
 }
 
+/**
+ * Add someone who claimed a role outside Slack (the web "Take" button) to the
+ * incident channel, so the lead of an incident is never someone who can't see
+ * it (#481). In Slack the claim buttons live in the channel, so that path
+ * never needs this. Best-effort: the claim already stands if Slack fails.
+ */
+export async function inviteClaimer(env: Env, channelId: string, slackUserId: string): Promise<void> {
+  if (!channelId) return;
+  try {
+    await buildSlack(env).inviteToChannel(channelId, [slackUserId]);
+  } catch {
+    /* non-fatal: the channel is public, so they can still join by hand */
+  }
+}
+
 /** What a claim did: first claim, takeover from someone else, or a repeat. */
 export type ClaimOutcome =
   | { kind: "claimed" }
