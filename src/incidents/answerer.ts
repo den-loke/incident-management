@@ -84,8 +84,13 @@ export interface IncidentContext {
    * Set when the question was asked in ANOTHER incident's channel and named
    * this one (#300): a short record of the incident the person is standing in,
    * so "this", "each" and "which started first" can be answered about both.
+   * Also set, with `inChannel: false`, when a question asked outside any
+   * incident channel names two incidents (#479): then it is simply the other
+   * one named, and neither is "this" incident.
    */
   askedFrom?: {
+    /** False when the question was asked outside any incident channel (#479). */
+    inChannel?: boolean;
     incidentId: string;
     name: string;
     status: string;
@@ -315,11 +320,16 @@ export function renderContext(ctx: IncidentContext): string {
   const latest = home.latestUpdate
     ? `[${t(home.latestUpdate.at)}] (${home.latestUpdate.status}) ${home.latestUpdate.body}`
     : "(no updates yet)";
+  const inChannel = home.inChannel !== false;
   return [
-    `THE INCIDENT ASKED ABOUT (named in the question; it is NOT the channel the question was asked in):`,
+    inChannel
+      ? `THE INCIDENT ASKED ABOUT (named in the question; it is NOT the channel the question was asked in):`
+      : `THE FIRST INCIDENT NAMED IN THE QUESTION (asked outside any incident channel):`,
     ...lines,
     ``,
-    `THIS INCIDENT (the channel the question was asked in; "this", "here", "ours" and "we" mean this one):`,
+    inChannel
+      ? `THIS INCIDENT (the channel the question was asked in; "this", "here", "ours" and "we" mean this one):`
+      : `THE OTHER INCIDENT NAMED IN THE QUESTION (asked outside any incident channel, so neither is "this" one):`,
     `Incident ${home.incidentId}: ${home.name}`,
     `Current state (live from the incident record, as of now):`,
     `Status: ${home.status}`,
@@ -378,7 +388,10 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "the channel of the one labelled THIS INCIDENT and names the other: " +
     "answer about both where the question compares or links them, name " +
     "each by its id, and do not claim they are related unless the " +
-    "context shows it. " +
+    "context shows it. When the two are labelled as the first and the " +
+    "other incident named in the question, it was asked outside any " +
+    "incident channel: answer about both, naming each by its id; you " +
+    "have the record of each. " +
     "Questions about action items, follow-ups, their owners or due " +
     "dates, and about the post-mortem (whether one exists, draft or " +
     "published) are answered from the post-mortem section only, not " +
@@ -446,9 +459,13 @@ export function fallbackAnswer(ctx: IncidentContext): string {
     const homeRoles = home.roles.length
       ? home.roles.map((r) => `${r.role}: <@${r.holder}>`).join(", ")
       : "no roles claimed yet";
+    const homeLabel =
+      home.inChannel === false
+        ? `${home.incidentId} (${home.name})`
+        : `This incident, ${home.incidentId} (${home.name}),`;
     return (
       `${ctx.incidentId} (${ctx.name}) is *${ctx.status}* at *${ctx.severity}*. ${roles}. ` +
-      `This incident, ${home.incidentId} (${home.name}), is *${home.status}* at *${home.severity}*. ${homeRoles}.`
+      `${homeLabel} is *${home.status}* at *${home.severity}*. ${homeRoles}.`
     );
   }
   return (
@@ -491,7 +508,7 @@ export async function answerMention(
   env: Env,
   incidentId: string,
   question: string,
-  opts: { askedFromIncidentId?: string } = {},
+  opts: { askedFromIncidentId?: string; alsoNamedIncidentId?: string } = {},
 ): Promise<string> {
   const ctx = await buildIncidentContext(env, incidentId);
   if (!ctx) {
@@ -499,11 +516,13 @@ export async function answerMention(
   }
   // Asked in another incident's channel: give the model that incident too, so
   // a question comparing the two is not answered from one record only (#300).
-  const homeId = opts.askedFromIncidentId;
+  // Asked outside any channel and naming a second incident: give it too (#479).
+  const homeId = opts.askedFromIncidentId ?? opts.alsoNamedIncidentId;
   if (homeId && homeId !== incidentId) {
     const home = await buildIncidentContext(env, homeId);
     if (home) {
       ctx.askedFrom = {
+        inChannel: opts.askedFromIncidentId !== undefined,
         incidentId: home.incidentId,
         name: home.name,
         status: home.status,
