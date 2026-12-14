@@ -516,6 +516,59 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
   });
 
+  it("a question naming THIS incident first and another second still gets both records (#479)", async () => {
+    const a = await declareInChannel("CV tills offline");
+    const b = await declareInChannel("CV card terminals slow");
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      mention(a.channelId, `<@U_BOT> does ${a.incidentId} share a cause with ${b.incidentId}? what is each one's severity?`, "U_SUP"),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "answered", incidentId: b.incidentId, intent: "other-incident" });
+    expect(fake.calls).toHaveLength(1);
+    const ctx = fake.calls[0].ctx;
+    expect(ctx.incidentId).toBe(b.incidentId);
+    expect(ctx.askedFrom).toMatchObject({ incidentId: a.incidentId, inChannel: true });
+    const reply = slack.posted.find((p) => p.channel === a.channelId);
+    expect(reply?.text).toContain(a.incidentId);
+    expect(reply?.text).toContain(b.incidentId);
+    expect(reply?.text).toContain(`<#${b.channelId}>`);
+    expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("outside any incident channel, a question naming two incidents gets both records (#479)", async () => {
+    const a = await declareInChannel("CV menu sync failing");
+    const b = await declareInChannel("CV vouchers not applying");
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    for (const q of [`what's the status of ${a.incidentId} and ${b.incidentId}?`, `is ${a.incidentId} or ${b.incidentId} more severe?`]) {
+      slack.posted.length = 0;
+      fake.calls.length = 0;
+      const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> ${q}`, "U_SUP"), env as any);
+      expect(res, q).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "outside-incident" });
+      expect(fake.calls, q).toHaveLength(1);
+      const ctx = fake.calls[0].ctx;
+      expect(ctx.incidentId).toBe(a.incidentId);
+      expect(ctx.askedFrom).toMatchObject({ incidentId: b.incidentId, inChannel: false, name: "CV vouchers not applying" });
+      const prompt = renderContext(ctx);
+      expect(prompt).toContain(`Incident ${a.incidentId}:`);
+      expect(prompt).toContain(`Incident ${b.incidentId}:`);
+      expect(prompt).toContain("THE OTHER INCIDENT NAMED IN THE QUESTION");
+      // Neither is "this" incident: the question was not asked in either channel.
+      expect(prompt).not.toContain("THIS INCIDENT");
+      const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+      expect(reply?.text).toContain("<@U_SUP>");
+      expect(reply?.text).toContain(a.incidentId);
+      expect(reply?.text).toContain(b.incidentId);
+      expect(reply?.text).not.toContain("This incident");
+      expect(reply?.text).toContain(`<#${a.channelId}>`);
+      expect(reply?.text).toContain(`<#${b.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === a.channelId || p.channel === b.channelId)).toBe(false);
+    }
+  });
+
   it("a question in an incident's own channel carries no second incident (#300)", async () => {
     const a = await declareInChannel("CV single record question");
     const fake = new FakeIncidentAnswerer();

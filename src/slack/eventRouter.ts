@@ -654,13 +654,13 @@ async function answerAboutOtherIncident(
   ownIncidentId: string,
 ): Promise<RouteResult | undefined> {
   const text = event.text ?? "";
-  const otherId = mentionedIncidentId(text);
-  if (!otherId || otherId === ownIncidentId || !isQuestion(text)) return undefined;
-  const target = await db.get<{ channel: string }>(
-    "SELECT channel FROM incident_channels WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1",
-    [otherId],
-  );
-  if (!target) return undefined;
+  if (!isQuestion(text)) return undefined;
+  // The first known incident named that is not this channel's own, wherever it
+  // comes in the question ("does INC-1 share a cause with INC-2?", #479).
+  const other = await otherIncidentNamed(db, text, ownIncidentId);
+  if (!other) return undefined;
+  const otherId = other.incidentId;
+  const target = { channel: other.channel };
   const { stripMention } = await import("../incidents/intent");
   // The model gets both records, each labelled, so a question that compares
   // the two ("is this related to INC-n? who leads each?") can be answered (#300).
@@ -697,8 +697,16 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
   let reply: string;
   if (incidentId && target && isQuestion(text)) {
     const { stripMention } = await import("../incidents/intent");
-    const answer = await answerMention(env, incidentId, stripMention(text) || "what's the status?");
-    reply = `${who} ${answer}\n_For commands, use <#${target.channel}>._`;
+    // A second known incident named ("is INC-1 or INC-2 more severe?") is given
+    // to the model too, so it can answer about both (#479).
+    const second = await otherIncidentNamed(db, text, incidentId);
+    const answer = await answerMention(env, incidentId, stripMention(text) || "what's the status?", {
+      alsoNamedIncidentId: second?.incidentId,
+    });
+    const where = second
+      ? `use <#${target.channel}> for ${incidentId} and <#${second.channel}> for ${second.incidentId}`
+      : `use <#${target.channel}>`;
+    reply = `${who} ${answer}\n_For commands, ${where}._`;
   } else if (incidentId && target) {
     reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands for ${incidentId} in <#${target.channel}>.`;
   } else if (incidentId) {
