@@ -402,6 +402,7 @@ export interface OncallOpenAlert {
 }
 
 export interface OncallRotationShift {
+  id: string;
   responder: string;
   responder_name: string | null;
   starts_at: string;

@@ -28,6 +28,8 @@ export interface OpenAlertView extends AlertRow {
 }
 
 export interface RotationShiftView {
+  /** The shift id, so the page can cancel an override from its row (#477). */
+  id: string;
   responder: string;
   responder_name: string | null;
   starts_at: string;
@@ -55,18 +57,19 @@ async function listResponders(env: Env): Promise<Responder[]> {
   );
 }
 
-/** Upcoming shifts (now → forward), soonest first, joined to responder names. */
+/** Upcoming shifts (now → forward), soonest first, joined to responder names. Cancelled (zero-length) overrides are left out. */
 async function listUpcomingShifts(env: Env, limit = 8): Promise<RotationShiftView[]> {
   const nowIso = new Date().toISOString();
   return new D1Db(env.DB).all<RotationShiftView>(
-    `SELECT s.responder,
+    `SELECT s.id,
+            s.responder,
             r.name AS responder_name,
             s.starts_at,
             s.ends_at,
             s.is_override
        FROM oncall_shifts s
        LEFT JOIN oncall_responders r ON r.id = s.responder
-      WHERE s.ends_at > ?
+      WHERE s.ends_at > ? AND s.ends_at > s.starts_at
       ORDER BY s.starts_at ASC
       LIMIT ?`,
     [nowIso, limit],

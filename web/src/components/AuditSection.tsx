@@ -61,6 +61,7 @@ const ACTION_LABEL: Record<string, string> = {
   "maintenance.schedule": "Scheduled maintenance",
   "maintenance.cancel": "Cancelled maintenance",
   "oncall.override.set": "Added an on-call override",
+  "oncall.override.cancel": "Cancelled an on-call override",
   "oncall.responder.add": "Added an on-call responder",
   "oncall.responder.update": "Edited an on-call responder",
   "oncall.responder.remove": "Removed an on-call responder",

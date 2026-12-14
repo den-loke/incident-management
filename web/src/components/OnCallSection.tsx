@@ -100,6 +100,45 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
   );
 }
 
+/** Plain words for the override form's refusals (#477). */
+const OVERRIDE_ERRORS: Record<string, string> = {
+  already_ended: "that window has already ended. Pick an end time in the future.",
+  window_too_long: "an override can last at most 90 days.",
+  end_before_start: "the end must be after the start.",
+};
+
+/** Cancel button on an override row in "Upcoming shifts". */
+function CancelOverrideButton({ id, who, started, onDone }: { id: string; who: string; started: boolean; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function cancel() {
+    const what = started
+      ? `End ${who}’s override now? The normal rotation takes over straight away.`
+      : `Cancel ${who}’s upcoming override?`;
+    if (!window.confirm(what)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.cancelOncallOverride(id);
+      onDone();
+    } catch (e) {
+      const code = String((e as Error).message);
+      setErr(code === "already_ended" ? "It has already ended." : code === "not_found" ? "It no longer exists." : code);
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="flex items-center gap-2">
+      {err && <span className="text-xs text-bad">{err}</span>}
+      <Button variant="ghost" size="sm" onClick={cancel} disabled={busy}>
+        {busy ? "Cancelling…" : started ? "End now" : "Cancel"}
+      </Button>
+    </span>
+  );
+}
+
 function OverrideDialog({
   section,
   onDone,
@@ -132,7 +171,8 @@ function OverrideDialog({
       setEndsAt("");
       onDone();
     } catch (e) {
-      setErr(String((e as Error).message));
+      const code = String((e as Error).message);
+      setErr(OVERRIDE_ERRORS[code] ?? code);
     } finally {
       setBusy(false);
     }
@@ -461,15 +501,25 @@ export function OnCallSection() {
           <Card>
             <CardContent className="p-0">
               {section.upcoming.map((s, i) => (
-                <div key={`${s.responder}-${s.starts_at}`}>
+                <div key={s.id}>
                   {i > 0 && <Separator />}
                   <ListRow
                     className="py-3"
                     title={names?.[s.responder] ?? s.responder_name ?? s.responder}
                     titleExtra={s.is_override ? <Badge variant="secondary">Override</Badge> : null}
                     aside={
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        {fmtW(s.starts_at)} → {fmtW(s.ends_at)}
+                      <span className="flex items-center gap-3">
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          {fmtW(s.starts_at)} → {fmtW(s.ends_at)}
+                        </span>
+                        {s.is_override ? (
+                          <CancelOverrideButton
+                            id={s.id}
+                            who={names?.[s.responder] ?? s.responder_name ?? s.responder}
+                            started={new Date(s.starts_at).getTime() <= Date.now()}
+                            onDone={load}
+                          />
+                        ) : null}
                       </span>
                     }
                   />

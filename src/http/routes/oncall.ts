@@ -5,13 +5,17 @@ import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
 import { getAlert } from "../../oncall/alerts";
 import { ackAlert, isRecoveredUnpromoted, promoteAlertToIncident } from "../../oncall/escalation";
-import { setOverride } from "../../oncall/rotation";
+import { cancelOverride, setOverride } from "../../oncall/rotation";
 import { addResponder, updateResponder, removeResponder, reorderResponders, syncRosterFromEngineering } from "../../oncall/roster";
 import { buildOncallSection } from "../../oncall/webApi";
 import { resolveNames } from "../../slack/directory";
 import { Body, isString, refuse } from "../validate";
 import { collectUserIds, json, PHONE_MAX, WEB_NAME_MAX } from "../respond";
 import { authed, type Route } from "../router";
+
+// Same bound as a maintenance window: a typo in the year must not pin one
+// responder on call for years (#477).
+const OVERRIDE_MAX_MS = 90 * 24 * 60 * 60 * 1000;
 
 export const oncallRoutes: Route[] = [
   authed("GET", "/api/oncall", async ({ env }) => {
@@ -173,6 +177,8 @@ export const oncallRoutes: Route[] = [
     if (Date.parse(endsAt) <= Date.parse(startsAt)) {
       return json({ error: "end_before_start" }, 400);
     }
+    if (Date.parse(endsAt) <= Date.now()) return json({ error: "already_ended" }, 400);
+    if (Date.parse(endsAt) - Date.parse(startsAt) > OVERRIDE_MAX_MS) return json({ error: "window_too_long" }, 400);
     const known = await new D1Db(env.DB).get<{ id: string; active: number }>(
       "SELECT id, active FROM oncall_responders WHERE id = ?",
       [responder],
@@ -188,5 +194,22 @@ export const oncallRoutes: Route[] = [
       detail: { shift_id: id, starts_at: new Date(startsAt).toISOString(), ends_at: new Date(endsAt).toISOString() },
     });
     return json({ id }, 201);
+  }),
+
+  // End an override early (#477). The row is kept (ends now, or at its start if
+  // it hasn't begun) so the audit trail and history still show it.
+  authed("POST", /^\/api\/oncall\/overrides\/([^/]+)\/cancel$/, async ({ env, session, params }) => {
+    const id = decodeURIComponent(params[1]);
+    const out = await cancelOverride(env, id);
+    if (out.result === "not_found") return json({ error: "not_found" }, 404);
+    if (out.result === "already_ended") return json({ error: "already_ended" }, 409);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`,
+      action: "oncall.override.cancel",
+      target_type: "user",
+      target_id: out.responder,
+      detail: { shift_id: id, starts_at: out.starts_at, ends_at: out.ends_at, previous_ends_at: out.previous_ends_at },
+    });
+    return json({ ok: true, ends_at: out.ends_at });
   }),
 ];
