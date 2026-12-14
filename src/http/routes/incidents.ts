@@ -112,13 +112,16 @@ export const incidentRoutes: Route[] = [
     const outcome = await setIncidentRegions(env, id, regions, session.user_id);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
-    await recordAudit(env, {
-      actor: `web:${session.user_id}`,
-      action: "incident.regions.set",
-      target_type: "incident",
-      target_id: id,
-      detail: { regions },
-    });
+    // Audit only a real change, like severity and route (#475): repeating the current value is a no-op.
+    if (outcome === "changed") {
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.regions.set",
+        target_type: "incident",
+        target_id: id,
+        detail: { regions },
+      });
+    }
     return json({ ok: true, regions });
   }),
 
@@ -129,13 +132,16 @@ export const incidentRoutes: Route[] = [
     const outcome = await setIncidentComponents(env, id, components);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
-    await recordAudit(env, {
-      actor: `web:${session.user_id}`,
-      action: "incident.components.set",
-      target_type: "incident",
-      target_id: id,
-      detail: { components },
-    });
+    // Audit only a real change, like severity and route (#475): repeating the current value is a no-op.
+    if (outcome === "changed") {
+      await recordAudit(env, {
+        actor: `web:${session.user_id}`,
+        action: "incident.components.set",
+        target_type: "incident",
+        target_id: id,
+        detail: { components },
+      });
+    }
     return json({ ok: true, components });
   }),
 
