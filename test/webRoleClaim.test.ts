@@ -23,8 +23,9 @@ describe("claiming a role from the web", () => {
       await env.DB.prepare(`DELETE FROM ${t}`).run();
     }
   };
+  let fake: FakeSlackClient;
   beforeEach(async () => {
-    const fake = new FakeSlackClient(true);
+    fake = new FakeSlackClient(true);
     __setIncidentClientOverrides({ slack: () => fake, summarizer: () => new FakeSummarizer(true) });
     __setRolesSlackClient(() => fake);
     await clean();
@@ -54,5 +55,29 @@ describe("claiming a role from the web", () => {
 
     await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
     expect((await call("U_ONE", "POST", path, { role: "customer_support_lead" })).status).toBe(409);
+  });
+
+  it("invites whoever claims or takes over a role on the web to the incident channel (#481)", async () => {
+    const { incidentId } = (await (await call("U_ONE", "POST", "/api/incidents", { name: "Invite me" })).json()) as { incidentId: string };
+    const chan = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ?")
+      .bind(incidentId).first<{ channel: string }>();
+    expect(chan?.channel).toBeTruthy();
+    const path = `/api/incidents/${incidentId}/roles`;
+    fake.invited.length = 0;
+
+    await call("U_TWO", "POST", path, { role: "engineering_lead" });
+    expect(fake.invited).toEqual([{ channel: chan!.channel, userIds: ["U_TWO"] }]);
+    await call("U_THREE", "POST", path, { role: "engineering_lead" });
+    expect(fake.invited.at(-1)).toEqual({ channel: chan!.channel, userIds: ["U_THREE"] });
+
+    // A repeat click by the current holder changes nothing, so no invite either.
+    const before = fake.invited.length;
+    expect(((await (await call("U_THREE", "POST", path, { role: "engineering_lead" })).json()) as { outcome: string }).outcome).toBe("unchanged");
+    expect(fake.invited.length).toBe(before);
+
+    // A resolved incident refuses the claim and invites nobody.
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    expect((await call("U_ONE", "POST", path, { role: "customer_support_lead" })).status).toBe(409);
+    expect(fake.invited.length).toBe(before);
   });
 });
