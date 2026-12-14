@@ -297,6 +297,37 @@ describe("incident management API", () => {
     expect(JSON.parse(inc!.regions)).toEqual(["au"]);
   });
 
+  it("audits a region or component change only when the value actually changed (#475)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (await post("/api/incidents", cookie, { name: "Audit noise" })).json()) as {
+      incidentId: string;
+    };
+    const put = async (field: "regions" | "components", value: string[]) => {
+      const res = await SELF.fetch(`https://example.com/api/incidents/${incidentId}/${field}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ [field]: value }),
+      });
+      expect(res.status).toBe(200);
+    };
+    const count = async (action: string) =>
+      (
+        await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = ? AND target_id = ?")
+          .bind(action, incidentId)
+          .first<{ n: number }>()
+      )!.n;
+
+    await put("regions", ["au"]);
+    await put("regions", ["au"]);
+    await put("regions", []);
+    await put("regions", []);
+    expect(await count("incident.regions.set")).toBe(2);
+
+    await put("components", []);
+    await put("components", []);
+    expect(await count("incident.components.set")).toBe(0);
+  });
+
   it("accepts a fractional audit limit instead of failing (#312)", async () => {
     const cookie = await authedCookie();
     const res = await SELF.fetch("https://example.com/api/audit?limit=1.5", { headers: { Cookie: cookie } });
