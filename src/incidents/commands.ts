@@ -12,6 +12,7 @@ import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
+import { visibleText } from "./visibleText";
 import { soakDurationLabel } from "./soakFormat";
 import { setDeclaredField, setLatestUpdate } from "./store";
 import { setClientOverride, slackClientFor } from "../clients/deps";
@@ -93,6 +94,8 @@ export async function declareIncident(
   routingPath?: RoutingPath,
   origin: DeclareOrigin = {},
 ): Promise<DeclareResult> {
+  // Zero-width characters at the ends are not part of the title (#486).
+  name = visibleText(name);
   if (origin.drill) name = drillName(name);
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.

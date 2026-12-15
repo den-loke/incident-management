@@ -49,6 +49,15 @@ describe("incident affected components (#231)", () => {
     expect(await res.json()).toMatchObject({ error: "name_required" });
   });
 
+  it("refuses a drill tag padded with zero-width characters, drill or not (#486)", async () => {
+    for (const body of [{ name: "[E2E] \u200B\u200B" }, { name: "\u200B[E2E]\u2060", drill: true }, { name: "\u200B\u200D" }]) {
+      const res = await call("POST", "/api/incidents", body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "name_required" });
+    }
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first()).toEqual({ n: 0 });
+  });
+
   it("declaring with a component shows it degraded and linked, then operational after resolve", async () => {
     const res = await call("POST", "/api/incidents", { name: "Orders failing", severity: "sev1", components: ["cmp_ordering"] });
     expect(res.status).toBe(201);

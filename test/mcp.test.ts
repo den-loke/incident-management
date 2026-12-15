@@ -119,6 +119,12 @@ describe("MCP connector (/mcp)", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents WHERE name = ?").bind(title).first()).toEqual({ n: 0 });
   });
 
+  it("raise_incident refuses a drill tag padded with zero-width characters (#486)", async () => {
+    expect(await toolError("raise_incident", { name: "[E2E] \u200B\u200B" })).toMatch(/only a drill tag/);
+    expect(await toolError("raise_incident", { name: "\u200B[E2E]" })).toMatch(/only a drill tag/);
+    expect(await toolError("raise_incident", { name: "\u200B\u2060" })).toMatch(/between 1 and 200/);
+  });
+
   it("read tools reject bad filters, periods and limits instead of ignoring them", async () => {
     expect(await toolError("list_incidents", { severity: "critical" })).toMatch(/severity must be one of/);
     expect(await toolError("list_incidents", { routing_path: "everyone" })).toMatch(/routing_path must be one of/);

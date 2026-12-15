@@ -145,7 +145,7 @@ export async function handleSlackCommand(
     case "":
     case "declare":
       // Slack escapes &, < and > in slash text; the title is stored as typed (#359).
-      return handleDeclare(payload, unescapeSlackText(arg), env, ctx);
+      return handleDeclare(payload, visibleText(unescapeSlackText(arg)), env, ctx);
     case "update":
       // Zero-width characters alone are not an update (#483).
       return handleUpdate(payload, visibleText(arg), env, ctx);
@@ -156,7 +156,7 @@ export async function handleSlackCommand(
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
     case "drill":
-      return handleDrill(payload, arg, env, ctx);
+      return handleDrill(payload, visibleText(arg), env, ctx);
     case "route":
       return handleRoute(payload, arg, env);
     case "request":
