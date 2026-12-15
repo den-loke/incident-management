@@ -49,7 +49,7 @@ export const incidentRoutes: Route[] = [
     // Same limits and strictness as the MCP and practice routes (#312): a
     // bad value is refused, not dropped on the way to a default.
     const b = await Body.from(request);
-    const name = b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX });
+    const name = visibleText(b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX }));
     // A name that is only a drill tag ("[E2E]") is no name at all (#347).
     if (!name || isBareDrillTag(name)) refuse("name_required");
     const note = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });

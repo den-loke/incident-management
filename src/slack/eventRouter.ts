@@ -7,6 +7,7 @@ import {
   declareIncident,
 } from "../incidents/commands";
 import { INCIDENT_NAME_MAX, isBareDrillTag, titleTooLongText } from "../incidents/drills";
+import { visibleText } from "../incidents/visibleText";
 import { publishHomeView } from "../stakeholders/service";
 import {
   buildIntentClassifier,
@@ -126,7 +127,7 @@ export interface RouteResult {
  * is stored as typed, not as "Fish &amp; chips" (#359).
  */
 function parseDeclare(text: string): string {
-  return unescapeSlackText(text.replace(DECLARE_RE, "")).trim();
+  return visibleText(unescapeSlackText(text.replace(DECLARE_RE, "")));
 }
 
 /** Reply for "@bot declare" with no title: a title is the minimum anyone needs to decide to join. */

@@ -12,8 +12,13 @@ import { D1Db } from "../status/d1";
 import { deleteDrillStatement, keepDrillUntil, markIncidentDrill } from "./store";
 import { unlinkAlertsStatement } from "../oncall/alertStore";
 import type { SlackClient } from "../clients/slack";
+import { visibleText } from "./visibleText";
 
-const DRILL_PREFIX = /^\s*\[(e2e|drill|test)\]/i;
+// Leading whitespace and zero-width characters (U+200B and friends, see
+// visibleText) are ignored, so a title that reads "[E2E] …" is always a drill (#486).
+const LEAD = "^[\\s\\u200B\\u200C\\u200D\\u2060\\u180E\\uFEFF]*";
+const DRILL_PREFIX = new RegExp(`${LEAD}\\[(e2e|drill|test)\\]`, "i");
+const DRILL_MODE_PREFIX = new RegExp(`${LEAD}\\[drill\\]`, "i");
 
 /** True when a declared name marks the incident as a drill. */
 export function isDrillName(name: string): boolean {
@@ -25,9 +30,9 @@ export function isDrillName(name: string): boolean {
  * tag marks a drill, it isn't a title, so it counts as no title at all (#347).
  */
 export function isBareDrillTag(name: string): boolean {
-  let rest = name.trim();
+  let rest = visibleText(name);
   if (!DRILL_PREFIX.test(rest)) return false;
-  while (DRILL_PREFIX.test(rest)) rest = rest.replace(DRILL_PREFIX, "").trim();
+  while (DRILL_PREFIX.test(rest)) rest = visibleText(rest.replace(DRILL_PREFIX, ""));
   return rest === "";
 }
 
@@ -45,12 +50,12 @@ export function titleTooLongText(length: number): string {
 
 /** A drill someone started on purpose ("[DRILL] …"), as opposed to an E2E or practice-API run. */
 export function isDrillModeName(name: string): boolean {
-  return /^\s*\[drill\]/i.test(name);
+  return DRILL_MODE_PREFIX.test(name);
 }
 
 /** The name a drill is declared under: "[DRILL] <title>", unless it already carries a drill tag. */
 export function drillName(title: string): string {
-  return isDrillName(title) ? title.trim() : `[DRILL] ${title.trim()}`;
+  return isDrillName(title) ? visibleText(title) : `[DRILL] ${visibleText(title)}`;
 }
 
 /** True when the incident is a drill. Unknown ids are not drills. */

@@ -137,7 +137,7 @@ describe("/incident declare", () => {
   });
 
   it("refuses a title that is only a drill tag, for declare and drill (#347)", async () => {
-    for (const text of ["declare [E2E]", "declare  [DRILL] ", "drill [DRILL]", "drill [E2E]"]) {
+    for (const text of ["declare [E2E]", "declare  [DRILL] ", "drill [DRILL]", "drill [E2E]", "declare \u200B[E2E]\u200B", "drill [E2E]\u2060"]) {
       const { text: reply } = await runCommand({ text, user_id: "U_ALICE", channel_id: "C_GENERAL" });
       expect(reply).toMatch(/What's wrong\?|Usage: `\/incident drill <title>`/);
     }

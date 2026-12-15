@@ -32,6 +32,7 @@ import {
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
 import { INCIDENT_NAME_MAX } from "../incidents/drills";
+import { visibleText } from "../incidents/visibleText";
 import { ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
 import { setClientOverride, slackClientFor } from "../clients/deps";
@@ -433,7 +434,7 @@ export async function submitDeclareModal(
   if (payload.view?.callback_id !== DECLARE_MODAL_CALLBACK) return false;
   const values = payload.view?.state?.values ?? {};
   const name =
-    values[DECLARE_NAME_BLOCK]?.[DECLARE_NAME_ACTION]?.value?.trim() ?? "";
+    visibleText(values[DECLARE_NAME_BLOCK]?.[DECLARE_NAME_ACTION]?.value);
   const sev =
     values[DECLARE_SEV_BLOCK]?.[DECLARE_SEV_ACTION]?.selected_option?.value;
   const severity = (INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")

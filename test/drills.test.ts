@@ -50,6 +50,30 @@ describe("drill tagging", () => {
     for (const t of ["[E2E] checkout down", "Real outage", "", "[DRILL]x"]) expect(isBareDrillTag(t)).toBe(false);
   });
 
+  it("ignores zero-width characters around and between drill tags (#486)", () => {
+    for (const t of ["[E2E]\u200B", "\u200B[E2E]\u2060", "[DRILL]\u200D [TEST]\uFEFF", "\u200B\u200C[e2e]"]) expect(isBareDrillTag(t)).toBe(true);
+    expect(isBareDrillTag("[E2E]\u200B checkout down")).toBe(false);
+    expect(isDrillName("\u200B[E2E] checkout down")).toBe(true);
+    expect(isDrillName("\u2060\u180E [drill] db failover")).toBe(true);
+  });
+
+  it("a declare whose name starts with a zero-width space before [E2E] is a drill, stored without it (#486)", async () => {
+    const { incidentId } = await declareIncident(env as unknown as Env, "\u200B[E2E] hidden prefix run\u200B");
+    declared.push(incidentId);
+    const row = await env.DB.prepare("SELECT name, is_drill FROM incidents WHERE id = ?").bind(incidentId).first<{ name: string; is_drill: number }>();
+    expect(row).toEqual({ name: "[E2E] hidden prefix run", is_drill: 1 });
+  });
+
+  it("the practice API refuses a name that is a drill tag plus zero-width characters (#486)", async () => {
+    __setPracticeSlackClient(() => new FakeSlackClient(true));
+    const res = await SELF.fetch("https://x/api/practice/incidents", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer e2e-practice-token" },
+      body: JSON.stringify({ persona: "incident_commander", name: "[E2E] \u200B\u200B" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
   it("recognises [E2E] and [DRILL] prefixes only", () => {
     expect(isDrillName("[E2E] checkout down")).toBe(true);
     expect(isDrillName("  [drill] db failover")).toBe(true);

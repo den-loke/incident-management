@@ -249,7 +249,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["name"],
     },
     handler: async (env, args, caller) => {
-      const name = typeof args.name === "string" ? args.name.trim() : "";
+      const name = typeof args.name === "string" ? visibleText(args.name) : "";
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
       if (isBareDrillTag(name)) throw new Error("name must say what is wrong, not only a drill tag like [E2E]");
       if (args.body !== undefined && args.body !== null && typeof args.body !== "string") throw new Error("body must be a string");
