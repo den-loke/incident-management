@@ -316,6 +316,8 @@ describe("MCP live-response tools", () => {
   it.each([
     ["post_update", {}],
     ["post_update", { body: "   " }],
+    // Zero-width characters alone are no text (#483).
+    ["post_update", { body: " \u200B\u200C\u200D\u2060\uFEFF " }],
     ["post_update", { body: 42 }],
     ["post_update", { body: "x".repeat(4001) }],
     ["set_status", {}],

@@ -6,6 +6,7 @@ import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/re
 import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
 import { agoText, declareIncident, postIncidentUpdateWithResult } from "../../incidents/commands";
+import { visibleText } from "../../incidents/visibleText";
 import { isBareDrillTag } from "../../incidents/drills";
 import { requestResolve, confirmResolve } from "../../incidents/jointResolve";
 import { setSeverity } from "../../incidents/severity";
@@ -213,7 +214,8 @@ export const incidentRoutes: Route[] = [
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/updates$/, async ({ request, env, session, params }) => {
     const b = await Body.from(request);
-    const text = b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX });
+    // Zero-width characters alone are not an update (#483).
+    const text = visibleText(b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX }));
     if (!text) refuse("body_required");
     // An unknown status is refused, not posted as a plain update (#312).
     const status = b.oneOf("status", isIncidentStatus, "invalid_status");

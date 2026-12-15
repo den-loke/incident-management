@@ -12,6 +12,7 @@
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme } from "../status/severityScheme";
 import type { Env } from "../env";
+import { visibleText } from "./visibleText";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { isRoutingPath, type IncidentStatus, type IncidentSeverity, type RoutingPath } from "../status/types";
@@ -411,7 +412,8 @@ export async function applyIntent(
 
   switch (intent.action) {
     case "update": {
-      const body = intent.text?.trim() || `Update requested by <@${userId}>.`;
+      // Zero-width characters alone are no text (#483).
+      const body = visibleText(intent.text) || `Update requested by <@${userId}>.`;
       if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) return refuse();
       return { applied: "update" };
     }

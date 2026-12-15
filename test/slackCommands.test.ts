@@ -202,6 +202,19 @@ describe("channel-scoped commands", () => {
     expect(updates.some((u) => u.body.includes("rolled back the deploy"))).toBe(true);
   });
 
+  it("update made only of zero-width characters is refused with the usage line (#483)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s blank");
+    const before = (await updateBodies(incidentId)).length;
+    const { text } = await runCommand({
+      text: "update ​‌ ⁠﻿",
+      user_id: "U_BOB",
+      channel_id: channelId,
+    });
+    expect(text).toContain("Usage: `/incident update <what changed>`");
+    expect(text).not.toContain("Update posted");
+    expect((await updateBodies(incidentId)).length).toBe(before);
+  });
+
   it("declare and drill in a resolved incident's channel say it is resolved, not 'already in' (#445)", async () => {
     const { incidentId, channelId } = await declareVia("Checkout 500s resolved");
     const live = await runCommand({ text: "declare Another thing", user_id: "U_BOB", channel_id: channelId });
