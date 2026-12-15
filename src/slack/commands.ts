@@ -30,6 +30,7 @@ import { D1Db } from "../status/d1";
 import { SOAK_UNREADABLE_TEXT, isUnreadableSoak, parseSoakNote } from "../incidents/soak";
 import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
+import { visibleText } from "../incidents/visibleText";
 import { INCIDENT_NAME_MAX, drillName, isBareDrillTag, titleTooLongText } from "../incidents/drills";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
@@ -146,7 +147,8 @@ export async function handleSlackCommand(
       // Slack escapes &, < and > in slash text; the title is stored as typed (#359).
       return handleDeclare(payload, unescapeSlackText(arg), env, ctx);
     case "update":
-      return handleUpdate(payload, arg, env, ctx);
+      // Zero-width characters alone are not an update (#483).
+      return handleUpdate(payload, visibleText(arg), env, ctx);
     case "status":
       return handleStatus(payload, arg, env, ctx);
     case "resolve":
@@ -319,7 +321,8 @@ async function handleStatus(
   // deploy", "identified, bad deploy"), so it separates the note like a space (#324).
   const typed = arg.trim().match(/^([a-z]+)(?:[\s:,.;\-—–]+([\s\S]*))?$/i);
   const status = (typed?.[1] ?? "").toLowerCase();
-  const note = (typed?.[2] ?? "").trim();
+  // A note of only zero-width characters is no note (#483).
+  const note = visibleText(typed?.[2]);
   const allowed = SETTABLE_STATUSES as readonly string[];
   if (!allowed.includes(status)) {
     return ephemeral(

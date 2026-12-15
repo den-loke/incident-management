@@ -17,6 +17,7 @@ import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { postIncidentUpdate } from "./commands";
+import { visibleText } from "./visibleText";
 import { requestResolve } from "./jointResolve";
 import { setSeverity } from "./severity";
 import {
@@ -286,7 +287,8 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
 
   switch (cb) {
     case UPDATE_MODAL_CALLBACK: {
-      const body = val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value?.trim() ?? "";
+      // Zero-width characters alone are not an update (#483).
+      const body = visibleText(val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value);
       if (body) {
         if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) {
           await tellResolved(env, incidentId, userId);
@@ -300,7 +302,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const status = val(sub, STATUS_SELECT_BLOCK, STATUS_SELECT_ACTION)?.selected_option?.value as
         | IncidentStatus
         | undefined;
-      const note = val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value?.trim();
+      const note = visibleText(val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value);
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
         const body = note || `Status set to *${status}* by <@${userId}>.`;
         if (!(await postIncidentUpdate(env, incidentId, body, status, { by: `<@${userId}>` }))) {

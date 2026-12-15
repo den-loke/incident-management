@@ -202,6 +202,19 @@ describe("channel-scoped commands", () => {
     expect(updates.some((u) => u.body.includes("rolled back the deploy"))).toBe(true);
   });
 
+  it("update made only of zero-width characters is refused with the usage line (#483)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s blank");
+    const before = (await updateBodies(incidentId)).length;
+    const { text } = await runCommand({
+      text: "update \u200B\u200C \u2060\uFEFF",
+      user_id: "U_BOB",
+      channel_id: channelId,
+    });
+    expect(text).toContain("Usage: `/incident update <what changed>`");
+    expect(text).not.toContain("Update posted");
+    expect((await updateBodies(incidentId)).length).toBe(before);
+  });
+
   it("declare and drill in a resolved incident's channel say it is resolved, not 'already in' (#445)", async () => {
     const { incidentId, channelId } = await declareVia("Checkout 500s resolved");
     const live = await runCommand({ text: "declare Another thing", user_id: "U_BOB", channel_id: channelId });
@@ -261,6 +274,8 @@ describe("channel-scoped commands", () => {
     ["status identified - bad deploy", "bad deploy"],
     ["status Identified:bad deploy", "bad deploy"],
     ["status identified.", "Status set to *identified*"],
+    // A note of only zero-width characters is no note (#483).
+    ["status identified \u200B\u2060", "Status set to *identified*"],
   ])("status ignores punctuation after the status word: %s (#324)", async (typed, expected) => {
     const { incidentId, channelId } = await declareVia("Checkout 500s");
     const { text } = await runCommand({ text: typed, user_id: "U_BOB", channel_id: channelId });

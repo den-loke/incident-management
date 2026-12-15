@@ -199,6 +199,24 @@ describe("incident management API", () => {
     expect(res.status).toBe(400);
   });
 
+  it("rejects an update made only of spaces and zero-width characters (#483)", async () => {
+    const cookie = await authedCookie();
+    const declared = (await (
+      await post("/api/incidents", cookie, { name: "Blank update" })
+    ).json()) as { incidentId: string };
+    const count = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?")
+        .bind(declared.incidentId)
+        .first<{ n: number }>())!.n;
+    const before = await count();
+    const res = await post(`/api/incidents/${declared.incidentId}/updates`, cookie, {
+      body: " \u200B\u200C\u200D \u2060\uFEFF ",
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("body_required");
+    expect(await count()).toBe(before);
+  });
+
   it("requests resolve via API, then a different person confirms to resolve", async () => {
     const cookie = await authedCookie();
     const declared = (await (

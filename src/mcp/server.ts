@@ -21,6 +21,7 @@ import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftRepo
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidents/incidentComponents";
 import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
+import { visibleText } from "../incidents/visibleText";
 import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";
 import { recordAudit, type AuditEntry } from "../audit/log";
@@ -122,7 +123,8 @@ function resolvedError(id: string): Error {
 function agentText(v: unknown, field: string, max: number): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "string") throw new Error(`${field} must be a string`);
-  const t = v.trim();
+  // Zero-width characters alone are no text (#483).
+  const t = visibleText(v);
   if (t.length > max) throw new Error(`${field} must be ${max} characters or fewer`);
   return t ? neutralizeBroadcasts(t) : undefined;
 }
