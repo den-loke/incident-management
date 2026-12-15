@@ -210,7 +210,7 @@ describe("incident management API", () => {
         .first<{ n: number }>())!.n;
     const before = await count();
     const res = await post(`/api/incidents/${declared.incidentId}/updates`, cookie, {
-      body: " ​‌‍ ⁠﻿ ",
+      body: " \u200B\u200C\u200D \u2060\uFEFF ",
     });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toBe("body_required");

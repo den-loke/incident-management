@@ -6,8 +6,8 @@ describe("visibleText", () => {
   it.each([
     ["", ""],
     ["   ", ""],
-    ["​", ""],
-    [" ​ ‌‍⁠﻿᠎ ", ""],
+    ["\u200B", ""],
+    [" \u200B \u200C\u200D\u2060\uFEFF\u180E ", ""],
     [null, ""],
     [undefined, ""],
   ])("treats %j as empty", (input, expected) => {
@@ -15,9 +15,9 @@ describe("visibleText", () => {
   });
 
   it("trims invisible characters from the ends only", () => {
-    expect(visibleText("​  rolled back ​")).toBe("rolled back");
+    expect(visibleText("\u200B  rolled back \u200B")).toBe("rolled back");
     // A joiner inside an emoji sequence is part of what the reader sees.
-    expect(visibleText("on it 👩‍💻")).toBe("on it 👩‍💻");
-    expect(visibleText("a​b")).toBe("a​b");
+    expect(visibleText("on it 👩\u200D💻")).toBe("on it 👩\u200D💻");
+    expect(visibleText("a\u200Bb")).toBe("a\u200Bb");
   });
 });

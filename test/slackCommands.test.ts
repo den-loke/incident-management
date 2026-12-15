@@ -206,7 +206,7 @@ describe("channel-scoped commands", () => {
     const { incidentId, channelId } = await declareVia("Checkout 500s blank");
     const before = (await updateBodies(incidentId)).length;
     const { text } = await runCommand({
-      text: "update ​‌ ⁠﻿",
+      text: "update \u200B\u200C \u2060\uFEFF",
       user_id: "U_BOB",
       channel_id: channelId,
     });

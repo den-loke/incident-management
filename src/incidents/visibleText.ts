@@ -7,7 +7,7 @@
 // as real and blanked the channel topic's "Latest:" and the web's latest
 // update. Every door that takes update text runs it through `visibleText`.
 
-const EDGE_INVISIBLE = /^[\s​‌‍⁠᠎﻿]+|[\s​‌‍⁠᠎﻿]+$/g;
+const EDGE_INVISIBLE = /^[\s\u200B\u200C\u200D\u2060\u180E\uFEFF]+|[\s\u200B\u200C\u200D\u2060\u180E\uFEFF]+$/g;
 
 /**
  * Trim whitespace and zero-width characters from both ends. Returns "" when
