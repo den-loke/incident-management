@@ -239,6 +239,8 @@ describe("joint sign-off resolve", () => {
     __setJointResolveSlackClient(() => slack);
     const id = await declare("Status moved after request");
     const ch = await channelOf(id);
+    // Declared as Investigating; move on first so "it came back" is a real change (#489).
+    expect(await postIncidentUpdate(env as any, id, "watching", "monitoring")).toBe(true);
     await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
     const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
 
@@ -266,6 +268,23 @@ describe("joint sign-off resolve", () => {
     await requestResolve(env as any, id, ch, "U0MANAGER", "fixed");
     expect(await postIncidentUpdate(env as any, id, "still watching graphs")).toBe(true);
     expect((await getResolutionRequest(env as any, id))?.requested_by).toBe("U0MANAGER");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("an update that re-states the current status keeps the request (#489)", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Same status keeps request");
+    const ch = await channelOf(id);
+    expect(await postIncidentUpdate(env as any, id, "watching", "monitoring")).toBe(true);
+    await requestResolve(env as any, id, ch, "U0MANAGER", "fixed");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    expect(await postIncidentUpdate(env as any, id, "Holding steady", "monitoring")).toBe(true);
+    expect((await getResolutionRequest(env as any, id))?.requested_by).toBe("U0MANAGER");
+    const upd = slack.updated.find((u) => u.channel === ch && u.ts === reqMsg.ts);
+    expect(JSON.stringify(upd?.blocks ?? "")).not.toContain("status moved");
+    expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: true });
+    expect(await statusOf(id)).toBe("resolved");
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
   });
 
@@ -350,6 +369,8 @@ describe("joint sign-off resolve", () => {
   it("a status change that voids a request is on the timeline (#378)", async () => {
     const id = await declare("Voided request on the timeline");
     const ch = await channelOf(id);
+    // Declared as Investigating; move on first so "it came back" is a real change (#489).
+    expect(await postIncidentUpdate(env as any, id, "watching", "monitoring")).toBe(true);
     await requestResolve(env as any, id, ch, "U0MANAGER", "holding");
     expect(await postIncidentUpdate(env as any, id, "it came back", "investigating")).toBe(true);
     const rows = await new D1Db(env.DB).all<{ body: string }>(
