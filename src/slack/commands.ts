@@ -321,7 +321,8 @@ async function handleStatus(
   // deploy", "identified, bad deploy"), so it separates the note like a space (#324).
   const typed = arg.trim().match(/^([a-z]+)(?:[\s:,.;\-—–]+([\s\S]*))?$/i);
   const status = (typed?.[1] ?? "").toLowerCase();
-  const note = (typed?.[2] ?? "").trim();
+  // A note of only zero-width characters is no note (#483).
+  const note = visibleText(typed?.[2]);
   const allowed = SETTABLE_STATUSES as readonly string[];
   if (!allowed.includes(status)) {
     return ephemeral(

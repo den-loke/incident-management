@@ -421,7 +421,7 @@ export async function applyIntent(
       if (!intent.status) return { applied: "unknown" };
       // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
       const { parseSoakMention, parseSoakNote, isUnreadableSoak, isUnreadableSoakMention, SOAK_UNREADABLE_TEXT } = await import("./soak");
-      const typed = intent.text?.trim() ?? "";
+      const typed = visibleText(intent.text);
       const inNote = intent.status === "monitoring" ? parseSoakNote(typed) : undefined;
       const soak = inNote ?? (intent.status === "monitoring" && raw ? parseSoakMention(stripMention(raw)) : undefined);
       // A check-back time we can't read ("for 3 months") is refused, not

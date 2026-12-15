@@ -302,7 +302,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const status = val(sub, STATUS_SELECT_BLOCK, STATUS_SELECT_ACTION)?.selected_option?.value as
         | IncidentStatus
         | undefined;
-      const note = val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value?.trim();
+      const note = visibleText(val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value);
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
         const body = note || `Status set to *${status}* by <@${userId}>.`;
         if (!(await postIncidentUpdate(env, incidentId, body, status, { by: `<@${userId}>` }))) {

@@ -274,6 +274,8 @@ describe("channel-scoped commands", () => {
     ["status identified - bad deploy", "bad deploy"],
     ["status Identified:bad deploy", "bad deploy"],
     ["status identified.", "Status set to *identified*"],
+    // A note of only zero-width characters is no note (#483).
+    ["status identified \u200B\u2060", "Status set to *identified*"],
   ])("status ignores punctuation after the status word: %s (#324)", async (typed, expected) => {
     const { incidentId, channelId } = await declareVia("Checkout 500s");
     const { text } = await runCommand({ text: typed, user_id: "U_BOB", channel_id: channelId });
