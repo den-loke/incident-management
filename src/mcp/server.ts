@@ -371,10 +371,13 @@ export const MCP_TOOLS: ToolDef[] = [
       const outcome = await setSeverity(env, id, severity, undefined, { agent: callerBy(caller) });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordMcpAudit(env, caller, {
-        action: "incident.severity.set", target_type: "incident",
-        target_id: id, source: "mcp", detail: { severity },
-      });
+      // Audit only a real change, as the web routes do (#475, #485).
+      if (outcome === "changed") {
+        await recordMcpAudit(env, caller, {
+          action: "incident.severity.set", target_type: "incident",
+          target_id: id, source: "mcp", detail: { severity },
+        });
+      }
       // Say which response is now in force, as the channel notice does (#376).
       // Re-read the route: dropping to SEV3 with an Engineering Lead engaged
       // keeps the Full response by moving the route to internal (#366, #380).
@@ -412,10 +415,12 @@ export const MCP_TOOLS: ToolDef[] = [
       const outcome = await setIncidentRegions(env, id, regions, undefined, { agent: callerBy(caller) });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordMcpAudit(env, caller, {
-        action: "incident.regions.set", target_type: "incident",
-        target_id: id, source: "mcp", detail: { regions },
-      });
+      if (outcome === "changed") {
+        await recordMcpAudit(env, caller, {
+          action: "incident.regions.set", target_type: "incident",
+          target_id: id, source: "mcp", detail: { regions },
+        });
+      }
       return { incident_id: id, regions: regionsLabel(regions) };
     },
   },
@@ -437,10 +442,12 @@ export const MCP_TOOLS: ToolDef[] = [
       const outcome = await setIncidentComponents(env, id, components, callerBy(caller));
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordMcpAudit(env, caller, {
-        action: "incident.components.set", target_type: "incident",
-        target_id: id, source: "mcp", detail: { components },
-      });
+      if (outcome === "changed") {
+        await recordMcpAudit(env, caller, {
+          action: "incident.components.set", target_type: "incident",
+          target_id: id, source: "mcp", detail: { components },
+        });
+      }
       return { incident_id: id, components };
     },
   },
