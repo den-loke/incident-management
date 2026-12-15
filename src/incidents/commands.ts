@@ -319,11 +319,13 @@ export async function postIncidentUpdateWithResult(
   // Identified to Monitoring by @x: note", not the bare note, which read as
   // the bot parroting the text back with no sign the status had changed.
   let announce: string | undefined;
+  let prevStatus: IncidentStatus | undefined;
   if (status) {
     const prev = await new D1Db(env.DB)
       .get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [incidentId])
       .catch(() => undefined);
-    announce = statusChangeNotice(prev?.status, status, latest.by, latest.text, soakMs);
+    prevStatus = prev?.status;
+    announce = statusChangeNotice(prevStatus, status, latest.by, latest.text, soakMs);
   }
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, announce, requireOpen: true }));
@@ -347,10 +349,12 @@ export async function postIncidentUpdateWithResult(
       /* non-fatal: without it the incident is simply reminded as usual */
     }
   }
-  if (status && status !== "resolved") {
+  if (status && status !== "resolved" && prevStatus !== status) {
     // A pending resolve request was made against the incident as it was then;
     // a status change since (e.g. back to Investigating) makes it stale, so it
-    // must not be confirmable any more.
+    // must not be confirmable any more. Re-stating the current status with a
+    // note is just an update and keeps the request (#489). If the previous
+    // status couldn't be read, cancel to stay on the safe side.
     try {
       const { cancelResolveRequest } = await import("./jointResolve");
       await cancelResolveRequest(env, incidentId, { status: statusLabel(status) });
