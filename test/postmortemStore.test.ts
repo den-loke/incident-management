@@ -101,6 +101,14 @@ describe("PostmortemStore", () => {
     expect(pm.action_items).toHaveLength(1);
   });
 
+  it("skips follow-ups made only of zero-width characters, and trims invisible padding (#493)", async () => {
+    const pm = await store.saveDraft(
+      "inc_pm",
+      draft({ action_items: ["\u200B", "\u200B\u200D", "\u2060 \uFEFF", "\u200BReal item A\u200B", { description: "Real item B" }] }),
+    );
+    expect(pm.action_items.map((a) => a.description)).toEqual(["Real item A", "Real item B"]);
+  });
+
   it("keeps owner, due date, done state and id when an item is reworded by id (#291)", async () => {
     const first = await store.saveDraft("inc_pm", draft());
     const [a, b] = first.action_items;
