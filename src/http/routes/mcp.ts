@@ -2,6 +2,7 @@
 // MCP: agent tokens (web, session-gated), the MCP-over-HTTP endpoint (bearer
 // token, checked here) and per-user sign-in through Claude (#382).
 import { recordAudit } from "../../audit/log";
+import { visibleText } from "../../incidents/visibleText";
 import { resolveNames } from "../../slack/directory";
 import { dispatchMcp, readMcpBearer, type McpCaller } from "../../mcp/server";
 import { authenticateUserToken, authorizationServerMetadata, emaConfig, handleTokenRequest, protectedResourceMetadata, wwwAuthenticate } from "../../mcp/userAuth";
@@ -23,7 +24,9 @@ export const mcpRoutes: Route[] = [
     }
     if (!(await canManageAgentTokens(env, session.user_id))) return json({ error: "forbidden_not_engineering" }, 403);
     const NAME_RULE = "agent_name must be between 1 and 120 characters";
-    const agentName = (await Body.from(request)).string("agent_name", NAME_RULE, { trim: true }) ?? "";
+    // Agents are named in Slack and the timeline by agent_name alone, so a
+    // name of only zero-width characters is no name at all (#491).
+    const agentName = visibleText((await Body.from(request)).string("agent_name", NAME_RULE, { trim: true }));
     if (!agentName || agentName.length > 120) refuse(NAME_RULE);
     const created = await createAgentToken(env, agentName, session.user_id);
     await recordAudit(env, { actor: `web:${session.user_id}`, action: "mcp_agent_token.create", target_type: "mcp_agent", target_id: created.agent.id, detail: { agent_name: agentName } });
