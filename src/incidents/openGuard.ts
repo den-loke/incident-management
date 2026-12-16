@@ -19,6 +19,15 @@ export function resolvedNotice(incidentId: string): string {
   return `${incidentId} is already resolved, so nothing was changed. If it's broken again, declare a new incident from a channel that isn't an incident channel and mention ${incidentId} in it.`;
 }
 
+/**
+ * What we tell someone whose update was accepted but then not saved because the
+ * incident was resolved before the write ran (#495): the slash command answers
+ * before the write, so a resolve can land in between.
+ */
+export function resolvedBeforeSavedNotice(incidentId: string, what = "update"): string {
+  return `${incidentId} was resolved before your ${what} could be saved, so it wasn't added. If it's broken again, declare a new incident from a channel that isn't an incident channel and mention ${incidentId} in it.`;
+}
+
 /** The same notice as a channel reply addressed to whoever tried the change. */
 export function resolvedReply(incidentId: string, userId?: string): string {
   const notice = resolvedNotice(incidentId);

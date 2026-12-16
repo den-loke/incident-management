@@ -1,4 +1,4 @@
-import { SELF, env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { SELF, env, createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
 import {
@@ -227,6 +227,38 @@ describe("channel-scoped commands", () => {
       expect(res.text).not.toContain("already in");
       expect(res.text).not.toContain("drill page");
     }
+  });
+
+  /** Resolve the incident inside its DO only, as if a resolve landed after the slash check (#495). */
+  async function resolveInDoOnly(incidentId: string) {
+    const stub = (env as any).INCIDENT.get((env as any).INCIDENT.idFromName(incidentId));
+    await runInDurableObject(stub, async (_obj: unknown, state: DurableObjectState) => {
+      await state.storage.put("status", "resolved");
+    });
+  }
+
+  it("update dropped by a resolve landing after the check tells the caller it wasn't saved (#495)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s race");
+    await resolveInDoOnly(incidentId);
+    const before = (await updateBodies(incidentId)).length;
+    await runCommand({ text: "update customer comms sent", user_id: "U_BOB", channel_id: channelId });
+    expect((await updateBodies(incidentId)).length).toBe(before);
+    const notes = fake.ephemeral.filter((e) => e.user === "U_BOB" && e.channel === channelId);
+    expect(notes.some((e) => e.text.includes(`${incidentId} was resolved before your update could be saved`))).toBe(true);
+  });
+
+  it("status change dropped by a resolve landing after the check tells the caller (#495)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s race status");
+    await resolveInDoOnly(incidentId);
+    await runCommand({ text: "status monitoring fix deployed", user_id: "U_BOB", channel_id: channelId });
+    const notes = fake.ephemeral.filter((e) => e.user === "U_BOB" && e.channel === channelId);
+    expect(notes.some((e) => e.text.includes(`${incidentId} was resolved before your status change could be saved`))).toBe(true);
+  });
+
+  it("a saved update sends no 'wasn't saved' follow-up (#495)", async () => {
+    const { channelId } = await declareVia("Checkout 500s saved");
+    await runCommand({ text: "update all good", user_id: "U_BOB", channel_id: channelId });
+    expect(fake.ephemeral.some((e) => e.text.includes("could be saved"))).toBe(false);
   });
 
   it("update stores '&' as typed and still defuses a typed <!channel> (#361)", async () => {

@@ -23,7 +23,7 @@
 // entry points share one modal and one view_submission handler on
 // /slack/interactivity. See docs/ARCHITECTURE.md §4.
 
-import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
+import { isIncidentResolved, resolvedBeforeSavedNotice, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
@@ -286,6 +286,13 @@ async function handleDeclare(
   return ephemeral(`Declaring *${title}*… I'll spin up its channel now.`);
 }
 
+/** Ephemeral follow-up to the caller when an accepted command wasn't saved (#495). Best-effort. */
+async function tellNotSaved(env: Env, payload: SlashPayload, text: string): Promise<void> {
+  await buildSlack(env)
+    .postEphemeral(payload.channel_id, payload.user_id, text)
+    .catch(() => {});
+}
+
 /** `/incident update <text>` — post an update to THIS channel's incident. */
 async function handleUpdate(
   payload: SlashPayload,
@@ -299,7 +306,12 @@ async function handleUpdate(
   if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   ctx.waitUntil(
     (async () => {
-      await postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`);
+      // A resolve can land between the check above and this write; then nothing
+      // is saved, so say so instead of leaving "Update posted" standing (#495).
+      if (!(await postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`))) {
+        await tellNotSaved(env, payload, resolvedBeforeSavedNotice(incidentId));
+        return;
+      }
       await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status: null, via: "slash" });
     })(),
   );
@@ -343,10 +355,14 @@ async function handleStatus(
   const body = (soak ? soak.rest : note) || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
     (async () => {
-      await postIncidentUpdate(env, incidentId, body, status as IncidentStatus, {
+      const saved = await postIncidentUpdate(env, incidentId, body, status as IncidentStatus, {
         by: `<@${payload.user_id}>`,
         soakMs: soak?.durationMs,
       });
+      if (!saved) {
+        await tellNotSaved(env, payload, resolvedBeforeSavedNotice(incidentId, "status change"));
+        return;
+      }
       await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash", ...(soak ? { soak_ms: soak.durationMs } : {}) });
     })(),
   );
