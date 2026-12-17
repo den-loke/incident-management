@@ -53,7 +53,16 @@ export const postmortemRoutes: Route[] = [
     }
     // POST => (re)generate the AI draft from the timeline. The text is
     // rewritten; follow-ups people already have are kept (#429).
+    // Only once resolved, like publish (#502): a draft generated while open
+    // says "no resolution is recorded", and the resolve draft then keeps that
+    // text as if a person wrote it. People can still write a draft by hand (PUT).
     if (request.method === "POST") {
+      const incident = await new D1Db(env.DB).get<{ status: IncidentStatus }>(
+        "SELECT status FROM incidents WHERE id = ?",
+        [incidentId],
+      );
+      if (!incident) return json({ error: "incident_not_found" }, 404);
+      if (incident.status !== "resolved") return json({ error: "not_resolved" }, 409);
       const pm = await generatePostmortemDraft(env, incidentId, { keepItems: true });
       return pm ? json(pm) : json({ error: "incident_not_found" }, 404);
     }

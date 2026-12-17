@@ -371,6 +371,27 @@ describe("post-mortem API", () => {
     expect((await req("POST", "/api/incidents/nope/postmortem/publish", c)).status).toBe(404);
   });
 
+  it("won't generate a draft while the incident is open; a hand-written draft is left alone (#502)", async () => {
+    const c = await cookie();
+    const d = (await (await req("POST", "/api/incidents", c, { name: "Still burning" })).json()) as {
+      incidentId: string;
+    };
+    const open = await req("POST", `/api/incidents/${d.incidentId}/postmortem`, c);
+    expect(open.status).toBe(409);
+    expect(await open.json()).toEqual({ error: "not_resolved" });
+    // Nothing was written: no model text for the resolve draft to keep.
+    expect((await req("GET", `/api/incidents/${d.incidentId}/postmortem`, c)).status).toBe(404);
+
+    await req("PUT", `/api/incidents/${d.incidentId}/postmortem`, c, { summary: "early notes" });
+    expect((await req("POST", `/api/incidents/${d.incidentId}/postmortem`, c)).status).toBe(409);
+    const pm = (await (await req("GET", `/api/incidents/${d.incidentId}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(pm.summary).toBe("early notes");
+
+    const unknown = await req("POST", "/api/incidents/INC-NOPE-1/postmortem", c);
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: "incident_not_found" });
+  });
+
   it("PUT on an unknown incident is a JSON 404, not an HTML 500", async () => {
     const c = await cookie();
     const res = await req("PUT", "/api/incidents/INC-NOPE-1/postmortem", c, { summary: "orphan" });
