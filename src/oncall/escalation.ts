@@ -13,7 +13,7 @@ import { auditSystem, recordAudit } from "../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../status/types";
 import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
-import { alertDescription, getAlert } from "./alerts";
+import { alertDescription, getAlert, incidentPathForAlert } from "./alerts";
 import {
   PROMOTE_CLAIM_TTL_MS,
   claimPromotion,
@@ -207,7 +207,7 @@ export async function promoteAlertToIncident(
       alert.title,
       alertDescription(alert.body),
       (alert.severity as never) ?? undefined,
-      alert.route, // the alert's route becomes the incident's routing path
+      incidentPathForAlert(alert), // the alert's route (and source) picks the incident's path (#498)
       { declaredBy: promotedBy },
     ));
   } catch (e) {
@@ -262,7 +262,7 @@ async function auditPromotedDeclare(
     )
     .catch(() => null);
   const severity = isIncidentSeverity(opened?.severity) ? opened.severity : isIncidentSeverity(alert.severity) ? alert.severity : null;
-  const routing_path = isRoutingPath(opened?.routing_path) ? opened.routing_path : isRoutingPath(alert.route) ? alert.route : null;
+  const routing_path = isRoutingPath(opened?.routing_path) ? opened.routing_path : incidentPathForAlert(alert);
   const web = promotedBy?.startsWith("web:");
   await recordAudit(env, {
     actor: !promotedBy ? "system:promotion" : web ? promotedBy : `slack:${promotedBy}`,
