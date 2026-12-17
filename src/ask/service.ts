@@ -12,6 +12,7 @@
 
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
+import { visibleText } from "../incidents/visibleText";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { MCP_TOOLS } from "../mcp/server";
@@ -160,7 +161,8 @@ export async function askQuestion(
   actor: string,
   opts: { now?: Date } = {},
 ): Promise<AskResult> {
-  const question = rawQuestion.trim();
+  // visibleText, not trim(): a question of only zero-width characters is empty too (#497).
+  const question = visibleText(rawQuestion);
   if (!question) return { ok: false, error: "empty_question", message: "Ask a question first." };
   if (question.length > MAX_QUESTION) {
     return { ok: false, error: "question_too_long", message: `Keep questions under ${MAX_QUESTION} characters.` };
