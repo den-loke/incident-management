@@ -104,6 +104,15 @@ describe("Ask", () => {
     expect(await askQuestion(noKey, "anything", ACTOR)).toMatchObject({ ok: false, error: "not_configured" });
   });
 
+  it("treats a question of only zero-width characters as empty and never calls the model (#497)", async () => {
+    const { model, seen } = scripted([{ content: "should not be asked" }]);
+    __setAskModel(() => model);
+    expect(await askQuestion(env as any, "\u200b \ufeff\u200d", ACTOR, { now: DAY })).toMatchObject({ ok: false, error: "empty_question" });
+    expect(await askQuestion(env as any, "\u2060\u200c\u180e", ACTOR, { now: DAY })).toMatchObject({ ok: false, error: "empty_question" });
+    expect(seen).toHaveLength(0);
+    expect(await aiCallsToday(env as any, DAY)).toBe(0);
+  });
+
   it("the route needs a session", async () => {
     const res = await SELF.fetch("https://example.com/api/ask", {
       method: "POST",
