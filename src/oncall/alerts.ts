@@ -9,6 +9,7 @@
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
+import type { RoutingPath } from "../status/types";
 import { escapeMrkdwn } from "../slack/escape";
 import { insertFiringAlert, recordRefire, resolveOpenAlert } from "./alertStore";
 
@@ -24,6 +25,18 @@ export interface AlertInput {
 
 /** Where an alert routes (mirrors incidents.routing_path). See oncall/routing.ts. */
 export type AlertRoute = "internal" | "external";
+
+/**
+ * The routing path an incident opened from this alert takes (#498). An
+ * external-routed alert is a partner's problem ("Partner outage") unless it is a
+ * customer's Zendesk ticket: that says only that a customer reported something,
+ * so it opens Support-led as Minor ("support") without claiming a cause.
+ * SEV1/SEV2 still get a Full response either way (responseFor).
+ */
+export function incidentPathForAlert(alert: { route: string; source?: string | null }): RoutingPath {
+  if (alert.route !== "external") return "internal";
+  return alert.source === "zendesk" ? "support" : "external";
+}
 
 export interface AlertRow {
   id: string;

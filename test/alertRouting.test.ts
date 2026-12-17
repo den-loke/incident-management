@@ -136,4 +136,23 @@ describe("alert routing — behavior", () => {
     // rename so scoped cleanup (RT_% ... but title is the alert's) catches it:
     await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted' WHERE id = ?").bind(res!.incidentId).run();
   });
+
+  it("promoting a customer's Zendesk ticket opens it Support-led as Minor, not Partner outage (#498)", async () => {
+    const out = await ingestAlert(env as any, { title: "RT_zendesk", dedup_key: KEY, route: "external", source: "zendesk", severity: "sev3" });
+    if (out.result !== "created") throw new Error("expected created");
+    await routeNewAlert(env as any, out.alert);
+    const notice = fake.postedBlocks.find((b) => b.channel === FALLBACK);
+    const text = JSON.stringify(notice?.blocks);
+    expect(notice?.text).toContain("Customer ticket");
+    expect(text).toContain("Customer ticket");
+    expect(text).not.toContain("Partner outage");
+    expect(text).not.toContain("Upstream/partner");
+    expect(text).toContain("Support-led · Minor");
+    const res = await promoteAlertToIncident(env as any, out.alert.id);
+    expect(res).not.toBeNull();
+    const inc = await env.DB.prepare("SELECT routing_path FROM incidents WHERE id = ?")
+      .bind(res!.incidentId).first<{ routing_path: string }>();
+    expect(inc?.routing_path).toBe("support");
+    await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted_zd' WHERE id = ?").bind(res!.incidentId).run();
+  });
 });

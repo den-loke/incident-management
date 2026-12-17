@@ -78,6 +78,9 @@ describe("rolesFor across path × severity (#366)", () => {
     expect(partnerOpensAs("sev1")).toContain("Full response · Partner outage");
     expect(partnerOpensAs("sev3")).toBe("Create incident opens it as Support-led · Partner outage, nobody paged.");
     expect(partnerOpensAs(null)).toContain("Support-led");
+    // A customer's Zendesk ticket opens on the support path (#498).
+    expect(partnerOpensAs("sev3", "support")).toBe("Create incident opens it as Support-led · Minor, nobody paged.");
+    expect(partnerOpensAs("sev2", "support")).toContain("Full response · Minor");
   });
 });
 
@@ -144,5 +147,15 @@ describe("Full response at SEV1/SEV2 (#366)", () => {
     const idle = await declare("sev2", "external");
     await setSeverity(env as any, idle, "sev3");
     expect(await routeOf(idle)).toBe("external");
+  });
+});
+
+describe("incidentPathForAlert (#498)", () => {
+  it("keeps internal and partner routes, sends customer tickets to the support path", async () => {
+    const { incidentPathForAlert } = await import("../src/oncall/alerts");
+    expect(incidentPathForAlert({ route: "internal", source: "zendesk" })).toBe("internal");
+    expect(incidentPathForAlert({ route: "external", source: "partner" })).toBe("external");
+    expect(incidentPathForAlert({ route: "external", source: "http" })).toBe("external");
+    expect(incidentPathForAlert({ route: "external", source: "zendesk" })).toBe("support");
   });
 });
