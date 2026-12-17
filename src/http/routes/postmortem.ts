@@ -63,23 +63,39 @@ export const postmortemRoutes: Route[] = [
       // Read and check the body first: a wrong-typed field used to save as ""
       // (wiping it), a non-list action_items deleted every item, and a
       // malformed item was skipped (deleting that item). All are refused now.
-      const text = (field: string) => b.string(field, `invalid_${field}`, { max: PM_FIELD_MAX, longCode: "too_long" }) ?? "";
-      const draft = {
+      // Absent or null means "not sent" (as everywhere in validate.ts): that
+      // field keeps its stored value, and a missing action_items keeps every
+      // follow-up with its owner, due date, done tick and Jira key. Only an
+      // explicit "" clears a field and an explicit [] clears the list (#501).
+      const text = (field: string) => b.string(field, `invalid_${field}`, { max: PM_FIELD_MAX, longCode: "too_long" });
+      const sent = {
         summary: text("summary"),
         impact: text("impact"),
         root_cause: text("root_cause"),
         contributing_factors: text("contributing_factors"),
         // Strings, or {id, description} so a reworded item keeps its owner/due (#291).
-        action_items: (b.list("action_items", isPmItem, "invalid_action_items") ?? []).map((x) => pmItem(x)!),
+        action_items: b.list("action_items", isPmItem, "invalid_action_items")?.map((x) => pmItem(x)!),
       };
-      if (draft.action_items.length > PM_ITEMS_MAX || draft.action_items.some((x) => x.description.length > PM_ITEM_MAX)) {
+      if (
+        sent.action_items &&
+        (sent.action_items.length > PM_ITEMS_MAX || sent.action_items.some((x) => x.description.length > PM_ITEM_MAX))
+      ) {
         refuse("too_long");
       }
       // Unknown incident: 404, not an FK failure that surfaces as an HTML 500.
       const known = await new D1Db(env.DB).get("SELECT id FROM incidents WHERE id = ?", [incidentId]);
       if (!known) return json({ error: "not_found" }, 404);
       // A published post-mortem is final; saving silently did nothing before.
-      if ((await store.get(incidentId))?.status === "published") return json({ error: "already_published" }, 409);
+      const existing = await store.get(incidentId);
+      if (existing?.status === "published") return json({ error: "already_published" }, 409);
+      const draft = {
+        summary: sent.summary ?? existing?.summary ?? "",
+        impact: sent.impact ?? existing?.impact ?? "",
+        root_cause: sent.root_cause ?? existing?.root_cause ?? "",
+        contributing_factors: sent.contributing_factors ?? existing?.contributing_factors ?? "",
+        // Re-sent by id, so each one pairs with its own row and keeps its state.
+        action_items: sent.action_items ?? (existing?.action_items ?? []).map((a) => ({ id: a.id, description: a.description })),
+      };
       const pm = await store.saveDraft(incidentId, draft);
       await recordAudit(env, { actor: `web:${session.user_id}`, action: "postmortem.save", target_type: "incident", target_id: incidentId });
       return json(pm);

@@ -415,6 +415,36 @@ describe("post-mortem API", () => {
     expect(after.action_items[0].owner).toBe("Sam");
   });
 
+  it("a PUT that leaves out or nulls a field keeps it, and its follow-ups (#501)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, {
+      summary: "S", impact: "I", root_cause: "R", contributing_factors: "C",
+      action_items: ["Owned work", "Other work"],
+    });
+    const before = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    const item = before.action_items.find((a) => a.description === "Owned work")!;
+    await req("POST", `/api/postmortem-action-items/${item.id}`, c, { owner: "Sam", due_at: "2026-12-31T00:00:00Z" });
+    await req("POST", `/api/postmortem-action-items/${item.id}`, c, { done: true });
+
+    for (const body of [{ summary: "S (edited)" }, { summary: "S (edited)", impact: null, action_items: null }, {}]) {
+      const res = await req("PUT", `/api/incidents/${id}/postmortem`, c, body);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      const pm = (await res.json()) as PostmortemWithItems;
+      expect(pm).toMatchObject({ summary: "S (edited)", impact: "I", root_cause: "R", contributing_factors: "C" });
+      expect(pm.action_items.map((a) => a.description).sort()).toEqual(["Other work", "Owned work"]);
+      expect(pm.action_items.find((a) => a.id === item.id)).toMatchObject({ owner: "Sam", done: true });
+      expect(pm.action_items.find((a) => a.id === item.id)?.due_at).toBe("2026-12-31T00:00:00.000Z");
+    }
+
+    // Only an explicit "" clears a field, and an explicit [] clears the list.
+    const cleared = (await (
+      await req("PUT", `/api/incidents/${id}/postmortem`, c, { impact: "", action_items: [] })
+    ).json()) as PostmortemWithItems;
+    expect(cleared).toMatchObject({ summary: "S (edited)", impact: "", root_cause: "R" });
+    expect(cleared.action_items).toEqual([]);
+  });
+
   it("a broken action-item POST does not reopen a done item (#428)", async () => {
     const c = await cookie();
     const id = await declareAndResolve(c);
