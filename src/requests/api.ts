@@ -11,7 +11,7 @@
 // deletes their own request while it's still open. Engineering changes status
 // and can edit or delete anything (moderation).
 
-import { Body } from "../http/validate";
+import { Body, pathParam } from "../http/validate";
 import type { Env } from "../env";
 import { getSession } from "../auth/oidc";
 import { recordAudit } from "../audit/log";
@@ -94,7 +94,7 @@ export async function handleFeatureRequestRoute(
 
   const m = url.pathname.match(/^\/api\/feature-requests\/([^/]+)(\/vote)?$/);
   if (!m) return json({ error: "not_found" }, 404);
-  const id = decodeURIComponent(m[1]);
+  const id = pathParam(m[1]);
 
   if (m[2]) {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);

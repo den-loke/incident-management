@@ -7,7 +7,7 @@ import { PostmortemStore } from "../../postmortem/store";
 import { generatePostmortemDraft } from "../../postmortem/service";
 import { buildPostIncidentFlow } from "../../postmortem/postIncidentFlow";
 import { buildIssueTracker } from "../../clients/jira";
-import { Body, refuse } from "../validate";
+import { Body, refuse, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, type Route } from "../router";
 
@@ -32,7 +32,7 @@ export const postmortemRoutes: Route[] = [
   // incident (derived from incident status + post-mortem + action items).
   // GET /api/incidents/:id/post-incident-flow ---
   authed("GET", /^\/api\/incidents\/([^/]+)\/post-incident-flow$/, async ({ env, params }) => {
-    const incidentId = decodeURIComponent(params[1]);
+    const incidentId = pathParam(params[1]);
     const db = new D1Db(env.DB);
     const incident = await db.get<{ status: IncidentStatus }>(
       "SELECT status FROM incidents WHERE id = ?",
@@ -44,7 +44,7 @@ export const postmortemRoutes: Route[] = [
 
   // Any method needs a session here (as before); GET, POST and PUT are served.
   authed("*", /^\/api\/incidents\/([^/]+)\/postmortem$/, async ({ request, env, session, params }) => {
-    const incidentId = decodeURIComponent(params[1]);
+    const incidentId = pathParam(params[1]);
     const store = new PostmortemStore(new D1Db(env.DB));
 
     if (request.method === "GET") {
@@ -113,7 +113,7 @@ export const postmortemRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/postmortem\/publish$/, async ({ env, ctx, session, params }) => {
-    const incidentId = decodeURIComponent(params[1]);
+    const incidentId = pathParam(params[1]);
     const db = new D1Db(env.DB);
     const row = await db.get<{ status: string; pm_status: string | null }>(
       `SELECT i.status AS status,
@@ -163,7 +163,7 @@ export const postmortemRoutes: Route[] = [
     // key the legacy bare-POST path then REOPENED the item.
     const doneSent = body.boolean("done", "bad_done");
     const store = new PostmortemStore(new D1Db(env.DB));
-    const itemId = decodeURIComponent(params[1]);
+    const itemId = pathParam(params[1]);
     // Owner and due date (#275): only the keys sent change; null clears.
     const patch: { owner?: string | null; owner_slack_id?: string | null; due_at?: string | null } = {};
     if ("owner_slack_id" in b) {

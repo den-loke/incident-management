@@ -36,6 +36,20 @@ export function refuse(error: string, extra: Record<string, unknown> = {}, statu
   throw new BadRequest(json({ error, ...extra }, status));
 }
 
+/**
+ * URI-decode one raw path segment (a route's regex capture). A malformed
+ * percent-escape (a bare `%`, `%zz`) would make decodeURIComponent throw a
+ * URIError, which the Worker turned into an HTML 500 (#507); answer a JSON 400
+ * `bad_path` instead.
+ */
+export function pathParam(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    refuse("bad_path", { message: "The path has a malformed percent-escape" });
+  }
+}
+
 interface StringOpts {
   /** Return the value trimmed (the length limit is always measured trimmed). */
   trim?: boolean;
