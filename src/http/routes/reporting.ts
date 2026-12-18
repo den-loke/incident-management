@@ -14,7 +14,7 @@ import { D1Db } from "../../status/d1";
 import { buildReport, normalizePeriod, periodWindow, reportToCsv } from "../../reporting/service";
 import { buildInsights } from "../../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../../reporting/followups";
-import { Body } from "../validate";
+import { Body, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, open, type Route } from "../router";
 
@@ -121,7 +121,7 @@ export const reportingRoutes: Route[] = [
   }),
   authed("PATCH", /^\/api\/lists\/(regions|components)\/([^/]+)$/, async ({ request, env, session, params }) => {
     const kind = params[1] as PickListKind;
-    const id = decodeURIComponent(params[2]);
+    const id = pathParam(params[2]);
     const b = await Body.from(request);
     const archived = b.boolean("archived", "invalid_archived");
     if (!b.has("label") && archived === undefined) return json({ error: "nothing_to_change" }, 400);

@@ -5,7 +5,7 @@ import { D1Db } from "../../status/d1";
 import { InternalStatusSink } from "../../status/internalSink";
 import { isRegionId, parseRegions } from "../../incidents/regions";
 import { scheduleMaintenance, listMaintenance, cancelMaintenance } from "../../maintenance/service";
-import { Body, isString, refuse } from "../validate";
+import { Body, isString, refuse, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, type Route } from "../router";
 
@@ -67,7 +67,7 @@ export const maintenanceRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/maintenance\/([^/]+)\/cancel$/, async ({ env, session, params }) => {
-    const windowId = decodeURIComponent(params[1]);
+    const windowId = pathParam(params[1]);
     const ok = await cancelMaintenance(env, windowId);
     if (!ok) return json({ error: "not_found" }, 404);
     await recordAudit(env, { actor: `web:${session.user_id}`, action: "maintenance.cancel", target_type: "maintenance", target_id: windowId });

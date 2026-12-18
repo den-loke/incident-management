@@ -5,7 +5,7 @@ import { D1Db } from "../../status/d1";
 import { resolveTeams, setTeamMember, isTeamKey } from "../../teams/service";
 import { StakeholderStore } from "../../stakeholders/store";
 import { resolveNames } from "../../slack/directory";
-import { Body, refuse } from "../validate";
+import { Body, refuse, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, type Route } from "../router";
 
@@ -38,12 +38,12 @@ export const teamRoutes: Route[] = [
   // POST /api/drill-teams/:key/members {user_id, phone?} · DELETE /api/drill-teams/:key/members/:user_id
   authed(["POST", "DELETE"], /^\/api\/drill-teams\/([^/]+)\/members(?:\/([^/]+))?$/, async ({ request, env, session, params }) => {
     const { isDrillTeamKey, isPhone, addDrillTeamMember, removeDrillTeamMember } = await import("../../teams/drill");
-    const key = decodeURIComponent(params[1]);
+    const key = pathParam(params[1]);
     if (!isDrillTeamKey(key)) return json({ error: "unknown_team" }, 404);
     const b = request.method === "POST" ? await Body.from(request) : null;
     const userId = b
       ? (b.string("user_id", "user_id_invalid", { trim: true }) ?? "")
-      : params[2] ? decodeURIComponent(params[2]) : "";
+      : params[2] ? pathParam(params[2]) : "";
     if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
     let changed: boolean;
     if (request.method === "POST") {
@@ -75,12 +75,12 @@ export const teamRoutes: Route[] = [
   // POST /api/teams/:key/members {user_id} · DELETE /api/teams/:key/members/:user_id
   // Refused with 409 while the team is managed by a readable Slack group. ---
   authed(["POST", "DELETE"], /^\/api\/teams\/([^/]+)\/members(?:\/([^/]+))?$/, async ({ request, env, session, params }) => {
-    const key = decodeURIComponent(params[1]);
+    const key = pathParam(params[1]);
     if (!isTeamKey(key)) return json({ error: "unknown_team" }, 404);
     const userId =
       request.method === "POST"
         ? ((await Body.from(request)).string("user_id", "user_id_invalid", { trim: true }) ?? "")
-        : params[2] ? decodeURIComponent(params[2]) : "";
+        : params[2] ? pathParam(params[2]) : "";
     if (!/^[UW][A-Z0-9]{6,}$/.test(userId)) return json({ error: "user_id_invalid" }, 400);
     const member = request.method === "POST";
     const outcome = await setTeamMember(env, key, userId, member);

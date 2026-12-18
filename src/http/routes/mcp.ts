@@ -7,7 +7,7 @@ import { resolveNames } from "../../slack/directory";
 import { dispatchMcp, readMcpBearer, type McpCaller } from "../../mcp/server";
 import { authenticateUserToken, authorizationServerMetadata, emaConfig, handleTokenRequest, protectedResourceMetadata, wwwAuthenticate } from "../../mcp/userAuth";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "../../mcp/agentTokens";
-import { Body, refuse } from "../validate";
+import { Body, refuse, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, open, type Route } from "../router";
 
@@ -34,7 +34,7 @@ export const mcpRoutes: Route[] = [
   }),
   authed("DELETE", /^\/api\/mcp-agents\/([^/]+)$/, async ({ env, session, params }) => {
     if (!(await canManageAgentTokens(env, session.user_id))) return json({ error: "forbidden_not_engineering" }, 403);
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     if (!await revokeAgentToken(env, id)) return json({ error: "not_found" }, 404);
     await recordAudit(env, { actor: `web:${session.user_id}`, action: "mcp_agent_token.revoke", target_type: "mcp_agent", target_id: id });
     return json({ ok: true });

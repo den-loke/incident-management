@@ -9,7 +9,7 @@ import { cancelOverride, setOverride } from "../../oncall/rotation";
 import { addResponder, updateResponder, removeResponder, reorderResponders, syncRosterFromEngineering } from "../../oncall/roster";
 import { buildOncallSection } from "../../oncall/webApi";
 import { resolveNames } from "../../slack/directory";
-import { Body, isString, refuse } from "../validate";
+import { Body, isString, refuse, pathParam } from "../validate";
 import { collectUserIds, json, PHONE_MAX, WEB_NAME_MAX } from "../respond";
 import { authed, type Route } from "../router";
 
@@ -25,7 +25,7 @@ export const oncallRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/oncall\/alerts\/([^/]+)\/ack$/, async ({ env, session, params }) => {
-    const alertId = decodeURIComponent(params[1]);
+    const alertId = pathParam(params[1]);
     // Unknown alert: 404, like /promote, rather than a 200 "ignored" (#469).
     if (!(await getAlert(env, alertId))) return json({ error: "not_found" }, 404);
     const out = await ackAlert(env, alertId, `web:${session.user_id}`);
@@ -36,7 +36,7 @@ export const oncallRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/oncall\/alerts\/([^/]+)\/promote$/, async ({ env, session, params }) => {
-    const alertId = decodeURIComponent(params[1]);
+    const alertId = pathParam(params[1]);
     if (isRecoveredUnpromoted(await getAlert(env, alertId))) {
       return json({ error: "alert_recovered", message: "This alert already recovered. Declare an incident if it's still a problem." }, 409);
     }
@@ -58,7 +58,7 @@ export const oncallRoutes: Route[] = [
 
   // Attach an open alert to an incident that is already open (#227).
   authed("POST", /^\/api\/oncall\/alerts\/([^/]+)\/attach$/, async ({ request, env, session, params }) => {
-    const alertId = decodeURIComponent(params[1]);
+    const alertId = pathParam(params[1]);
     const incidentId = (await Body.from(request)).string("incident_id", "incident_id_required", { trim: true, max: 64, longCode: "incident_id_required" });
     if (!incidentId) refuse("incident_id_required");
     const { attachAlertToIncident, attachRefusalText } = await import("../../oncall/attach");
@@ -129,7 +129,7 @@ export const oncallRoutes: Route[] = [
 
   // Any method needs a session here (as before); only PATCH and DELETE are served.
   authed("*", /^\/api\/oncall\/responders\/([^/]+)$/, async ({ request, env, session, params }) => {
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     if (request.method === "PATCH") {
       // Only the keys sent change; null clears the phone. A wrong type is refused, not ignored.
       const b = await Body.from(request);
@@ -199,7 +199,7 @@ export const oncallRoutes: Route[] = [
   // End an override early (#477). The row is kept (ends now, or at its start if
   // it hasn't begun) so the audit trail and history still show it.
   authed("POST", /^\/api\/oncall\/overrides\/([^/]+)\/cancel$/, async ({ env, session, params }) => {
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     const out = await cancelOverride(env, id);
     if (out.result === "not_found") return json({ error: "not_found" }, 404);
     if (out.result === "already_ended") return json({ error: "already_ended" }, 409);

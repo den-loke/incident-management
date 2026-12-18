@@ -14,7 +14,7 @@ import { createJiraForIncident, linkExistingJira } from "../../incidents/externa
 import { recordAudit } from "../../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../../status/types";
 import { resolveNames } from "../../slack/directory";
-import { Body, refuse } from "../validate";
+import { Body, refuse, pathParam } from "../validate";
 import {
   collectUserIds,
   componentsOf,
@@ -39,7 +39,7 @@ export const incidentRoutes: Route[] = [
   // --- One incident by id, for detail pages of incidents older than the
   // status payload's recent window (#154). ---
   authed("GET", /^\/api\/incidents\/([^/]+)$/, async ({ env, params }) => {
-    const incident = await loadIncidentView(env, decodeURIComponent(params[1]));
+    const incident = await loadIncidentView(env, pathParam(params[1]));
     if (!incident) return json({ error: "not_found" }, 404);
     const user_names = await resolveNames(env, collectUserIds(incident));
     return json({ incident, user_names });
@@ -97,7 +97,7 @@ export const incidentRoutes: Route[] = [
   // POST /api/incidents/:id/drill/page — page the drill on-call for a drill (#317).
   authed("POST", /^\/api\/incidents\/([^/]+)\/drill\/page$/, async ({ env, session, params }) => {
     const { pageDrillOnCall, drillPageText } = await import("../../incidents/drillPage");
-    const outcome = await pageDrillOnCall(env, decodeURIComponent(params[1]), `web:${session.user_id}`);
+    const outcome = await pageDrillOnCall(env, pathParam(params[1]), `web:${session.user_id}`);
     if (outcome.result === "paged") return json({ ok: true, alert_id: outcome.alertId, target: outcome.target }, 201);
     if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
     return json({ error: outcome.result, message: drillPageText(outcome).replace(/^:test_tube: /, "") }, 409);
@@ -107,7 +107,7 @@ export const incidentRoutes: Route[] = [
   authed("PUT", /^\/api\/incidents\/([^/]+)\/regions$/, async ({ request, env, session, params }) => {
     const listed = (await Body.from(request)).list("regions", isRegionId, "invalid_regions");
     if (!listed) refuse("invalid_regions");
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     const regions = parseRegions(listed);
     // Open incidents only, like severity, route and components (#312); the setter refuses a resolved one.
     const outcome = await setIncidentRegions(env, id, regions, session.user_id);
@@ -129,7 +129,7 @@ export const incidentRoutes: Route[] = [
   // PUT /api/incidents/:id/components {components: ["cmp_…"]} — [] = none marked (#231). Open incidents only.
   authed("PUT", /^\/api\/incidents\/([^/]+)\/components$/, async ({ request, env, session, params }) => {
     const components = await componentsOf(env, await Body.from(request));
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     const outcome = await setIncidentComponents(env, id, components);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
@@ -150,7 +150,7 @@ export const incidentRoutes: Route[] = [
   // same as the Slack claim buttons.
   authed("POST", /^\/api\/incidents\/([^/]+)\/roles$/, async ({ request, env, session, params }) => {
     const role = (await Body.from(request)).oneOf("role", isClaimableRole, "invalid_role") ?? refuse("invalid_role");
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     const chan = await env.DB.prepare("SELECT channel FROM incident_channels WHERE incident_id = ?").bind(id).first<{ channel: string }>();
     const exists = await env.DB.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").bind(id).first();
     if (!exists) return json({ error: "not_found" }, 404);
@@ -175,7 +175,7 @@ export const incidentRoutes: Route[] = [
   // PUT /api/incidents/:id/routing {routing_path} — switch route (#202).
   authed("PUT", /^\/api\/incidents\/([^/]+)\/routing$/, async ({ request, env, session, params }) => {
     const routingPath = (await Body.from(request)).oneOf("routing_path", isRoutingPath, "invalid_routing_path") ?? refuse("invalid_routing_path");
-    const id = decodeURIComponent(params[1]);
+    const id = pathParam(params[1]);
     const { setRoutingPath } = await import("../../incidents/routing");
     const outcome = await setRoutingPath(env, id, routingPath, `web:${session.user_id}`);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
@@ -198,14 +198,14 @@ export const incidentRoutes: Route[] = [
 
   authed("PUT", /^\/api\/incidents\/([^/]+)\/severity$/, async ({ request, env, session, params }) => {
     const severity = (await Body.from(request)).oneOf("severity", isIncidentSeverity, "invalid_severity") ?? refuse("invalid_severity");
-    const outcome = await setSeverity(env, decodeURIComponent(params[1]), severity, session.user_id);
+    const outcome = await setSeverity(env, pathParam(params[1]), severity, session.user_id);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
     if (outcome === "changed") {
       await recordAudit(env, {
         actor: `web:${session.user_id}`,
         action: "incident.severity.set",
         target_type: "incident",
-        target_id: decodeURIComponent(params[1]),
+        target_id: pathParam(params[1]),
         detail: { severity },
       });
     }
@@ -223,15 +223,15 @@ export const incidentRoutes: Route[] = [
     if (status === "resolved") {
       return json({ error: "use_resolve_request", message: "Request resolve instead; a different person confirms it." }, 400);
     }
-    if (!(await incidentExists(env, decodeURIComponent(params[1])))) {
+    if (!(await incidentExists(env, pathParam(params[1])))) {
       return json({ error: "not_found" }, 404);
     }
     // Name the signed-in person, exactly as the Slack paths do (#311):
     // "<@U>: text" for a plain update, "... by <@U>: text" for a status change.
     const by = `<@${session.user_id}>`;
     const result = status
-      ? await postIncidentUpdateWithResult(env, decodeURIComponent(params[1]), text, status, { by })
-      : await postIncidentUpdateWithResult(env, decodeURIComponent(params[1]), `${by}: ${text}`);
+      ? await postIncidentUpdateWithResult(env, pathParam(params[1]), text, status, { by })
+      : await postIncidentUpdateWithResult(env, pathParam(params[1]), `${by}: ${text}`);
     if (!result.ok) {
       return json({ error: "resolved" }, 409);
     }
@@ -239,7 +239,7 @@ export const incidentRoutes: Route[] = [
       actor: `web:${session.user_id}`,
       action: "incident.update.post",
       target_type: "incident",
-      target_id: decodeURIComponent(params[1]),
+      target_id: pathParam(params[1]),
       detail: { status: status ?? null },
     });
     if (result.slackError) {
@@ -257,7 +257,7 @@ export const incidentRoutes: Route[] = [
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/resolve$/, async ({ request, env, session, params }) => {
     const note = (await Body.from(request)).string("body", "invalid_body", { max: WEB_TEXT_MAX });
-    const incidentId = decodeURIComponent(params[1]);
+    const incidentId = pathParam(params[1]);
     if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
     // Joint sign-off: this REQUESTS resolution; a different person confirms.
     const channel = await incidentChannel(env, incidentId);
@@ -281,7 +281,7 @@ export const incidentRoutes: Route[] = [
   authed("POST", /^\/api\/incidents\/([^/]+)\/resolve\/confirm$/, async ({ env, session, params }) => {
     const outcome = await confirmResolve(
       env,
-      decodeURIComponent(params[1]),
+      pathParam(params[1]),
       `web:${session.user_id}`,
     );
     if (!outcome.ok) {
@@ -292,14 +292,14 @@ export const incidentRoutes: Route[] = [
       actor: `web:${session.user_id}`,
       action: "incident.resolve.confirm",
       target_type: "incident",
-      target_id: decodeURIComponent(params[1]),
+      target_id: pathParam(params[1]),
     });
     return json({ ok: true });
   }),
 
   // --- Jira: create-from-incident + link-existing. ---
   authed("POST", /^\/api\/incidents\/([^/]+)\/jira$/, async ({ env, session, params }) => {
-    const incidentId = decodeURIComponent(params[1]);
+    const incidentId = pathParam(params[1]);
     const outcome = await createJiraForIncident(env, incidentId, `web:${session.user_id}`);
     if (outcome.result === "not_found") return json({ error: "not_found" }, 404);
     if (outcome.result === "unconfigured") return json({ error: "jira_unconfigured" }, 409);
@@ -315,7 +315,7 @@ export const incidentRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/jira\/link$/, async ({ request, env, session, params }) => {
-    const incidentId = decodeURIComponent(params[1]);
+    const incidentId = pathParam(params[1]);
     const key = (await Body.from(request)).string("key", "invalid_key") ?? "";
     const outcome = await linkExistingJira(env, incidentId, key, `web:${session.user_id}`);
     if (outcome.result === "not_found") return json({ error: "not_found" }, 404);

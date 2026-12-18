@@ -30,6 +30,7 @@ import { visibleText } from "../incidents/visibleText";
 import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
 import { setClientOverride, slackClientFor } from "../clients/deps";
+import { pathParam } from "../http/validate";
 
 /** The fixed, documented persona set. Derived from who acts in an incident. */
 export const PRACTICE_PERSONAS = [
@@ -258,7 +259,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
 
   const m = url.pathname.slice(PREFIX.length).match(/^\/([^/]+)(\/updates|\/messages|\/resolve|\/resolve\/confirm)?$/);
   if (!m) return json({ error: "not_found" }, 404);
-  const incidentId = decodeURIComponent(m[1]);
+  const incidentId = pathParam(m[1]);
   const action = m[2] ?? "";
 
   // GET /api/practice/incidents/:id — inspect (no persona needed).
