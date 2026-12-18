@@ -253,7 +253,7 @@ export const MCP_TOOLS: ToolDef[] = [
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
       if (isBareDrillTag(name)) throw new Error("name must say what is wrong, not only a drill tag like [E2E]");
       if (args.body !== undefined && args.body !== null && typeof args.body !== "string") throw new Error("body must be a string");
-      const body = typeof args.body === "string" ? args.body.trim() : undefined;
+      const body = typeof args.body === "string" ? visibleText(args.body) : undefined;
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");
       const severity = severityArg(args.severity);
       const routingPath = routingPathArg(args.routing_path);

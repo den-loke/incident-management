@@ -96,6 +96,9 @@ export async function declareIncident(
 ): Promise<DeclareResult> {
   // Zero-width characters at the ends are not part of the title (#486).
   name = visibleText(name);
+  // A body with nothing visible is no body: no ":rotating_light:" post and no
+  // invisible first timeline update, whichever door declared (#505).
+  body = visibleText(body) || undefined;
   if (origin.drill) name = drillName(name);
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.
