@@ -13,6 +13,7 @@ import { D1Db } from "../status/d1";
 import type { Responder } from "./rotation";
 import { generateShifts, nextResponder } from "./rotation";
 import { resolveNames } from "../slack/directory";
+import { visibleText } from "../incidents/visibleText";
 
 export interface ResponderInput {
   id: string; // Slack user id (U…)
@@ -48,7 +49,7 @@ async function regenerateFutureShifts(env: Env): Promise<void> {
 export async function addResponder(env: Env, input: ResponderInput): Promise<Responder> {
   if (!isUserId(input.id)) throw new Error("invalid_user_id");
   const db = new D1Db(env.DB);
-  let name = input.name?.trim();
+  let name = visibleText(input.name);
   if (!name) {
     const names = await resolveNames(env, [input.id]);
     name = names[input.id] ?? input.id;
@@ -74,7 +75,7 @@ export async function updateResponder(
   const db = new D1Db(env.DB);
   const existing = await db.get<Responder>("SELECT id, name, phone, active, sort_order FROM oncall_responders WHERE id = ?", [id]);
   if (!existing) return null;
-  const name = patch.name?.trim() || existing.name;
+  const name = visibleText(patch.name) || existing.name;
   const phone = patch.phone === undefined ? existing.phone : patch.phone;
   const active = patch.active === undefined ? existing.active : patch.active ? 1 : 0;
   // Deactivating someone takes them off call now, not at the next changeover:

@@ -104,6 +104,13 @@ describe("editable regions and components (#465)", () => {
     expect((await call("POST", "/api/lists/regions", c, { label: "new zealand" })).status).toBe(409);
     expect((await call("POST", "/api/lists/regions", c, { label: " " })).status).toBe(400);
     expect((await call("POST", "/api/lists/regions", c, { label: "x".repeat(61) })).status).toBe(400);
+    // Zero-width characters are not a label, and can't dodge the duplicate check (#513).
+    const blank = await call("POST", "/api/lists/regions", c, { label: "\u200B\u200B" });
+    expect(blank.status).toBe(400);
+    expect(await blank.json()).toMatchObject({ error: "label_required" });
+    expect((await call("POST", "/api/lists/regions", c, { label: "\u200BNew Zealand\u2060" })).status).toBe(409);
+    expect((await call("PATCH", "/api/lists/regions/sg", c, { label: "\u200BUK" })).status).toBe(409);
+    expect((await call("PATCH", "/api/lists/regions/sg", c, { label: "\u200B\u200C" })).status).toBe(400);
 
     const renamed = await call("PATCH", "/api/lists/regions/new_zealand", c, { label: "Aotearoa" });
     expect(renamed.status).toBe(200);

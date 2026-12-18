@@ -8,6 +8,7 @@ import { scheduleMaintenance, listMaintenance, cancelMaintenance } from "../../m
 import { Body, isString, refuse, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, type Route } from "../router";
+import { visibleText } from "../../incidents/visibleText";
 
 const MAINT_MAX_MS = 90 * 24 * 60 * 60 * 1000; // longest maintenance window
 const MAINT_BODY_MAX = 5_000;
@@ -18,7 +19,8 @@ export const maintenanceRoutes: Route[] = [
   authed("POST", "/api/maintenance", async ({ request, env, session }) => {
     const b = await Body.from(request);
     const MISSING = "title_starts_ends_required";
-    const title = b.string("title", MISSING, { trim: true }) ?? "";
+    // A title of only zero-width characters is no title (#513).
+    const title = visibleText(b.string("title", MISSING) ?? "");
     const startsAt = b.string("starts_at", MISSING) ?? "";
     const endsAt = b.string("ends_at", MISSING) ?? "";
     if (!title || !startsAt || !endsAt) refuse(MISSING);

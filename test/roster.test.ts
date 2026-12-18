@@ -23,6 +23,16 @@ describe("on-call roster management", () => {
     expect(r.active).toBe(1);
   });
 
+  it("a name of only zero-width characters counts as no name (#513)", async () => {
+    __setDirectoryFetch(async () => ({ UROSTER001: "Ada Lovelace" }));
+    const r = await addResponder(E, { id: "UROSTER001", name: "\u200B\u200B" });
+    expect(r.name).toBe("Ada Lovelace");
+    const u = await updateResponder(E, "UROSTER001", { name: "\u2060 \u200C" });
+    expect(u!.name).toBe("Ada Lovelace");
+    const v = await updateResponder(E, "UROSTER001", { name: "\u200BAda\u200B" });
+    expect(v!.name).toBe("Ada");
+  });
+
   it("rejects a non-user id", async () => {
     await expect(addResponder(E, { id: "not-a-user" })).rejects.toThrow("invalid_user_id");
   });
