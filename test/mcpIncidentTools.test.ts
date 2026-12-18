@@ -140,4 +140,24 @@ describe("per-incident read helpers + MCP tools", () => {
     expect(detail!.components).toEqual(["cmp_office"]);
     expect((detail as any).reminder_count).toBe(3);
   });
+
+  it("the read tools trim incident_id like the write tools do (#508)", async () => {
+    await seedIncident("INC-106");
+    const call = async (name: string, incident_id: string) =>
+      ((await (await rpc({
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { incident_id } },
+      })).json()) as { result: { content: { text: string }[]; isError: boolean } }).result;
+
+    for (const name of ["get_incident", "get_incident_timeline", "get_draft_report_data"]) {
+      for (const padded of [" INC-106 ", "INC-106\n", "\tINC-106"]) {
+        const res = await call(name, padded);
+        expect(res.isError, `${name} ${JSON.stringify(padded)}`).toBe(false);
+      }
+      // Whitespace only is still a missing id, not a lookup of "".
+      const blank = await call(name, "   ");
+      expect(blank.isError).toBe(true);
+      expect(blank.content[0].text).toContain("(none)");
+    }
+    expect(JSON.parse((await call("get_incident", " INC-106 ")).content[0].text).id).toBe("INC-106");
+  });
 });

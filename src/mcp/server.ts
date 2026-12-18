@@ -96,6 +96,15 @@ type AgentSettableStatus = (typeof AGENT_SETTABLE_STATUSES)[number];
 const INCIDENT_ID_SCHEMA = { type: "string", description: "Incident id, e.g. 'INC-42'." };
 
 /**
+ * The `incident_id` argument as every incident tool reads it: trimmed, so an id
+ * copied out of prose with stray spaces or newlines works for reads and writes
+ * alike (#508). Empty when missing or not a string.
+ */
+function incidentIdArg(args: Record<string, unknown>): string {
+  return typeof args.incident_id === "string" ? args.incident_id.trim() : "";
+}
+
+/**
  * Resolve the target of a live-response tool: the incident must exist and still
  * be open. Agents never act on a resolved incident (resolve is human-only).
  */
@@ -105,7 +114,7 @@ async function requireOpenIncident(env: Env, args: Record<string, unknown>): Pro
 
 /** As requireOpenIncident, and also says which status the incident has now. */
 async function openIncident(env: Env, args: Record<string, unknown>): Promise<{ id: string; status: string }> {
-  const id = typeof args.incident_id === "string" ? args.incident_id.trim() : "";
+  const id = incidentIdArg(args);
   if (!id) throw new Error("incident_id is required");
   const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [id]);
   if (!row) throw new Error(`unknown incident: ${id}`);
@@ -513,7 +522,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id"],
     },
     handler: async (env, args) => {
-      const id = typeof args.incident_id === "string" ? args.incident_id : "";
+      const id = incidentIdArg(args);
       const detail = await getIncidentDetail(env, id);
       if (!detail) throw new Error(`unknown incident: ${id || "(none)"}`);
       return agentIncidentView(detail);
@@ -529,7 +538,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id"],
     },
     handler: async (env, args) => {
-      const id = typeof args.incident_id === "string" ? args.incident_id : "";
+      const id = incidentIdArg(args);
       const timeline = await getIncidentTimeline(env, id);
       if (!timeline) throw new Error(`unknown incident: ${id || "(none)"}`);
       return { timeline };
@@ -545,7 +554,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id"],
     },
     handler: async (env, args) => {
-      const id = typeof args.incident_id === "string" ? args.incident_id : "";
+      const id = incidentIdArg(args);
       const data = await getDraftReportData(env, id);
       if (!data) throw new Error(`unknown incident: ${id || "(none)"}`);
       return { ...data, incident: agentIncidentView(data.incident) };
