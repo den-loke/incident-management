@@ -36,6 +36,8 @@ export interface HistoryIncident {
   resolved_at: string | null;
   has_postmortem: boolean;
   open_action_items: number;
+  /** Present only when the caller asked for drills (include_drills, #511). */
+  is_drill?: boolean;
 }
 
 interface FollowUpRow {
@@ -94,18 +96,23 @@ interface HistoryRow {
   resolved_at: string | null;
   has_postmortem: number;
   open_action_items: number;
+  is_drill: number;
 }
 
 /**
  * Browsable incident history, newest first. Each row carries whether it has a
  * post-mortem and how many of its action items are still open. Optional filters:
  * severity, routing_path (both exact-match when provided).
+ *
+ * Drills are left out unless include_drills is set (#511): then they are listed
+ * too, and every row carries is_drill so callers can tell them apart. Reports
+ * and analytics never set it.
  */
 export async function listIncidentHistory(
   db: Db,
-  opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number } = {},
+  opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number; include_drills?: boolean } = {},
 ): Promise<HistoryIncident[]> {
-  const where: string[] = ["i.is_drill = 0"];
+  const where: string[] = opts.include_drills ? [] : ["i.is_drill = 0"];
   const params: unknown[] = [];
   if (opts.severity) {
     where.push("i.severity = ?");
@@ -119,7 +126,7 @@ export async function listIncidentHistory(
   params.push(opts.limit ?? 100);
 
   const rows = await db.all<HistoryRow>(
-    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.created_at, i.resolved_at,
+    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.created_at, i.resolved_at, i.is_drill,
             (SELECT COUNT(*) FROM postmortems pm WHERE pm.incident_id = i.id) AS has_postmortem,
             (SELECT COUNT(*) FROM postmortem_action_items ai
                JOIN postmortems pm2 ON pm2.id = ai.postmortem_id
@@ -141,5 +148,6 @@ export async function listIncidentHistory(
     resolved_at: r.resolved_at,
     has_postmortem: r.has_postmortem > 0,
     open_action_items: r.open_action_items,
+    ...(opts.include_drills ? { is_drill: r.is_drill === 1 } : {}),
   }));
 }

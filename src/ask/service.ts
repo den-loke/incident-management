@@ -134,6 +134,8 @@ const systemPrompt = (now: Date) =>
   "Use the provided tools to look up data; never guess numbers, dates, or incident details. " +
   "If the tools don't hold the answer, say so plainly. Answer in a few short sentences or a short list, " +
   "in plain text (no markdown headings). Refer to incidents by id (e.g. INC-42) so they can be linked. " +
+  "list_incidents leaves drills (practice incidents) out unless you pass include_drills: true. For questions about " +
+  "what is open or running right now, or about drills, pass it, and say which incidents are drills. " +
   `Today is ${now.toISOString().slice(0, 10)}.`;
 
 function incidentIdsIn(value: unknown, out: Set<string>, depth = 0): void {

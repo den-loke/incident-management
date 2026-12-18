@@ -130,6 +130,8 @@ describe("MCP connector (/mcp)", () => {
     expect(await toolError("list_incidents", { routing_path: "everyone" })).toMatch(/routing_path must be one of/);
     expect(await toolError("list_incidents", { limit: "2" })).toBe("error: limit must be a whole number");
     expect(await toolError("list_incidents", { limit: 1.5 })).toBe("error: limit must be a whole number");
+    expect(await toolError("list_incidents", { include_drills: "yes" })).toBe("error: include_drills must be true or false");
+    expect(await toolError("list_incidents", { include_drills: true })).toBeNull();
     expect(await toolError("get_report", { period: "1y" })).toBe("error: period must be one of 7d, 30d, 90d, all");
     expect(await toolError("get_insights", { period: 30 })).toMatch(/period must be one of/);
     expect(await toolError("list_follow_ups", { open_only: "false" })).toBe("error: open_only must be true or false");

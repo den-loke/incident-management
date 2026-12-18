@@ -496,20 +496,25 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), has-postmortem, and open-action count. Optional severity/routing_path filters.",
+      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), has-postmortem, and open-action count. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill.",
     inputSchema: {
       type: "object",
       properties: {
         severity: SEVERITY_FILTER_SCHEMA,
         routing_path: { type: "string", enum: ["internal", "external", "support"] },
         limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: "Max rows (default 100, at most 500)." },
+        include_drills: {
+          type: "boolean",
+          description: "Also list drills (practice incidents), each marked is_drill. Default false. Use it for what is open or running right now.",
+        },
       },
     },
     handler: async (env, args) => {
       const severity = severityArg(args.severity);
       const routing_path = routingPathArg(args.routing_path);
       const limit = limitArg(args.limit);
-      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit }) };
+      const include_drills = booleanArg(args.include_drills, "include_drills") ?? false;
+      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit, include_drills }) };
     },
   },
   {

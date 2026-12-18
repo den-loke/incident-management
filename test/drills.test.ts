@@ -118,6 +118,16 @@ describe("analytics exclude drills", () => {
     const history = await listIncidentHistory(db, { limit: 1000 });
     expect(history.some((h) => h.id === DRILL)).toBe(false);
     expect(history.some((h) => h.id === REAL)).toBe(true);
+    expect(history.every((h) => h.is_drill === undefined)).toBe(true);
+  });
+
+  it("history lists drills, marked, only when include_drills is set (#511)", async () => {
+    await seed(REAL, false);
+    await seed(DRILL, true);
+    const db = new D1Db(env.DB);
+    const history = await listIncidentHistory(db, { limit: 1000, include_drills: true });
+    expect(history.find((h) => h.id === DRILL)?.is_drill).toBe(true);
+    expect(history.find((h) => h.id === REAL)?.is_drill).toBe(false);
   });
 });
 
