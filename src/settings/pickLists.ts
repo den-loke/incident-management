@@ -19,6 +19,7 @@
 
 import type { Env } from "../env";
 import { refreshRegions } from "../incidents/regions";
+import { visibleText } from "../incidents/visibleText";
 
 export type PickListKind = "regions" | "components";
 
@@ -69,7 +70,9 @@ export async function listItems(env: Pick<Env, "DB">, kind: PickListKind): Promi
 /** One line, whitespace collapsed, 1..LABEL_MAX characters; else an error code. */
 export function cleanLabel(v: unknown): string | { error: string } {
   if (typeof v !== "string") return { error: "label_required" };
-  const label = v.replace(/\s+/g, " ").trim();
+  // Zero-width characters don't count as text (#513): a label of only those
+  // is empty, and one at either end can't dodge the duplicate check.
+  const label = visibleText(v.replace(/\s+/g, " "));
   if (!label) return { error: "label_required" };
   if (label.length > LABEL_MAX) return { error: "label_too_long" };
   return label;
