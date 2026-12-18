@@ -217,6 +217,28 @@ describe("incident management API", () => {
     expect(await count()).toBe(before);
   });
 
+  it("treats a declare body of only zero-width characters as omitted (#505)", async () => {
+    const cookie = await authedCookie();
+    const updates = async (id: string) =>
+      (await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ?")
+        .bind(id)
+        .all<{ body: string }>()).results.map((r) => r.body);
+    const plain = (await (await post("/api/incidents", cookie, { name: "No body" })).json()) as { incidentId: string };
+    const blank = (await (
+      await post("/api/incidents", cookie, { name: "Invisible body", body: "\u200B\u2060" })
+    ).json()) as { incidentId: string };
+    const blankUpdates = await updates(blank.incidentId);
+    expect(blankUpdates).toHaveLength((await updates(plain.incidentId)).length);
+    expect(blankUpdates.some((b) => b.includes("\u200B") || b.includes("\u2060"))).toBe(false);
+
+    const real = (await (
+      await post("/api/incidents", cookie, { name: "Padded body", body: "\u200B Checkout down \u2060" })
+    ).json()) as { incidentId: string };
+    const realUpdates = await updates(real.incidentId);
+    expect(realUpdates.some((b) => b.includes("Checkout down"))).toBe(true);
+    expect(realUpdates.some((b) => b.includes("\u200B") || b.includes("\u2060"))).toBe(false);
+  });
+
   it("requests resolve via API, then a different person confirms to resolve", async () => {
     const cookie = await authedCookie();
     const declared = (await (
