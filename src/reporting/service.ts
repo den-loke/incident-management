@@ -3,6 +3,7 @@
 // data we already record (incidents, incident_updates, components, action items).
 // See ROADMAP.md. Pure over the Db port so it is unit-testable.
 
+import { acknowledgeSeconds } from "./acknowledge";
 import type { Db } from "../status/sink";
 
 export interface Report {
@@ -76,26 +77,12 @@ export async function buildReport(
     .map((r) => secondsBetween(r.created_at, r.resolved_at as string))
     .filter((s) => s >= 0);
 
-  // MTTA: created -> identified_at (real time-to-acknowledge, since migration
-  // 0015). For older rows with no identified_at, fall back to the "first update
-  // after the opening one" proxy so historical reports stay populated.
+  // MTTA: created -> first acknowledgement. identified_at when it marks a real
+  // acknowledgement, else the first update after the opening one (#521).
   const mttas: number[] = [];
   for (const inc of opened) {
-    if (inc.identified_at) {
-      const s = secondsBetween(inc.created_at, inc.identified_at);
-      if (s >= 0) mttas.push(s);
-      continue;
-    }
-    const updates = await db.all<{ created_at: string }>(
-      "SELECT created_at FROM incident_updates WHERE incident_id = ? ORDER BY created_at",
-      [inc.id],
-    );
-    // updates[0] is the opening update (same instant as created); the next one
-    // is the first human/engine acknowledgement.
-    if (updates.length >= 2) {
-      const s = secondsBetween(inc.created_at, updates[1].created_at);
-      if (s >= 0) mttas.push(s);
-    }
+    const s = await acknowledgeSeconds(db, inc);
+    if (s !== null) mttas.push(s);
   }
 
   return {

@@ -44,7 +44,7 @@ export function ReportPanel({ period }: { period: string }) {
         <div className="max-w-2xl">
           <h2 className="text-base font-semibold tracking-tight">Headline numbers</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            MTTR is time from declared to resolved. MTTA is time to the first update, a stand-in for time to acknowledge.
+            MTTR is time from declared to resolved. MTTA is time from declared to the first response: the move to identified, or else the first update after the opening one.
           </p>
         </div>
       </div>
@@ -58,7 +58,7 @@ export function ReportPanel({ period }: { period: string }) {
           <Metric label="Resolved" value={report.resolved} />
           <Metric label="Open now" value={report.open_now} />
           <Metric label="MTTR" value={fmtSeconds(report.mttr_seconds)} />
-          <Metric label="MTTA (proxy)" value={fmtSeconds(report.mtta_seconds)} />
+          <Metric label="MTTA" value={fmtSeconds(report.mtta_seconds)} />
           <Metric label="Action-item backlog" value={report.open_action_items} />
         </div>
       ) : null}

@@ -6,6 +6,7 @@
 
 import { selectableSeverities, severityScheme } from "../status/severityScheme";
 import type { Db } from "../status/sink";
+import { acknowledgeSeconds } from "./acknowledge";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 
 export interface Bucket {
@@ -13,7 +14,7 @@ export interface Bucket {
   count: number;
   /** Mean time to resolve (seconds) for resolved incidents in this bucket; null if none. */
   mttr_seconds: number | null;
-  /** Mean time to identify (seconds) — created_at → identified_at; null if none identified. */
+  /** Mean time to acknowledge (seconds), see ./acknowledge; null if none acknowledged. */
   mtta_seconds: number | null;
 }
 
@@ -32,16 +33,19 @@ export interface Insights {
   by_month: MonthPoint[]; // chronological, opened+resolved per month in window
   open_action_items: number;
   overall_mttr_seconds: number | null;
-  /** Mean time to identify (seconds) across incidents opened in the window; null if none. */
+  /** Mean time to acknowledge (seconds) across incidents opened in the window; null if none. */
   overall_mtta_seconds: number | null;
 }
 
 interface IncidentRow {
+  id: string;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
   created_at: string;
   resolved_at: string | null;
   identified_at: string | null;
+  /** Seconds to first acknowledgement (filled for `opened` rows only). */
+  ack_seconds?: number | null;
 }
 
 const PATHS: RoutingPath[] = ["internal", "external", "support"];
@@ -69,9 +73,8 @@ function bucketBy(
       .map((r) => secondsBetween(r.created_at, r.resolved_at as string))
       .filter((s) => s >= 0);
     const mttas = inBucket
-      .filter((r) => r.identified_at)
-      .map((r) => secondsBetween(r.created_at, r.identified_at as string))
-      .filter((s) => s >= 0);
+      .map((r) => r.ack_seconds)
+      .filter((s): s is number => s !== null && s !== undefined);
     return {
       key,
       count: inBucket.length,
@@ -84,13 +87,14 @@ function bucketBy(
 /** Build insights for [from, to). */
 export async function buildInsights(db: Db, from: string, to: string): Promise<Insights> {
   const opened = await db.all<IncidentRow>(
-    "SELECT severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ? AND is_drill = 0",
+    "SELECT id, severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ? AND is_drill = 0",
     [from, to],
   );
   const resolvedInWindow = await db.all<IncidentRow>(
-    "SELECT severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ? AND is_drill = 0",
+    "SELECT id, severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ? AND is_drill = 0",
     [from, to],
   );
+  for (const r of opened) r.ack_seconds = await acknowledgeSeconds(db, r);
   const backlogRow = await db.get<{ n: number }>(
     "SELECT COUNT(*) AS n FROM postmortem_action_items ai JOIN postmortems pm ON pm.id = ai.postmortem_id JOIN incidents i ON i.id = pm.incident_id WHERE ai.done = 0 AND i.is_drill = 0",
   );
@@ -121,12 +125,9 @@ export async function buildInsights(db: Db, from: string, to: string): Promise<I
       .map((r) => secondsBetween(r.created_at, r.resolved_at as string))
       .filter((s) => s >= 0),
   );
-  // MTTA over incidents OPENED in the window that reached 'identified'.
+  // MTTA over incidents OPENED in the window that have been acknowledged.
   const overallMtta = mean(
-    opened
-      .filter((r) => r.identified_at)
-      .map((r) => secondsBetween(r.created_at, r.identified_at as string))
-      .filter((s) => s >= 0),
+    opened.map((r) => r.ack_seconds).filter((s): s is number => s !== null && s !== undefined),
   );
 
   return {
