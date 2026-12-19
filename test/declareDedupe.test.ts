@@ -129,6 +129,14 @@ describe("titleKey / agoText", () => {
     expect(titleKey("Checkout down.")).toBe(titleKey("checkout down"));
     expect(titleKey("Checkout down v2")).not.toBe(titleKey("checkout down"));
   });
+  it("ignores zero-width characters inside the title (#515)", () => {
+    expect(titleKey("Checkout\u200B down")).toBe(titleKey("Checkout down"));
+    expect(titleKey("Check\u2060out down")).toBe(titleKey("Checkout down"));
+    expect(titleKey("Checkout \uFEFFdown\u200C")).toBe(titleKey("Checkout down"));
+    expect(titleKey("Check\u200Dout down")).toBe(titleKey("Checkout down"));
+    // A joiner inside an emoji sequence is visible, so it still counts.
+    expect(titleKey("Laptop 👩\u200D💻 down")).not.toBe(titleKey("Laptop 👩💻 down"));
+  });
   it("words the age", () => {
     expect(agoText(1_000)).toBe("1 second ago");
     expect(agoText(3_400)).toBe("3 seconds ago");

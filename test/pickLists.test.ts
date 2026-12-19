@@ -110,6 +110,9 @@ describe("editable regions and components (#465)", () => {
     expect(await blank.json()).toMatchObject({ error: "label_required" });
     expect((await call("POST", "/api/lists/regions", c, { label: "\u200BNew Zealand\u2060" })).status).toBe(409);
     expect((await call("PATCH", "/api/lists/regions/sg", c, { label: "\u200BUK" })).status).toBe(409);
+    // ...and inside the label too (#515).
+    expect((await call("PATCH", "/api/lists/regions/sg", c, { label: "U\u200BK" })).status).toBe(409);
+    expect((await call("POST", "/api/lists/regions", c, { label: "New\u2060 Zealand" })).status).toBe(409);
     expect((await call("PATCH", "/api/lists/regions/sg", c, { label: "\u200B\u200C" })).status).toBe(400);
 
     const renamed = await call("PATCH", "/api/lists/regions/new_zealand", c, { label: "Aotearoa" });
