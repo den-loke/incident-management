@@ -5,6 +5,8 @@
 // point for the global incident sequence, so two concurrent declares can never
 // receive the same number. See docs/ARCHITECTURE.md §2.
 
+import { compareKey } from "./incidents/visibleText";
+
 const KEY = "n";
 // Recently declared titles (normalized) -> the number they got and when.
 const RECENT_KEY = "recent";
@@ -43,7 +45,10 @@ function pruneRecent(recent: RecentTitles, now: number): RecentTitles {
  * count as the same incident.
  */
 export function titleKey(name: string): string {
-  return name.toLowerCase().replace(/\s+/g, " ").trim().replace(/[\s.!?…]+$/u, "");
+  // Zero-width characters inside the title don't make it a different one (#515).
+  return compareKey(name)
+    .toLowerCase()
+    .replace(/\s+/g, " ").trim().replace(/[\s.!?…]+$/u, "");
 }
 
 /**

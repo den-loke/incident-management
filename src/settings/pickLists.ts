@@ -19,7 +19,7 @@
 
 import type { Env } from "../env";
 import { refreshRegions } from "../incidents/regions";
-import { visibleText } from "../incidents/visibleText";
+import { compareKey, visibleText } from "../incidents/visibleText";
 
 export type PickListKind = "regions" | "components";
 
@@ -78,6 +78,11 @@ export function cleanLabel(v: unknown): string | { error: string } {
   return label;
 }
 
+/** Labels match ignoring case and zero-width characters anywhere (#515). */
+function sameLabel(a: string, b: string): boolean {
+  return compareKey(a).toLowerCase() === compareKey(b).toLowerCase();
+}
+
 function slug(label: string): string {
   return label
     .toLowerCase()
@@ -110,7 +115,7 @@ export async function addItem(
   const t = TABLES[kind];
   const items = await listItems(env, kind);
   if (items.length >= ITEMS_MAX) return { error: "too_many_items" };
-  if (items.some((i) => i.label.toLowerCase() === label.toLowerCase())) return { error: "duplicate_label", status: 409 };
+  if (items.some((i) => sameLabel(i.label, label))) return { error: "duplicate_label", status: 409 };
   const taken = new Set(items.map((i) => i.id));
   const base = `${t.prefix}${slug(label) || "item"}`;
   let id = base;
@@ -158,7 +163,7 @@ export async function updateItem(
   if (patch.label !== undefined) {
     const l = cleanLabel(patch.label);
     if (typeof l !== "string") return l;
-    if (items.some((i) => i.id !== id && i.label.toLowerCase() === l.toLowerCase())) {
+    if (items.some((i) => i.id !== id && sameLabel(i.label, l))) {
       return { error: "duplicate_label", status: 409 };
     }
     label = l;
