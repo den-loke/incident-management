@@ -496,7 +496,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), has-postmortem, and open-action count. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill.",
+      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill.",
     inputSchema: {
       type: "object",
       properties: {
