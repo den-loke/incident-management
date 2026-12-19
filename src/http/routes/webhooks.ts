@@ -6,6 +6,7 @@ import { ingestAlert } from "../../oncall/alerts";
 import { mapZendeskWebhook, verifyZendeskSignature, type ZendeskWebhookBody } from "../../oncall/zendesk";
 import { routeNewAlert } from "../../oncall/routing";
 import { handleTwilioSms, handleTwilioVoice } from "../../oncall/twilioWebhook";
+import { visibleText } from "../../incidents/visibleText";
 import { json } from "../respond";
 import { open, type Route } from "../router";
 
@@ -22,7 +23,8 @@ export const webhookRoutes: Route[] = [
     } catch {
       return json({ error: "invalid_json" }, 400);
     }
-    const title = typeof parsed?.title === "string" ? parsed.title.trim() : "";
+    // A title made only of zero-width characters is no title (#517).
+    const title = typeof parsed?.title === "string" ? visibleText(parsed.title) : "";
     const status = parsed?.status === "resolved" ? "resolved" : "firing";
     if (status === "firing" && !title) return json({ error: "title_required" }, 400);
     const outcome = await ingestAlert(env, {

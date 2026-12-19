@@ -11,6 +11,7 @@
 
 import type { AlertInput, AlertRoute } from "./alerts";
 import { verifyAlertSignature } from "./alertVerify";
+import { visibleText } from "../incidents/visibleText";
 
 /**
  * A minimal Zendesk webhook body. Zendesk trigger webhooks let you template the
@@ -76,7 +77,8 @@ export function mapZendeskWebhook(body: ZendeskWebhookBody): ZendeskMapResult | 
   const t = body.ticket ?? {};
   const id = t.id ?? body.id;
   const ticketId = id !== undefined && id !== null ? String(id) : null;
-  const subject = (t.subject ?? body.subject ?? "").trim();
+  // An invisible subject (only zero-width characters) counts as missing (#517).
+  const subject = visibleText(t.subject ?? body.subject);
   const description = t.description ?? body.description;
   const priority = t.priority ?? body.priority;
   const status = t.status ?? body.status;
