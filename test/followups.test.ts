@@ -35,6 +35,7 @@ async function clean() {
   await env.DB.prepare("DELETE FROM postmortem_action_items WHERE id LIKE 'AI-%'").run();
   await env.DB.prepare("DELETE FROM postmortems WHERE id LIKE 'PM-%'").run();
   await env.DB.prepare("DELETE FROM incidents WHERE id LIKE 'FU-%'").run();
+  await env.DB.prepare("DELETE FROM components WHERE id LIKE 'cmp_fu_%'").run();
 }
 
 describe("follow-ups + history", () => {
@@ -74,6 +75,26 @@ describe("follow-ups + history", () => {
     expect(sev1.map((h) => h.id)).toEqual(["FU-1"]);
     const external = (await listIncidentHistory(db, { routing_path: "external" })).filter((h) => h.id.startsWith("FU-"));
     expect(external.map((h) => h.id)).toEqual(["FU-2"]);
+  });
+
+  it("listIncidentHistory rows carry affected regions and components by name (#519)", async () => {
+    await env.DB.prepare("INSERT INTO components (id, name) VALUES (?, ?)").bind("cmp_fu_office", "FU Office").run();
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, severity, routing_path, created_at, regions, components) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind("FU-3", "FU_Office_wifi", "investigating", "sev3", "internal", "2026-09-03T00:00:00.000Z", '["au"]', '["cmp_fu_office","cmp_fu_gone"]').run();
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, severity, routing_path, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind("FU-4", "FU_Plain", "investigating", "sev3", "internal", "2026-09-03T00:01:00.000Z").run();
+    const rows = (await listIncidentHistory(new D1Db(env.DB))).filter((h) => h.id.startsWith("FU-"));
+    const office = rows.find((h) => h.id === "FU-3")!;
+    expect(office.regions).toEqual(["au"]);
+    expect(office.regions_label).toBe("Australia");
+    // Named like get_incident's caller would read them; an unknown id falls back to the id.
+    expect(office.components).toEqual(["FU Office", "cmp_fu_gone"]);
+    const plain = rows.find((h) => h.id === "FU-4")!;
+    expect(plain.regions).toEqual([]);
+    expect(plain.regions_label).toBe("All regions");
+    expect(plain.components).toEqual([]);
   });
 
   it("routes require a session and return the lists", async () => {

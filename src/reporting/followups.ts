@@ -6,6 +6,8 @@
 // postmortem_action_items + incidents); pure over the Db port.
 
 import type { Db } from "../status/sink";
+import { readComponentIds } from "../incidents/incidentComponents";
+import { readRegions, regionsLabel, type RegionId } from "../incidents/regions";
 import { responseFields, type IncidentResponse, type IncidentSeverity, type IncidentStatus, type RoutingPath } from "../status/types";
 
 export interface FollowUp {
@@ -32,6 +34,11 @@ export interface HistoryIncident {
   /** The response in force: the routing path, raised to Full at SEV1/SEV2 (#376). */
   response: IncidentResponse;
   response_label: string;
+  /** Affected regions as ids; [] = all regions (#519). */
+  regions: RegionId[];
+  regions_label: string;
+  /** Affected status-page components, by name (#519). */
+  components: string[];
   created_at: string;
   resolved_at: string | null;
   has_postmortem: boolean;
@@ -92,6 +99,8 @@ interface HistoryRow {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  regions: string | null;
+  components: string | null;
   created_at: string;
   resolved_at: string | null;
   has_postmortem: number;
@@ -103,6 +112,9 @@ interface HistoryRow {
  * Browsable incident history, newest first. Each row carries whether it has a
  * post-mortem and how many of its action items are still open. Optional filters:
  * severity, routing_path (both exact-match when provided).
+ *
+ * Each row also carries its affected regions and components (#519), so "which
+ * open incidents affect X?" can be answered from one list call.
  *
  * Drills are left out unless include_drills is set (#511): then they are listed
  * too, and every row carries is_drill so callers can tell them apart. Reports
@@ -126,7 +138,7 @@ export async function listIncidentHistory(
   params.push(opts.limit ?? 100);
 
   const rows = await db.all<HistoryRow>(
-    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.created_at, i.resolved_at, i.is_drill,
+    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.regions, i.components, i.created_at, i.resolved_at, i.is_drill,
             (SELECT COUNT(*) FROM postmortems pm WHERE pm.incident_id = i.id) AS has_postmortem,
             (SELECT COUNT(*) FROM postmortem_action_items ai
                JOIN postmortems pm2 ON pm2.id = ai.postmortem_id
@@ -137,6 +149,9 @@ export async function listIncidentHistory(
       LIMIT ?`,
     params,
   );
+  const compNames = rows.some((r) => readComponentIds(r.components).length)
+    ? new Map((await db.all<{ id: string; name: string }>("SELECT id, name FROM components")).map((c) => [c.id, c.name]))
+    : new Map<string, string>();
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -144,6 +159,9 @@ export async function listIncidentHistory(
     severity: r.severity,
     routing_path: r.routing_path,
     ...responseFields(r.routing_path, r.severity),
+    regions: readRegions(r.regions),
+    regions_label: regionsLabel(readRegions(r.regions)),
+    components: readComponentIds(r.components).map((id) => compNames.get(id) ?? id),
     created_at: r.created_at,
     resolved_at: r.resolved_at,
     has_postmortem: r.has_postmortem > 0,
