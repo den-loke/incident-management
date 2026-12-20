@@ -76,6 +76,20 @@ describe("on-call roster management", () => {
     await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_UROSTER_cur'").run();
   });
 
+  it("refuses to pause the last ACTIVE responder, like remove (#525)", async () => {
+    await addResponder(E, { id: "UROSTER001", name: "Solo" });
+    await expect(updateResponder(E, "UROSTER001", { active: false })).rejects.toThrow("min_one");
+    const solo = (await listResponders(E)).find((r) => r.id === "UROSTER001")!;
+    expect(solo.active).toBe(1);
+    // Other edits to the only active responder still go through.
+    const renamed = await updateResponder(E, "UROSTER001", { name: "Solo Two", active: true });
+    expect(renamed!.name).toBe("Solo Two");
+    // With a second active responder, pausing is allowed again.
+    await addResponder(E, { id: "UROSTER002", name: "B" });
+    const paused = await updateResponder(E, "UROSTER001", { active: false });
+    expect(paused!.active).toBe(0);
+  });
+
   it("refuses to remove the last ACTIVE responder (min one)", async () => {
     await addResponder(E, { id: "UROSTER001", name: "Solo" });
     const res = await removeResponder(E, "UROSTER001");

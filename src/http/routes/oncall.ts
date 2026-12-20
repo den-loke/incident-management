@@ -138,7 +138,14 @@ export const oncallRoutes: Route[] = [
         phone: b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }),
         active: b.boolean("active", "invalid_active"),
       };
-      const r = await updateResponder(env, id, edit);
+      let r;
+      try {
+        r = await updateResponder(env, id, edit);
+      } catch (e) {
+        // Pausing the only active responder is refused like removing them (#525).
+        if (e instanceof Error && e.message === "min_one") return json({ error: "min_one" }, 409);
+        throw e;
+      }
       if (!r) return json({ error: "not_found" }, 404);
       // Audit only what was applied, not every key that was sent.
       const changed: Record<string, unknown> = Object.fromEntries(Object.entries(edit).filter(([, v]) => v !== undefined));
