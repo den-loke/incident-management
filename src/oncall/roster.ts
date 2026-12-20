@@ -66,7 +66,10 @@ export async function addResponder(env: Env, input: ResponderInput): Promise<Res
   return row!;
 }
 
-/** Update a responder's name / phone / active flag. */
+/** Update a responder's name / phone / active flag. Pausing (deactivating) the
+ * LAST active responder is refused with `min_one`, as removing them is: the
+ * rotation must keep at least one person on call (#525). Throws
+ * `Error("min_one")` without changing anything. */
 export async function updateResponder(
   env: Env,
   id: string,
@@ -82,6 +85,10 @@ export async function updateResponder(
   // hand the base shift they are holding to the next active responder in the
   // rotation (computed before the flag flips, while they still have a place).
   const deactivating = existing.active === 1 && active === 0;
+  if (deactivating) {
+    const others = await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM oncall_responders WHERE active = 1 AND id != ?", [id]);
+    if ((others?.n ?? 0) === 0) throw new Error("min_one"); // keep at least one active responder
+  }
   const successor = deactivating ? await nextResponder(env, id) : null;
   await db.run("UPDATE oncall_responders SET name = ?, phone = ?, active = ? WHERE id = ?", [name, phone, active, id]);
   if (deactivating && successor && successor.id !== id) {
