@@ -13,6 +13,7 @@ import { resolveIncident } from "../incidents/commands";
 import { neutralizeBroadcasts } from "../slack/escape";
 import { isIncidentResolved } from "./openGuard";
 import { setClientOverride, slackClientFor } from "../clients/deps";
+import { visibleText } from "./visibleText";
 
 export interface ResolutionRequest {
   incident_id: string;
@@ -106,9 +107,14 @@ export async function requestResolve(
   incidentId: string,
   channelId: string,
   requestedBy: string,
-  note?: string,
+  rawNote?: string | null,
 ): Promise<ResolutionRequest | null> {
   if (await isIncidentResolved(env, incidentId)) return null;
+  // A note with nothing visible (spaces, zero-width characters) is no note, so
+  // the sign-off step, the final Resolved entry, the Slack message and the
+  // Statuspage proposal fall back to their defaults. Done here so every door
+  // (web, slash command, button, @mention, practice API) gets the rule (#523).
+  const note = visibleText(rawNote) || undefined;
   // Atomic: only a missing or already-confirmed row is (re)written. If a
   // pending request is there, nothing changes and we know a request is open, so
   // a double click cannot post a second card (#233).
@@ -261,7 +267,8 @@ export async function confirmResolve(
   );
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
-  await resolveIncident(env, incidentId, req.note ?? undefined);
+  // visibleText again for requests stored before #523 with an invisible note.
+  await resolveIncident(env, incidentId, visibleText(req.note) || undefined);
   try {
     const { settleSoakPrompt } = await import("./soak");
     await settleSoakPrompt(
