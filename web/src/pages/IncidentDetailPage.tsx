@@ -2,6 +2,7 @@ import {
   fmt,
   deriveDurations,
   gapLabel,
+  realIdentifiedAt,
 } from "@/components/incidentUi";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -154,6 +155,7 @@ function PropertiesRail({
     }
   };
   const d = deriveDurations(incident);
+  const identifiedAt = realIdentifiedAt(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
   const slackUrl = incident.channel
     ? (incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)
@@ -172,9 +174,7 @@ function PropertiesRail({
         <div>
           <Prop label="Declared">{fmt(incident.created_at)}</Prop>
           {incident.declared_by ? <Prop label="Declared by">{actorLabel(incident.declared_by, names)}</Prop> : null}
-          {incident.identified_at ? (
-            <Prop label="Identified">{fmt(incident.identified_at)}</Prop>
-          ) : null}
+          {identifiedAt ? <Prop label="Identified">{fmt(identifiedAt)}</Prop> : null}
           {incident.resolved_at ? (
             <Prop label="Resolved">{fmt(incident.resolved_at)}</Prop>
           ) : null}
