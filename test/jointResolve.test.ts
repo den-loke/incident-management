@@ -147,6 +147,39 @@ describe("joint sign-off resolve", () => {
     expect(await getResolutionRequest(env as any, id)).toBeNull();
   });
 
+  it("treats a note with nothing visible as no note (#523)", async () => {
+    for (const blank of ["\u2060\u200b", "   "]) {
+      const id = await declare(`Blank note ${JSON.stringify(blank)}`);
+      const ch = await channelOf(id);
+      const req = await requestResolve(env as any, id, ch, "U_ENG", blank);
+      expect(req?.note).toBeNull();
+
+      expect((await confirmResolve(env as any, id, "U_SUPPORT")).ok).toBe(true);
+      const bodies = (
+        await new D1Db(env.DB).all<{ body: string; status: string }>(
+          "SELECT body, status FROM incident_updates WHERE incident_id = ? ORDER BY created_at, rowid",
+          [id],
+        )
+      ).map((u) => u.body);
+      expect(bodies).toContain("Resolve requested by U_ENG.");
+      expect(bodies.some((b) => /\u200b|\u2060/.test(b) || /^\s*$/.test(b))).toBe(false);
+      expect(bodies.at(-1)).toBe("Incident resolved.");
+    }
+  });
+
+  it("a request stored with an invisible note still resolves with the default text (#523)", async () => {
+    const id = await declare("Legacy blank note");
+    await env.DB.prepare("INSERT INTO incident_resolution_requests (incident_id, requested_by, note) VALUES (?, ?, ?)")
+      .bind(id, "U_ENG", "\u200b ")
+      .run();
+    expect((await confirmResolve(env as any, id, "U_SUPPORT")).ok).toBe(true);
+    const last = await new D1Db(env.DB).get<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      [id],
+    );
+    expect(last?.body).toBe("Incident resolved.");
+  });
+
   it("refuses confirm by the same person who requested", async () => {
     const id = await declare();
     const ch = await channelOf(id);
