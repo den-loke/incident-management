@@ -6,7 +6,7 @@ import { IncidentActions } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import type { Component, Incident, IncidentSeverity } from "@/types";
-import { fmt } from "@/lib/format";
+import { fmt, realIdentifiedAt } from "@/lib/format";
 import {
   ROLE_LABEL,
   SEVERITY_LABEL,
@@ -20,7 +20,7 @@ import {
 import { uname } from "@/lib/utils";
 import { SlackText } from "@/components/SlackText";
 
-export { fmt };
+export { fmt, realIdentifiedAt };
 
 /** Human duration between two ISO instants, e.g. "1h 45m", "3d 2h", "45s". */
 export function fmtDuration(fromIso: string, toIso: string): string {
@@ -50,11 +50,10 @@ export interface IncidentDurations {
 /** Derive the durations block from an incident's lifecycle timestamps. */
 export function deriveDurations(incident: Incident): IncidentDurations {
   const end = incident.resolved_at ?? new Date().toISOString();
+  const identifiedAt = realIdentifiedAt(incident);
   return {
     total: fmtDuration(incident.created_at, end),
-    timeToIdentify: incident.identified_at
-      ? fmtDuration(incident.created_at, incident.identified_at)
-      : null,
+    timeToIdentify: identifiedAt ? fmtDuration(incident.created_at, identifiedAt) : null,
     timeToResolve: incident.resolved_at
       ? fmtDuration(incident.created_at, incident.resolved_at)
       : null,
