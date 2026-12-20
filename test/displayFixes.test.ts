@@ -43,6 +43,49 @@ describe("slackToSegments (#159)", () => {
       .toBe("the runbook in #inc-42 & @here");
   });
 
+  it("keeps link URLs as href: labelled, bracketed and bare (#529)", () => {
+    expect(slackToSegments("See <https://example.com/runbook|the runbook> and <https://example.com/dash>")).toEqual([
+      { text: "See " },
+      { text: "the runbook", href: "https://example.com/runbook" },
+      { text: " and " },
+      { text: "https://example.com/dash", href: "https://example.com/dash" },
+    ]);
+    expect(slackToSegments("Grafana dashboard: https://example.com/dash. Done")).toEqual([
+      { text: "Grafana dashboard: " },
+      { text: "https://example.com/dash", href: "https://example.com/dash" },
+      { text: ". Done" },
+    ]);
+    expect(slackToSegments("<mailto:ops@example.com|mail ops>")).toEqual([
+      { text: "mail ops", href: "mailto:ops@example.com" },
+    ]);
+  });
+
+  it("decodes &amp; in hrefs and keeps formatting around links (#529)", () => {
+    expect(slackToSegments("<https://x.test/?a=1&amp;b=2|q> https://x.test/p?c=3&amp;d=4")).toEqual([
+      { text: "q", href: "https://x.test/?a=1&b=2" },
+      { text: " " },
+      { text: "https://x.test/p?c=3&d=4", href: "https://x.test/p?c=3&d=4" },
+    ]);
+    expect(slackToSegments("*see <https://x.test/a_b_c|runbook>*")).toEqual([
+      { text: "see ", bold: true },
+      { text: "runbook", bold: true, href: "https://x.test/a_b_c" },
+    ]);
+    // Underscores inside a bare URL are not italics.
+    expect(slackToSegments("https://x.test/_a_/b")).toEqual([
+      { text: "https://x.test/_a_/b", href: "https://x.test/_a_/b" },
+    ]);
+  });
+
+  it("never links other schemes and ignores forged placeholders (#529)", () => {
+    for (const t of ["<javascript:alert(1)|click>", "javascript:alert(1)", "<data:text/html,x|y>", "<ftp://x.test|f>"]) {
+      expect(slackToSegments(t).some((s) => s.href)).toBe(false);
+    }
+    expect(slackToSegments("a\ue000b <https://x.test|x>")).toEqual([
+      { text: "ab " },
+      { text: "x", href: "https://x.test" },
+    ]);
+  });
+
   it("leaves snake_case, arithmetic and unknown shortcodes alone", () => {
     expect(slackToPlain("call set_regions_now with 2*3*4 :custom_party:"))
       .toBe("call set_regions_now with 2*3*4 :custom_party:");
