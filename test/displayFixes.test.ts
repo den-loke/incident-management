@@ -86,6 +86,27 @@ describe("slackToSegments (#159)", () => {
     ]);
   });
 
+  it("links URLs whatever the case of their scheme (#531)", () => {
+    expect(slackToSegments("e HTTPS://EXAMPLE.NET/UP f")).toEqual([
+      { text: "e " },
+      { text: "HTTPS://EXAMPLE.NET/UP", href: "HTTPS://EXAMPLE.NET/UP" },
+      { text: " f" },
+    ]);
+    expect(slackToSegments("e <HTTPS://EXAMPLE.NET/UP> f")).toEqual([
+      { text: "e " },
+      { text: "HTTPS://EXAMPLE.NET/UP", href: "HTTPS://EXAMPLE.NET/UP" },
+      { text: " f" },
+    ]);
+    expect(slackToSegments("<Https://x.test/a|the doc>")).toEqual([{ text: "the doc", href: "Https://x.test/a" }]);
+    expect(slackToSegments("<MAILTO:ops@example.com|mail ops>")).toEqual([
+      { text: "mail ops", href: "MAILTO:ops@example.com" },
+    ]);
+    expect(slackToPlain("see <HTTPS://x.test|the doc>.")).toBe("see the doc.");
+    for (const t of ["<JAVASCRIPT:alert(1)|click>", "JavaScript:alert(1)", "<FTP://x.test|f>"]) {
+      expect(slackToSegments(t).some((s) => s.href)).toBe(false);
+    }
+  });
+
   it("leaves snake_case, arithmetic and unknown shortcodes alone", () => {
     expect(slackToPlain("call set_regions_now with 2*3*4 :custom_party:"))
       .toBe("call set_regions_now with 2*3*4 :custom_party:");
