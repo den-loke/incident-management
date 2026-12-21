@@ -161,7 +161,8 @@ export async function handleSlackCommand(
       return handleRoute(payload, arg, env);
     case "request":
     case "suggest":
-      return handleFeatureRequest(payload, unescapeSlackText(arg), env);
+      // Zero-width characters alone are not an idea (#537).
+      return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
     case "help":
       return ephemeral(USAGE);
     default:

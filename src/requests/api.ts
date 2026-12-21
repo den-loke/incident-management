@@ -15,6 +15,7 @@ import { Body, pathParam } from "../http/validate";
 import type { Env } from "../env";
 import { getSession } from "../auth/oidc";
 import { recordAudit } from "../audit/log";
+import { visibleText } from "../incidents/visibleText";
 import { resolveNames } from "../slack/directory";
 import { escapeMrkdwn } from "../slack/escape";
 import type { SlackClient } from "../clients/slack";
@@ -48,8 +49,9 @@ function json(body: unknown, status = 200): Response {
 // Title and details: a string (trimmed) or absent. null details means none.
 // A wrong type is refused: it used to save as "" (wiping the details on an
 // edit). Body readers throw BadRequest, answered by the worker's fetch entry.
-const titleOf = (b: Body): string => b.string("title", "title_required", { trim: true }) ?? "";
-const detailsOf = (b: Body): string => b.nullableString("details", "invalid_details", { trim: true }) ?? "";
+// visibleText, not trim(): text of only zero-width characters is empty too (#537).
+const titleOf = (b: Body): string => visibleText(b.string("title", "title_required"));
+const detailsOf = (b: Body): string => visibleText(b.nullableString("details", "invalid_details"));
 
 /** Returns a Response for a feature-request route, or null when the path isn't ours. */
 export async function handleFeatureRequestRoute(

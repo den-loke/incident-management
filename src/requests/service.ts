@@ -9,6 +9,7 @@
 // public, unauthenticated pages).
 
 import type { Env } from "../env";
+import { visibleText } from "../incidents/visibleText";
 import { D1Db } from "../status/d1";
 import { isTeamMember } from "../teams/service";
 
@@ -100,10 +101,10 @@ export async function createRequest(
 ): Promise<FeatureRequest> {
   const id = `fr_${crypto.randomUUID()}`;
   const db = new D1Db(env.DB);
-  const details = input.details?.trim() ? input.details.trim() : null;
+  const details = visibleText(input.details) || null;
   await db.run(
     "INSERT INTO feature_requests (id, title, details, status, created_by) VALUES (?, ?, ?, 'open', ?)",
-    [id, input.title.trim(), details, input.createdBy],
+    [id, visibleText(input.title), details, input.createdBy],
   );
   await db.run("INSERT OR IGNORE INTO feature_request_votes (request_id, user_id) VALUES (?, ?)", [id, input.createdBy]);
   return (await getRequest(env, id, input.createdBy))!;
@@ -137,11 +138,11 @@ export async function updateRequest(
   const params: unknown[] = [];
   if (patch.title !== undefined) {
     sets.push("title = ?");
-    params.push(patch.title.trim());
+    params.push(visibleText(patch.title));
   }
   if (patch.details !== undefined) {
     sets.push("details = ?");
-    params.push(patch.details?.trim() ? patch.details.trim() : null);
+    params.push(visibleText(patch.details) || null);
   }
   if (patch.status !== undefined) {
     sets.push("status = ?");
