@@ -11,7 +11,7 @@ import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { RoutingPath } from "../status/types";
 import { escapeMrkdwn } from "../slack/escape";
-import { insertFiringAlert, recordRefire, resolveOpenAlert } from "./alertStore";
+import { closeStrandedAlerts, insertFiringAlert, recordRefire, resolveOpenAlert } from "./alertStore";
 
 export interface AlertInput {
   title: string;
@@ -286,6 +286,16 @@ export async function ingestAlert(
 
   // firing
   if (dedupKey) {
+    // An open alert whose incident is already resolved is handled by nobody
+    // (#535): a genuine re-fire closes it and opens a fresh alert that pages.
+    // A duplicate delivery (within DUPLICATE_DELIVERY_MS) still just folds.
+    const cutoff = new Date(Date.now() - DUPLICATE_DELIVERY_MS).toISOString();
+    for (const s of await closeStrandedAlerts(env, dedupKey, cutoff)) {
+      await auditSystem(env, input.source ?? "http", "alert.refire_after_resolve", { type: "alert", id: s.id }, {
+        dedup_key: dedupKey,
+        incident_id: s.incident_id,
+      });
+    }
     const open = await openByDedup(db, dedupKey);
     if (open.length > 0) {
       const { outcome: folded, refired } = await foldInto(env, db, open[0]);
@@ -370,9 +380,14 @@ async function announceRecovery(env: Env, db: D1Db, closed: AlertRow[]): Promise
 
 /** All open (firing/ack) alerts, newest first — for the web On-call section. */
 export async function listOpenAlerts(env: Env): Promise<AlertRow[]> {
-  return new D1Db(env.DB).all<AlertRow>(
-    "SELECT * FROM oncall_alerts WHERE status IN ('firing','ack') ORDER BY received_at DESC",
+  const rows = await new D1Db(env.DB).all<AlertRow & { linked_open: number }>(
+    `SELECT a.*, CASE WHEN i.status IS NOT NULL AND i.status != 'resolved' THEN 1 ELSE 0 END AS linked_open
+       FROM oncall_alerts a LEFT JOIN incidents i ON i.id = a.incident_id
+      WHERE a.status IN ('firing','ack') ORDER BY a.received_at DESC`,
   );
+  // An alert whose incident is resolved is handled by nobody (#535): show it
+  // unlinked, so Create incident and Add to open incident are offered again.
+  return rows.map(({ linked_open, ...a }) => (linked_open ? a : { ...a, incident_id: null, attached_by: null }));
 }
 
 export async function getAlert(env: Env, id: string): Promise<AlertRow | null> {

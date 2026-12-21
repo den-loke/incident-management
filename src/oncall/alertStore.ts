@@ -123,6 +123,60 @@ export async function resolveLeadPagesNoLongerNeeded(env: Env, needsLead: string
   ).run();
 }
 
+// ── Stranded alerts (linked to a resolved incident, #535) ──────────────────
+//
+// An alert promoted or added to an incident stays open until its source
+// recovers. Once that incident is resolved, nothing is handling the alert any
+// more: it must not keep re-fires quiet or refuse Add / Create incident.
+
+/** SQL condition: the alert's linked incident is resolved (or gone). */
+const LINKED_INCIDENT_OVER =
+  "incident_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM incidents WHERE id = oncall_alerts.incident_id AND status != 'resolved')";
+
+/**
+ * Unlink an open alert from its incident if that incident is resolved (or
+ * gone), so Add to open incident and Create incident can act on it. Returns
+ * the incident it was released from, or null when nothing changed.
+ */
+export async function releaseFromResolvedIncident(env: Env, alertId: string): Promise<string | null> {
+  const row = await env.DB.prepare(
+    `SELECT incident_id FROM oncall_alerts WHERE id = ? AND status IN ('firing','ack') AND ${LINKED_INCIDENT_OVER}`,
+  )
+    .bind(alertId)
+    .first<{ incident_id: string }>();
+  if (!row) return null;
+  const res = await env.DB.prepare(
+    "UPDATE oncall_alerts SET incident_id = NULL, attached_by = NULL, promote_claimed_at = NULL WHERE id = ? AND incident_id = ?",
+  )
+    .bind(alertId, row.incident_id)
+    .run();
+  return changed(res) ? row.incident_id : null;
+}
+
+/**
+ * Close the open alerts for a dedup_key whose incident is resolved, so a
+ * genuine re-fire (last firing at least `cutoffIso` old) opens a fresh alert
+ * that pages. The closed rows keep their incident link as history. Returns
+ * the ids closed.
+ */
+export async function closeStrandedAlerts(env: Env, dedupKey: string, cutoffIso: string): Promise<{ id: string; incident_id: string }[]> {
+  const rows = await env.DB.prepare(
+    `SELECT id, incident_id FROM oncall_alerts
+      WHERE dedup_key = ? AND status IN ('firing','ack') AND ${LINKED_INCIDENT_OVER}
+        AND COALESCE(last_fired_at, received_at) <= ?`,
+  )
+    .bind(dedupKey, cutoffIso)
+    .all<{ id: string; incident_id: string }>();
+  const closed: { id: string; incident_id: string }[] = [];
+  for (const r of rows.results ?? []) {
+    const res = await env.DB.prepare("UPDATE oncall_alerts SET status = 'resolved' WHERE id = ? AND status IN ('firing','ack')")
+      .bind(r.id)
+      .run();
+    if (changed(res)) closed.push(r);
+  }
+  return closed;
+}
+
 // ── Promote (Create incident) ──────────────────────────────────────────────
 
 /** Take the Create incident claim on an unlinked alert. Of several clicks, one wins. */

@@ -29,7 +29,7 @@ import {
   postAttachPicker,
   tellAlertClicker,
 } from "../oncall/notifier";
-import { attachAlertToIncident, attachRefusalText, listAttachTargets } from "../oncall/attach";
+import { attachAlertToIncident, attachRefusalText, listAttachTargets, releaseStranded } from "../oncall/attach";
 import { ackAlert, isRecoveredUnpromoted, promoteAlertToIncident } from "../oncall/escalation";
 import { getAlert } from "../oncall/alerts";
 import {
@@ -219,6 +219,7 @@ async function applyBlockActions(
     const alertId = action.value ?? action.action_id.slice(ATTACH_ACTION_PREFIX.length);
     const channel = payload.channel?.id;
     if (!channel) return;
+    await releaseStranded(env, alertId); // its incident is resolved: offer the pick again (#535)
     const alert = await getAlert(env, alertId);
     if (!alert) return;
     if (alert.incident_id) {

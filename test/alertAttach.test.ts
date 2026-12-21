@@ -1,7 +1,7 @@
 import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ingestAlert, getAlert } from "../src/oncall/alerts";
+import { ingestAlert, getAlert, listOpenAlerts } from "../src/oncall/alerts";
 import { routeNewAlert } from "../src/oncall/routing";
 import {
   ACK_ACTION_PREFIX,
@@ -284,5 +284,71 @@ describe("attach an alert to an open incident (#227)", () => {
     const again = await post(path, c, { incident_id: "inc_att_web" });
     expect(again.status).toBe(409);
     expect(((await again.json()) as { error: string }).error).toBe("already_linked");
+  });
+
+  describe("an alert whose incident is resolved is handled by nobody (#535)", () => {
+    async function stranded(key: string, inc: string) {
+      await seedIncident(inc, `C_${inc}`);
+      const alert = await seedAlert(key);
+      await attachAlertToIncident(env as any, alert.id, inc, "U0ATTACH01");
+      await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(inc).run();
+      // Last firing well in the past, so the next delivery is a genuine re-fire.
+      await env.DB.prepare("UPDATE oncall_alerts SET last_fired_at = ? WHERE id = ?")
+        .bind(new Date(Date.now() - 60_000).toISOString(), alert.id)
+        .run();
+      return alert;
+    }
+
+    it("a re-fire closes the stranded alert and opens a fresh one that can page", async () => {
+      const alert = await stranded("test_att_str_refire", "inc_att_str_1");
+      const out = await ingestAlert(env as any, { title: "ATT ledger lag", dedup_key: "test_att_str_refire" });
+      expect(out.result).toBe("created");
+      if (out.result !== "created") return;
+      expect(out.alert.id).not.toBe(alert.id);
+      expect(out.alert.incident_id).toBeNull();
+      expect(out.alert.status).toBe("firing");
+      const old = await getAlert(env as any, alert.id);
+      expect(old!.status).toBe("resolved");
+      expect(old!.incident_id).toBe("inc_att_str_1"); // kept as history
+      const audit = await env.DB.prepare("SELECT action FROM audit_log WHERE target_id = ? AND action = 'alert.refire_after_resolve'")
+        .bind(alert.id)
+        .first();
+      expect(audit).not.toBeNull();
+    });
+
+    it("a duplicate delivery right after a firing still folds", async () => {
+      const alert = await stranded("test_att_str_dup", "inc_att_str_2");
+      await env.DB.prepare("UPDATE oncall_alerts SET last_fired_at = ? WHERE id = ?").bind(new Date().toISOString(), alert.id).run();
+      const out = await ingestAlert(env as any, { title: "ATT ledger lag", dedup_key: "test_att_str_dup" });
+      expect(out.result).toBe("deduped");
+      expect((await getAlert(env as any, alert.id))!.status).toBe("ack");
+    });
+
+    it("can be added to another open incident", async () => {
+      const alert = await stranded("test_att_str_move", "inc_att_str_3");
+      await seedIncident("inc_att_str_4", "C_inc_att_str_4");
+      const out = await attachAlertToIncident(env as any, alert.id, "inc_att_str_4", "U0ATTACH02");
+      expect(out).toEqual({ result: "attached", incidentId: "inc_att_str_4", channel: "C_inc_att_str_4" });
+      const row = await getAlert(env as any, alert.id);
+      expect(row!.incident_id).toBe("inc_att_str_4");
+      expect(row!.attached_by).toBe("U0ATTACH02");
+    });
+
+    it("the web list shows it unlinked, so Create incident is offered again", async () => {
+      const alert = await stranded("test_att_str_list", "inc_att_str_5");
+      const row = (await listOpenAlerts(env as any)).find((a) => a.id === alert.id);
+      expect(row!.incident_id).toBeNull();
+      expect("linked_open" in row!).toBe(false);
+    });
+
+    it("an alert linked to an open incident still refuses a second link", async () => {
+      await seedIncident("inc_att_str_6", "C_inc_att_str_6");
+      await seedIncident("inc_att_str_7", "C_inc_att_str_7");
+      const alert = await seedAlert("test_att_str_open");
+      await attachAlertToIncident(env as any, alert.id, "inc_att_str_6", "U0ATTACH01");
+      const out = await attachAlertToIncident(env as any, alert.id, "inc_att_str_7", "U0ATTACH01");
+      expect(out).toEqual({ result: "refused", reason: "already_linked", incidentId: "inc_att_str_6" });
+      expect((await listOpenAlerts(env as any)).find((a) => a.id === alert.id)!.incident_id).toBe("inc_att_str_6");
+    });
   });
 });
