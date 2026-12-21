@@ -7,7 +7,8 @@
 // label, and *bold* / _italic_ / ~strike~ / `code` become flags on a segment.
 // Links (`<https://x|label>`, `<https://x>` and bare `https://x`) keep their
 // URL as `href` on the segment so the page can render a real anchor (#529);
-// only http(s) and mailto URLs ever become links.
+// only http(s) and mailto URLs ever become links. Schemes match in any case
+// (`HTTPS://x` is a link in Slack too, #531).
 //
 // Pure and dependency-free so the Worker test suite can cover it directly.
 
@@ -133,7 +134,7 @@ export function resolveEntities(text: string, names?: Record<string, string>): s
     .replace(/<#(C[A-Z0-9]+)(?:\|([^>]*))?>/g, (_m, _id: string, label?: string) => `#${label || "channel"}`)
     .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g, (_m, w: string) => `@${w}`)
     .replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g, (_m, label?: string) => label || "@team")
-    .replace(/<((?:https?|mailto):[^|>]+)(?:\|([^>]*))?>/g, (_m, url: string, label?: string) => label || url)
+    .replace(/<((?:https?|mailto):[^|>]+)(?:\|([^>]*))?>/gi, (_m, url: string, label?: string) => label || url)
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
@@ -174,9 +175,9 @@ function splitFormatting(text: string, inherited: Omit<SlackSegment, "text">): S
 const PUA_BASE = 0xe000;
 const PUA_MAX = 0xf8ff - PUA_BASE;
 const PUA_RE = /[\ue000-\uf8ff]/g;
-const LINK_ENTITY_RE = /<((?:https?|mailto):[^|>\s]+)(?:\|([^>]*))?>/g;
+const LINK_ENTITY_RE = /<((?:https?|mailto):[^|>\s]+)(?:\|([^>]*))?>/gi;
 // A bare URL in the text; trailing sentence punctuation is not part of it.
-const BARE_URL_RE = /\bhttps?:\/\/[^\s<>]+/g;
+const BARE_URL_RE = /\bhttps?:\/\/[^\s<>]+/gi;
 const TRAILING_PUNCT_RE = /[.,;:!?'")\]]+$/;
 
 interface Link {
@@ -211,7 +212,7 @@ function extractLinks(text: string, names?: Record<string, string>): { text: str
   out = out.replace(BARE_URL_RE, (m) => {
     const trail = m.match(TRAILING_PUNCT_RE)?.[0] ?? "";
     const url = trail ? m.slice(0, -trail.length) : m;
-    if (!/^https?:\/\/[^/?#]/.test(url)) return m;
+    if (!/^https?:\/\/[^/?#]/i.test(url)) return m;
     return hold(safeHref(url), decodeAmp(url), url) + trail;
   });
   return { text: out, links };
