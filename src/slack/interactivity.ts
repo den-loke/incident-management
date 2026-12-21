@@ -194,8 +194,9 @@ async function applyBlockActions(
   // (not a mapped incident channel), so these are handled BEFORE the channel gate.
   if (action.action_id.startsWith(ACK_ACTION_PREFIX)) {
     const alertId = action.value ?? action.action_id.slice(ACK_ACTION_PREFIX.length);
-    await ackAlert(env, alertId, userId);
-    await auditSlack(env, userId, "alert.ack", { type: "alert", id: alertId });
+    // Audit only a real ack: an ignored one (already acked, recovered) changed nothing (#533).
+    const out = await ackAlert(env, alertId, userId);
+    if (out.result === "acked") await auditSlack(env, userId, "alert.ack", { type: "alert", id: alertId });
     return;
   }
   if (action.action_id.startsWith(CREATE_INCIDENT_ACTION_PREFIX)) {

@@ -18,8 +18,8 @@ export function canAckAlert(alert: AckableAlert): boolean {
 }
 
 /** Plain words for an ack the server refused (#469). */
-export function ackRefusalText(reason: "no_open_escalation" | "already_acked"): string {
-  return reason === "already_acked"
-    ? "Already acknowledged by someone else."
-    : "Nothing to acknowledge: nobody was paged for this alert.";
+export function ackRefusalText(reason: "no_open_escalation" | "already_acked" | "alert_recovered"): string {
+  if (reason === "already_acked") return "Already acknowledged by someone else.";
+  if (reason === "alert_recovered") return "This alert already recovered, so there is nothing to acknowledge.";
+  return "Nothing to acknowledge: nobody was paged for this alert.";
 }
