@@ -302,7 +302,7 @@ export function fetchOncall(): Promise<import("@/types").OncallSection> {
 
 export type AckAlertResult =
   | { result: "acked"; alertId: string }
-  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" };
+  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" | "alert_recovered" };
 
 /** Ack an alert. An "ignored" answer is returned (not thrown) so the page can say why (#469). */
 export async function ackAlert(alertId: string): Promise<AckAlertResult> {

@@ -29,6 +29,10 @@ export const oncallRoutes: Route[] = [
     // Unknown alert: 404, like /promote, rather than a 200 "ignored" (#469).
     if (!(await getAlert(env, alertId))) return json({ error: "not_found" }, 404);
     const out = await ackAlert(env, alertId, `web:${session.user_id}`);
+    // A recovered alert is refused like /promote refuses it (#533).
+    if (out.result === "ignored" && out.reason === "alert_recovered") {
+      return json({ error: "alert_recovered", message: "This alert already recovered, so there is nothing to acknowledge." }, 409);
+    }
     if (out.result === "acked") {
       await recordAudit(env, { actor: `web:${session.user_id}`, action: "alert.ack", target_type: "alert", target_id: alertId });
     }

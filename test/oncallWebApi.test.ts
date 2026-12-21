@@ -125,6 +125,28 @@ describe("on-call web section (slice 6)", () => {
     expect(mine?.trail).toEqual([]);
   });
 
+  it("POST ack: 409 alert_recovered for an alert that already recovered, with no ack recorded (#533)", async () => {
+    const out = await ingestAlert(env as any, { title: "WA_recovered", dedup_key: KEY });
+    if (out.result !== "created") throw new Error("expected created");
+    await escalateNew(env as any, out.alert);
+    await ingestAlert(env as any, { title: "WA_recovered", dedup_key: KEY, status: "resolved" });
+
+    const c = await cookie();
+    const res = await post(`/api/oncall/alerts/${out.alert.id}/ack`, c, {});
+    expect(res.status).toBe(409);
+    expect((await res.json() as { error: string }).error).toBe("alert_recovered");
+
+    const acked = await env.DB.prepare("SELECT COUNT(*) AS n FROM oncall_escalations WHERE alert_id = ? AND acked_at IS NOT NULL")
+      .bind(out.alert.id).first<{ n: number }>();
+    expect(acked?.n).toBe(0);
+    const audit = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'alert.ack' AND target_id = ?")
+      .bind(out.alert.id).first<{ n: number }>();
+    expect(audit?.n).toBe(0);
+    const a = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?")
+      .bind(out.alert.id).first<{ status: string }>();
+    expect(a?.status).toBe("resolved");
+  });
+
   it("POST promote links an incident (404 for unknown alert)", async () => {
     const out = await ingestAlert(env as any, { title: "WA_promote", dedup_key: KEY, severity: "sev1" });
     if (out.result !== "created") throw new Error("expected created");

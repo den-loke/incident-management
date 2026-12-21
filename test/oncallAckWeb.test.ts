@@ -21,5 +21,6 @@ describe("web On-call Ack button (#469)", () => {
   it("explains a refused ack in plain words", () => {
     expect(ackRefusalText("no_open_escalation")).toMatch(/nobody was paged/);
     expect(ackRefusalText("already_acked")).toMatch(/Already acknowledged/);
+    expect(ackRefusalText("alert_recovered")).toMatch(/already recovered/);
   });
 });

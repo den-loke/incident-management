@@ -296,12 +296,14 @@ async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId
 
 export type AckOutcome =
   | { result: "acked"; alertId: string }
-  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" };
+  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" | "alert_recovered" };
 
 /**
  * Acknowledge an alert: stamp every unacked escalation row at the CURRENT ladder
  * level, set the alert to 'ack', stop the ladder. Any allow-listed user may ack.
  * Idempotent — a second ack (once already acked at the top level) no-ops.
+ * An alert that already recovered has nothing to acknowledge, so it is refused
+ * like Create incident on it (#533).
  */
 export async function ackAlert(
   env: Env,
@@ -309,6 +311,8 @@ export async function ackAlert(
   userId: string,
 ): Promise<AckOutcome> {
   const db = new D1Db(env.DB);
+  const alert = await getAlert(env, alertId);
+  if (alert?.status === "resolved") return { result: "ignored", reason: "alert_recovered" };
   const top = await db.get<{ level: number }>(
     "SELECT MAX(level) AS level FROM oncall_escalations WHERE alert_id = ?",
     [alertId],
@@ -329,8 +333,8 @@ export async function ackAlert(
   await markAlertAcked(env, alertId);
 
   // Show the ack on the page itself so nobody else acks it again (#185).
-  const alert = await getAlert(env, alertId);
-  if (alert) await refreshAlertMessages(env, alert, await latestAck(db, alertId));
+  const acked = await getAlert(env, alertId);
+  if (acked) await refreshAlertMessages(env, acked, await latestAck(db, alertId));
   return { result: "acked", alertId };
 }
 
