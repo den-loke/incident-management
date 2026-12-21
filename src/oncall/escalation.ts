@@ -19,6 +19,7 @@ import {
   claimPromotion,
   linkPromotedAlert,
   markAlertAcked,
+  releaseFromResolvedIncident,
   releasePromotion,
   resolveEndedDrillPages,
 } from "./alertStore";
@@ -183,6 +184,13 @@ export async function promoteAlertToIncident(
   /** Who clicked Create incident (Slack id or `web:` id): becomes the declarer. */
   promotedBy?: string,
 ): Promise<{ incidentId: string } | null> {
+  // An alert still linked to a resolved incident is handled by nobody (#535):
+  // unlink it so Create incident opens a new incident instead of returning
+  // the resolved one.
+  const released = await releaseFromResolvedIncident(env, alertId);
+  if (released) {
+    await auditSystem(env, "promotion", "alert.release_resolved", { type: "alert", id: alertId }, { incident_id: released });
+  }
   const alert = await getAlert(env, alertId);
   if (!alert) return null;
   if (alert.incident_id) return { incidentId: alert.incident_id };

@@ -155,4 +155,19 @@ describe("alert routing — behavior", () => {
     expect(inc?.routing_path).toBe("support");
     await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted_zd' WHERE id = ?").bind(res!.incidentId).run();
   });
+
+  it("Create incident on an alert whose incident is resolved opens a new incident, not the resolved one (#535)", async () => {
+    const out = await ingestAlert(env as any, { title: "RT_stranded", dedup_key: KEY });
+    if (out.result !== "created") throw new Error("expected created");
+    await env.DB.prepare("INSERT INTO incidents (id, name, status, created_at) VALUES ('inc_rt_old', 'RT_old', 'resolved', ?)")
+      .bind(new Date().toISOString()).run();
+    await env.DB.prepare("UPDATE oncall_alerts SET incident_id = 'inc_rt_old', status = 'ack' WHERE id = ?").bind(out.alert.id).run();
+
+    const res = await promoteAlertToIncident(env as any, out.alert.id);
+    expect(res).not.toBeNull();
+    expect(res!.incidentId).not.toBe("inc_rt_old");
+    const row = await env.DB.prepare("SELECT incident_id FROM oncall_alerts WHERE id = ?").bind(out.alert.id).first<{ incident_id: string }>();
+    expect(row!.incident_id).toBe(res!.incidentId);
+    await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted_stranded' WHERE id = ?").bind(res!.incidentId).run();
+  });
 });

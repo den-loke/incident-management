@@ -258,11 +258,12 @@ describe("alert lifecycle", () => {
       expect(fake.posted.some((p) => p.channel === FALLBACK)).toBe(false);
     });
 
-    it("just folds when the incident it was promoted to is already resolved", async () => {
+    it("opens a fresh alert when the incident it was promoted to is already resolved (#535)", async () => {
       const key = "test_lc_open_refire_closed";
-      await seedPromoted(key, "inc_lc_open_closed", "C_LC_OPEN_CLOSED", "resolved");
+      const old = await seedPromoted(key, "inc_lc_open_closed", "C_LC_OPEN_CLOSED", "resolved");
       const out = await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
-      expect(out.result).toBe("deduped");
+      expect(out.result).toBe("created");
+      if (out.result === "created") expect(out.alert.id).not.toBe(old.id);
       expect(fake.posted.some((p) => p.channel === "C_LC_OPEN_CLOSED")).toBe(false);
     });
   });
