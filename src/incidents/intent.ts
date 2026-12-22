@@ -13,6 +13,7 @@
 import { parseSeverity, selectableSeverities, severityCode, severityScheme } from "../status/severityScheme";
 import type { Env } from "../env";
 import { visibleText } from "./visibleText";
+import { isOnlyCommand } from "./otherCommands";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { isRoutingPath, type IncidentStatus, type IncidentSeverity, type RoutingPath } from "../status/types";
@@ -182,7 +183,8 @@ export function mentionEscalateTargets(
   const lead = text.slice(0, verb ? Math.min(verb.index, group.index) : group.index);
   const before = /^([\s\S]*\S)\s*[,:;.!–—-]\s*(?:(?:please|so|and)\s+)*$/i.exec(lead)?.[1].trim() ?? "";
   const courtesy = /^(?:(?:hey|hi|ok|okay|please|pls|thanks)[\s,]*)*[.!]*$/i;
-  const note = [after, before].find((s) => !courtesy.test(s)) ?? "";
+  // Another command to the bot is not a message for the person paged (#543).
+  const note = [after, before].find((s) => !courtesy.test(s) && !isOnlyCommand(s)) ?? "";
   return { targets, others: ids(text).filter((id) => !targets.includes(id)), note };
 }
 
@@ -366,7 +368,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
         const named = mentionEscalateTargets(text, picked);
         // The model's wording only fills in for a reason the text rules can't place
         // ("we need DB hands so page @A").
-        const said = typeof parsed.text === "string" && !parsed.text.includes("<@") ? parsed.text.trim() : "";
+        const said = typeof parsed.text === "string" && !parsed.text.includes("<@") && !isOnlyCommand(parsed.text) ? parsed.text.trim() : "";
         if (named) return normalizeIntent(raw, { action, targets: named.targets, others: named.others, text: named.note || said || undefined });
         return normalizeIntent(raw, { action, targets: picked ? [picked] : undefined, text: parsed.text });
       }
