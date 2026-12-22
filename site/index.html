@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>incident-management: Slack-first incident response on Cloudflare</title>
+  <meta name="description" content="An opinionated, serverless incident-management tool for one team and one Slack workspace. Runs on Cloudflare Workers, Durable Objects and D1.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top">incident-management</a>
+      <nav>
+        <a href="#quiet">Out of the way</a>
+        <a href="#uses">Use cases</a>
+        <a href="#how">How it works</a>
+        <a href="#watch">Watch</a>
+        <a href="features.html">Features</a>
+        <a href="#oncall">On-call</a>
+        <a href="#stack">Stack</a>
+        <a class="btn btn-sm" href="https://github.com/den-loke/incident-management">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero wrap">
+      <p class="eyebrow">Open source · Slack-first · Serverless</p>
+      <h1>Run incidents in Slack.<br>Keep the record without trying.</h1>
+      <p class="lede">
+        An opinionated incident-management tool for one team and one Slack workspace.
+        Declare in Slack, claim a role, post updates, page people, resolve with two
+        sign-offs. A web mirror, status page, on-call and post-mortems come with it.
+        It runs entirely on Cloudflare, with nothing to keep alive.
+      </p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/den-loke/incident-management">View the source</a>
+        <a class="btn btn-ghost" href="https://github.com/den-loke/incident-management/blob/main/docs/DEPLOY.md">Deploy your own</a>
+      </div>
+      <figure class="hero-shot">
+        <img src="img/pages-statuspage--incident-detail-active.png" alt="The web view of an active SEV1 incident, showing its activity, severity, roles and Slack channel link." width="960" height="1200">
+      </figure>
+    </section>
+
+    <!-- OUT OF THE WAY -->
+    <section id="quiet" class="band">
+      <div class="wrap split">
+        <div>
+          <h2>Helpful when you want it, out of the way when you don't</h2>
+          <p class="sub">Woken at 3am, you just want to jump on and fix it. You don't have to learn or use the tool to do that. It helps as much or as little as you want.</p>
+        </div>
+        <ul class="checks">
+          <li><strong>Work your way.</strong> Talk, investigate and fix the way you already do. The timeline, timers, channel topic and pinned card keep themselves current in the background.</li>
+          <li><strong>It listens, so you don't have to write it up.</strong> Everything said in the channel goes on the record. The summary, timeline and post-mortem draft are ready at the end.</li>
+          <li><strong>Help on request.</strong> Ask for a summary, a catch-up or the latest status whenever you want one, and ignore it when you don't.</li>
+          <li><strong>Only a few steps need a person:</strong> paging someone, the two-person resolve, and approving what customers see.</li>
+          <li><strong>Nudges, not gates.</strong> Update reminders stay short, and ignoring them never blocks anything.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- USE CASES -->
+    <section id="uses" class="wrap">
+      <h2>Many ways in, one place to run it</h2>
+      <p class="sub">Incidents start wherever someone notices the problem: an agent, a chat, an alert. Pick one, or step through them with the arrows (sample data).</p>
+      <div class="uc-car" role="region" aria-label="Use cases">
+        <input class="uc-r" type="radio" name="uc" id="r-agent" checked>
+        <input class="uc-r" type="radio" name="uc" id="r-chat">
+        <input class="uc-r" type="radio" name="uc" id="r-paged">
+        <input class="uc-r" type="radio" name="uc" id="r-alert">
+        <input class="uc-r" type="radio" name="uc" id="r-severity">
+        <input class="uc-r" type="radio" name="uc" id="r-ask">
+        <input class="uc-r" type="radio" name="uc" id="r-soak">
+        <input class="uc-r" type="radio" name="uc" id="r-resolve">
+        <input class="uc-r" type="radio" name="uc" id="r-report">
+        <input class="uc-r" type="radio" name="uc" id="r-partner">
+        <div class="uc-tabs">
+          <label for="r-agent">AI agent</label>
+          <label for="r-chat">Slack chat</label>
+          <label for="r-paged">Paged</label>
+          <label for="r-alert">Alert</label>
+          <label for="r-severity">Severity</label>
+          <label for="r-ask">Ask</label>
+          <label for="r-soak">Soak</label>
+          <label for="r-resolve">Resolve</label>
+          <label for="r-report">Reports</label>
+          <label for="r-partner">Partner outage</label>
+        </div>
+        <ol class="uc-track">
+        <li class="uc" id="uc-agent">
+          <div class="screen">
+            <p class="bar">AI assistant</p>
+            <div class="msgs">
+              <p class="m me s1">Checkout errors look high. Can you dig in?</p>
+              <p class="m s2"><span class="tool">your monitoring tools</span>Checkout 5xx hit 18% at 14:02, right after the payments deploy.</p>
+              <p class="m me s3">That's hitting customers. Raise an incident, SEV2.</p>
+              <p class="m s4"><span class="tool">incident-management · raise_incident</span>Opened <strong>INC-42</strong> · SEV2, with a Slack channel.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Investigate with an AI agent, raise it from there</h3>
+            <p>An agent digs through dashboards and logs with its own tools, then opens the incident through the MCP connector, without anyone switching apps.</p>
+            <div class="uc-nav">
+              <label for="r-partner" aria-label="Previous use case">←</label>
+              <span>1 / 10</span>
+              <label for="r-chat" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-chat">
+          <div class="screen">
+            <p class="bar"># payments-team</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Alex</span>Card payments failing for anyone else?</p>
+              <p class="m s2"><span class="who">Priya</span>Yes, 1 in 5 at checkout. That's big.</p>
+              <p class="m s3"><span class="who">Alex</span>@incident declare Card payments failing at checkout</p>
+              <p class="m bot s4"><span class="who">incident</span><strong>INC-43</strong> is open, with its own channel and a pinned dashboard.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>From a conversation to an incident</h3>
+            <p>When a chat turns serious, one @-mention declares it. The new channel, its dashboard and its timeline start right there.</p>
+            <div class="uc-nav">
+              <label for="r-agent" aria-label="Previous use case">←</label>
+              <span>2 / 10</span>
+              <label for="r-paged" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-paged">
+          <div class="screen">
+            <p class="bar">Lock screen · 2:14 am</p>
+            <div class="msgs">
+              <p class="m note s1"><span class="who">Paged</span>INC-43 · SEV1 · Card payments failing. Join the channel.</p>
+              <p class="m sys s2">Sam joined #inc-43 · page acknowledged</p>
+              <p class="m bot priv s3"><span class="who">Only visible to you</span>Catch-up: SEV1 for 25 min. Provider timeouts identified. Priya is Engineering Lead. Next update due 2:30.</p>
+              <p class="m s4"><span class="who">Sam</span>On it. Checking the retry config now.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Get paged, get caught up</h3>
+            <p>Escalations go out through Slack, then SMS and voice. Joining the channel acknowledges the page, and a private catch-up tells you what you missed.</p>
+            <div class="uc-nav">
+              <label for="r-chat" aria-label="Previous use case">←</label>
+              <span>3 / 10</span>
+              <label for="r-alert" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-alert">
+          <div class="screen">
+            <p class="bar"># alerts</p>
+            <div class="msgs">
+              <p class="m bot s1"><span class="who">Alert</span>Checkout latency p95 above 3 s for 10 min.</p>
+              <p class="m btns s2"><span class="b press">Create incident</span><span class="b">Add to open incident</span></p>
+              <p class="m bot s3"><span class="who">incident</span><strong>INC-44</strong> opened from this alert.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Alert to incident in one click</h3>
+            <p>Signed webhooks bring alerts in. One button opens the incident, or attaches the alert to one that's already open.</p>
+            <div class="uc-nav">
+              <label for="r-paged" aria-label="Previous use case">←</label>
+              <span>4 / 10</span>
+              <label for="r-severity" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-severity">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Priya</span>@incident this is sev1</p>
+              <p class="m bot s2"><span class="who">incident</span>Severity changed to <strong>SEV1 · Major</strong>. Now a Full response: Engineering, please take Engineering Lead.</p>
+              <p class="m btns s3"><span class="b press">Take Engineering Lead</span></p>
+              <p class="m sys s4">Sam is Engineering Lead</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Just say it</h3>
+            <p>Plain words change severity, status and roles. The pinned card and the channel topic stay current on their own.</p>
+            <div class="uc-nav">
+              <label for="r-alert" aria-label="Previous use case">←</label>
+              <span>5 / 10</span>
+              <label for="r-ask" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-ask">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Jordan</span>@incident what's the latest?</p>
+              <p class="m bot s2"><span class="who">incident · in thread</span>Identified: payment provider timeouts. A retry fix is deploying, Sam leads. Last update 6 min ago.</p>
+              <p class="m s3"><span class="who">Jordan</span>Thanks, telling the venues.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Ask, don't scroll</h3>
+            <p>Questions are answered from the incident's own record, in a thread, so the channel stays readable.</p>
+            <div class="uc-nav">
+              <label for="r-severity" aria-label="Previous use case">←</label>
+              <span>6 / 10</span>
+              <label for="r-soak" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-soak">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m s1"><span class="who">Sam</span>@incident monitoring until 2h: fix deployed</p>
+              <p class="m bot s2"><span class="who">incident</span>Monitoring until 4:40. Reminders paused until then.</p>
+              <p class="m bot s3"><span class="who">incident · 4:40</span>Check-back: is it still healthy?</p>
+              <p class="m btns s4"><span class="b press">Request resolve</span><span class="b">Extend 24h</span></p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Watch it, without the noise</h3>
+            <p>A monitoring soak pauses the update reminders, then asks one question at the check-back: resolve, or extend.</p>
+            <div class="uc-nav">
+              <label for="r-ask" aria-label="Previous use case">←</label>
+              <span>7 / 10</span>
+              <label for="r-resolve" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-resolve">
+          <div class="screen">
+            <p class="bar"># inc-43-card-payments-failing</p>
+            <div class="msgs">
+              <p class="m bot s1"><span class="who">incident</span>Sam asked to resolve. Someone else confirms.</p>
+              <p class="m btns s2"><span class="b press">Confirm resolve</span><span class="b">Cancel</span></p>
+              <p class="m sys s3">Priya confirmed · INC-43 resolved</p>
+              <p class="m bot s4"><span class="who">incident</span>Post-mortem draft ready, built from the timeline.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Resolve with two people</h3>
+            <p>One person requests and a different person confirms. The post-mortem drafts itself from the timeline.</p>
+            <div class="uc-nav">
+              <label for="r-soak" aria-label="Previous use case">←</label>
+              <span>8 / 10</span>
+              <label for="r-report" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-report">
+          <div class="screen">
+            <p class="bar">AI assistant</p>
+            <div class="msgs">
+              <p class="m me s1">How did last month go for incidents?</p>
+              <p class="m s2"><span class="tool">incident-management · get_report</span>6 incidents, 1 SEV1. Median time to resolve 48 min. 4 follow-ups still open.</p>
+              <p class="m me s3">Which follow-ups?</p>
+              <p class="m s4"><span class="tool">incident-management · list_follow_ups</span>Add retry limits to the payments client, plus 3 more.</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Reports for people and agents</h3>
+            <p>The web view has insights and history. Agents can pull the same reports and the follow-up backlog through MCP.</p>
+            <div class="uc-nav">
+              <label for="r-resolve" aria-label="Previous use case">←</label>
+              <span>9 / 10</span>
+              <label for="r-partner" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+
+        <li class="uc" id="uc-partner">
+          <div class="screen">
+            <p class="bar"># support</p>
+            <div class="msgs">
+              <p class="m bot s1"><span class="who">Partner status</span>Payment provider reports degraded performance.</p>
+              <p class="m bot s2"><span class="who">Partner status</span>Create incident opens it as Support-led · Partner outage, nobody paged.</p>
+              <p class="m btns s3"><span class="b press">Create incident</span></p>
+              <p class="m sys s4">Jordan is Customer Support Lead</p>
+            </div>
+          </div>
+          <div class="uc-text">
+            <h3>Partner outages, handled by Support</h3>
+            <p>When an upstream provider goes down, Support gets a notice and can run it without waking Engineering.</p>
+            <div class="uc-nav">
+              <label for="r-report" aria-label="Previous use case">←</label>
+              <span>10 / 10</span>
+              <label for="r-agent" aria-label="Next use case">→</label>
+            </div>
+          </div>
+        </li>
+      </ol>
+      </div>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section id="how" class="band">
+      <div class="wrap">
+        <h2>One incident, start to finish</h2>
+        <p class="sub">A fixed process, so nobody has to decide how to run it while things are on fire.</p>
+        <ol class="steps">
+          <li>
+            <span class="n">1</span>
+            <h3>Declare</h3>
+            <p><code>/incident declare</code> or the button on an alert opens a dedicated channel with a pinned dashboard card that stays current. The channel topic keeps one line of live status: state, severity, leads and the latest update.</p>
+          </li>
+          <li>
+            <span class="n">2</span>
+            <h3>Claim roles</h3>
+            <p>Two roles, no more: an <strong>Engineering Lead</strong> owns the fix, a <strong>Customer Support Lead</strong> owns comms and severity.</p>
+          </li>
+          <li>
+            <span class="n">3</span>
+            <h3>Keep people informed</h3>
+            <p>Update reminders on a timer, AI summaries for stakeholders, and a private catch-up for anyone who joins late.</p>
+          </li>
+          <li>
+            <span class="n">4</span>
+            <h3>Resolve together</h3>
+            <p>Engineering requests resolve; a <em>different</em> person confirms. No flow ever waits on a role nobody claimed.</p>
+          </li>
+          <li>
+            <span class="n">5</span>
+            <h3>Learn</h3>
+            <p>A drafted post-mortem from the incident timeline, with action items you can export to Jira and track to done.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- WALKTHROUGH -->
+    <section id="watch" class="wrap">
+      <h2>Watch one incident, start to finish</h2>
+      <p class="sub">A recorded drill with sample data, sped up: online orders failing at a restaurant group on a Friday night. Slack is on the left and the web view on the right. It goes from a merchant ticket to SEV1 and back, through an escalation, an AI agent's update, a monitoring soak, a two-person resolve and a published post-mortem.</p>
+      <figure class="video">
+        <video controls muted playsinline preload="none" poster="media/incident-walkthrough.jpg" width="1280" height="720">
+          <source src="media/incident-walkthrough.mp4" type="video/mp4">
+        </video>
+      </figure>
+    </section>
+
+    <!-- FEATURES -->
+    <section id="features" class="wrap">
+      <h2>Everything happens where the team already is</h2>
+      <div class="grid">
+        <article>
+          <h3>Talk to it</h3>
+          <p>@-mention the bot in plain words: <code>this is sev1</code>, <code>set status monitoring</code>, <code>escalate to @sam</code>, <code>summary?</code>. Slash commands and buttons do the same things.</p>
+          <a class="more" href="features.html#talk">Details →</a>
+        </article>
+        <article>
+          <h3>Escalations that are tracked</h3>
+          <p>Pull someone in and the channel sees whether the message landed, when they showed up, and who is on call next if they don't.</p>
+          <a class="more" href="features.html#escalate">Details →</a>
+        </article>
+        <article>
+          <h3>Status page with a human gate</h3>
+          <p>An internal status page is always on. Customer-facing updates are mirrored to Statuspage only after a person approves the wording.</p>
+          <a class="more" href="features.html#status">Details →</a>
+        </article>
+        <article>
+          <h3>Web mirror</h3>
+          <p>Sign in with Slack to see every incident, its timeline, roles, audit log and post-mortem. Every web action calls the same code as Slack.</p>
+          <a class="more" href="features.html#web">Details →</a>
+        </article>
+        <article>
+          <h3>Monitoring soak</h3>
+          <p>Say "monitoring until 24h" and reminders pause until the check-back, then one prompt: resolve, or extend.</p>
+          <a class="more" href="features.html#soak">Details →</a>
+        </article>
+        <article>
+          <h3>Maintenance windows</h3>
+          <p>Schedule maintenance; components flip to under-maintenance for the window, and overlapping incidents say so.</p>
+          <a class="more" href="features.html#status">Details →</a>
+        </article>
+        <article>
+          <h3>Insights and history</h3>
+          <p>Volume by severity, time to resolve, the follow-up backlog across incidents, and the history of past incidents.</p>
+          <a class="more" href="features.html#web">Details →</a>
+        </article>
+        <article>
+          <h3>Drills</h3>
+          <p>Practise on a clearly marked drill incident, with a drill on-call, so the real rotation is never paged by accident.</p>
+          <a class="more" href="features.html#drills">Details →</a>
+        </article>
+        <article>
+          <h3>MCP connector</h3>
+          <p>Give AI agents a revocable token to raise incidents, post updates and query reports. Every agent action lands in the audit log.</p>
+          <a class="more" href="features.html#mcp">Details →</a>
+        </article>
+      </div>
+      <div class="cta">
+        <a class="btn" href="features.html">See every feature in detail</a>
+      </div>
+    </section>
+
+    <!-- SCREENSHOTS -->
+    <section class="band">
+      <div class="wrap">
+        <h2>A quiet, plain interface</h2>
+        <p class="sub">Black and white, no clutter. Screenshots use sample data.</p>
+        <div class="shots">
+          <figure>
+            <img src="img/pages-statuspage--postmortem-editor.png" alt="Post-mortem editor with summary, impact, root cause and action items." loading="lazy" width="960" height="1200">
+            <figcaption>Post-mortems drafted from the timeline</figcaption>
+          </figure>
+          <figure>
+            <img src="img/pages-statuspage--escalation-timeline-story.png" alt="Timeline of an escalation, from page to acknowledgement." loading="lazy">
+            <figcaption>Escalation timeline</figcaption>
+          </figure>
+          <figure>
+            <img src="img/pages-statuspage--active-incident.png" alt="Internal status page showing an active incident." loading="lazy">
+            <figcaption>Internal status page</figcaption>
+          </figure>
+          <figure>
+            <img src="img/pages-statuspage--audit-log.png" alt="Audit log of incident actions from Slack, web and agents." loading="lazy">
+            <figcaption>Audit log</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- ON-CALL -->
+    <section id="oncall" class="wrap split">
+      <div>
+        <h2>On-call built in</h2>
+        <p class="sub">No separate paging product needed.</p>
+      </div>
+      <ul class="checks">
+        <li><strong>Rotations and overrides</strong> for the Engineering roster, generated by a cron.</li>
+        <li><strong>Alert ingestion</strong> over signed HTTP webhooks, including a Zendesk receiver.</li>
+        <li><strong>Escalation ladder</strong> through Slack, then SMS and voice via Twilio, with acknowledgement from any of them.</li>
+        <li><strong>Alert to incident</strong> in one click, or attach an alert to an incident that's already open.</li>
+        <li><strong>Partner status monitoring</strong>: when an upstream provider goes down, Support gets a notice without paging anyone.</li>
+      </ul>
+    </section>
+
+    <!-- STACK -->
+    <section id="stack" class="band">
+      <div class="wrap">
+        <h2>Serverless, single-tenant, opinionated</h2>
+        <div class="grid grid-3">
+          <article>
+            <h3>Cloudflare only</h3>
+            <p>Workers for HTTP, one Durable Object per incident owning its alarms, D1 as the source of truth, cron triggers for sweeps. No always-on process.</p>
+          </article>
+          <article>
+            <h3>Hard-coded on purpose</h3>
+            <p>Severities, roles, templates and workflow are fixed in code. It works with no setup; the few optional settings (what each severity means, the regions and the status-page components) ship with sensible defaults.</p>
+          </article>
+          <article>
+            <h3>Yours to run</h3>
+            <p>Deploy it to your own Cloudflare account and Slack workspace. Your incident data stays in your D1 database.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- GET STARTED -->
+    <section class="wrap closing">
+      <h2>Try it</h2>
+      <p class="sub">You can run a full fake incident locally with no Slack workspace and no AI key.</p>
+      <pre><code>npm ci &amp;&amp; npm --prefix web ci
+npm run dev                # wrangler dev, AUTH_MODE=bypass
+npm run dev:fake-incident  # drive a scripted incident</code></pre>
+      <div class="cta">
+        <a class="btn" href="https://github.com/den-loke/incident-management#readme">Read the README</a>
+        <a class="btn btn-ghost" href="https://github.com/den-loke/incident-management/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>Not a commercial product. Built in the open on GitHub.</p>
+  </footer>
+</body>
+</html>

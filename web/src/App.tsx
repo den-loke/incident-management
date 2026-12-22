@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import { fetchStatus, UnauthorizedError } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { LiveContext, useAutoRefresh } from "@/lib/live";
+import { fetchIncident, fetchStatus, UnauthorizedError } from "@/lib/api";
 import { LoginScreen } from "@/components/LoginScreen";
 import { AppShell } from "@/components/AppShell";
 import { CommandPalette, useCommandPalette } from "@/components/CommandPalette";
 import { DeclareIncidentDialog } from "@/components/IncidentActions";
-import { useRoute, matchRoute } from "@/lib/router";
+import { Navigate, Route, Routes, useParams } from "react-router";
+import { NavigationBridge } from "@/lib/router";
 import { StatusPageView } from "@/pages/StatusPageView";
 import { IncidentsListPage } from "@/pages/IncidentsListPage";
 import { IncidentDetailPage } from "@/pages/IncidentDetailPage";
@@ -16,6 +18,10 @@ import {
   MaintenancePage,
   AuditPage,
   DecisionGuidePage,
+  McpAgentsPage,
+  SeverityDefinitionsPage,
+  RegionsComponentsPage,
+  FeatureRequestsPage,
 } from "@/pages/sectionPages";
 import type { StatusResponse } from "@/types";
 
@@ -25,34 +31,65 @@ type State =
   | { kind: "error"; message: string }
   | { kind: "ready"; data: StatusResponse };
 
-function Routed({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
-  const path = useRoute();
-
-  const detail = matchRoute(path, "/incidents/:id");
-  if (detail) return <IncidentDetailPage id={detail.id} data={data} onChange={onChange} />;
-
-  switch (path) {
-    case "/incidents":
-      return <IncidentsListPage data={data} />;
-    case "/on-call":
-      return <OnCallPage />;
-    case "/maintenance":
-      return <MaintenancePage data={data} onChange={onChange} />;
-    case "/follow-ups":
-      return <FollowUpsPage />;
-    case "/insights":
-      return <InsightsPage />;
-    case "/teams":
-      return <TeamsPage />;
-    case "/audit":
-      return <AuditPage data={data} />;
-    case "/decision-guide":
-      return <DecisionGuidePage />;
-    case "/":
-      return <StatusPageView data={data} />;
-    default:
-      return <StatusPageView data={data} />;
+function IncidentRoute({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
+  const { id = "" } = useParams();
+  const inList = data.incidents.some((i) => i.id === id);
+  // Incidents older than the status payload's recent window are fetched by id,
+  // so links to them still open (#154). Refetched whenever the payload changes.
+  // The previous result stays on screen while a background refresh runs, so the
+  // page never remounts and typed text survives (#212).
+  const [extra, setExtra] = useState<{ id: string; data: StatusResponse | "missing" } | null>(null);
+  useEffect(() => {
+    if (inList) return;
+    let cancelled = false;
+    fetchIncident(id)
+      .then((r) => {
+        if (cancelled) return;
+        setExtra({
+          id,
+          data: r
+            ? {
+                ...data,
+                incidents: [...data.incidents, r.incident],
+                user_names: { ...data.user_names, ...r.user_names },
+              }
+            : "missing",
+        });
+      })
+      .catch(() => !cancelled && setExtra({ id, data: "missing" }));
+    return () => {
+      cancelled = true;
+    };
+  }, [id, inList, data]);
+  if (inList) return <IncidentDetailPage id={id} data={data} onChange={onChange} />;
+  if (extra === null || extra.id !== id) {
+    return <p className="text-sm text-muted-foreground">Loading incident…</p>;
   }
+  return (
+    <IncidentDetailPage id={id} data={extra.data === "missing" ? data : extra.data} onChange={onChange} />
+  );
+}
+
+function Routed({ data, onChange }: { data: StatusResponse; onChange: () => void }) {
+  return (
+    <Routes>
+      <Route path="/" element={<StatusPageView data={data} />} />
+      <Route path="/incidents" element={<IncidentsListPage data={data} />} />
+      <Route path="/incidents/:id" element={<IncidentRoute data={data} onChange={onChange} />} />
+      <Route path="/on-call" element={<OnCallPage />} />
+      <Route path="/maintenance" element={<MaintenancePage data={data} onChange={onChange} />} />
+      <Route path="/follow-ups" element={<FollowUpsPage />} />
+      <Route path="/insights" element={<InsightsPage />} />
+      <Route path="/teams" element={<TeamsPage />} />
+      <Route path="/severity-definitions" element={<SeverityDefinitionsPage />} />
+      <Route path="/regions-components" element={<RegionsComponentsPage />} />
+      <Route path="/audit" element={<AuditPage data={data} />} />
+      <Route path="/mcp-agents" element={<McpAgentsPage />} />
+      <Route path="/decision-guide" element={<DecisionGuidePage />} />
+      <Route path="/requests" element={<FeatureRequestsPage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
 }
 
 export default function App() {
@@ -60,10 +97,19 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useCommandPalette();
   const [declareOpen, setDeclareOpen] = useState(false);
 
+  const [live, setLive] = useState<{ updatedAt: number | null; tick: number }>({ updatedAt: null, tick: 0 });
+  const lastRefresh = useRef(0);
+  const getLastRefresh = useCallback(() => lastRefresh.current, []);
+
   const load = useCallback(() => {
     let cancelled = false;
+    lastRefresh.current = Date.now();
     fetchStatus()
-      .then((data) => !cancelled && setState({ kind: "ready", data }))
+      .then((data) => {
+        if (cancelled) return;
+        setState({ kind: "ready", data });
+        setLive((l) => ({ updatedAt: Date.now(), tick: l.tick + 1 }));
+      })
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof UnauthorizedError) setState({ kind: "login" });
@@ -75,6 +121,21 @@ export default function App() {
   }, []);
 
   useEffect(() => load(), [load]);
+
+  // Background refresh: a failed refetch keeps what's on screen rather than
+  // replacing the page with an error (only a lost session shows the login).
+  const refresh = useCallback(() => {
+    lastRefresh.current = Date.now();
+    fetchStatus()
+      .then((data) => {
+        setState((s) => (s.kind === "ready" || s.kind === "error" ? { kind: "ready", data } : s));
+        setLive((l) => ({ updatedAt: Date.now(), tick: l.tick + 1 }));
+      })
+      .catch((err) => {
+        if (err instanceof UnauthorizedError) setState({ kind: "login" });
+      });
+  }, []);
+  useAutoRefresh(refresh, state.kind === "ready", getLastRefresh);
 
   if (state.kind === "loading") {
     return (
@@ -93,7 +154,8 @@ export default function App() {
     );
   }
   return (
-    <>
+    <LiveContext.Provider value={live}>
+      <NavigationBridge />
       <AppShell
         viewer={state.data.viewer}
         onDeclare={load}
@@ -112,6 +174,6 @@ export default function App() {
         onClose={() => setDeclareOpen(false)}
         onDone={load}
       />
-    </>
+    </LiveContext.Provider>
   );
 }

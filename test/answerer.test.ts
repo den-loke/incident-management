@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildIncidentContext,
   renderContext,
+  readableTime,
   fallbackAnswer,
+  answerSystemPrompt,
   answerMention,
   FakeIncidentAnswerer,
   __setIncidentAnswerer,
@@ -21,6 +23,8 @@ import { __setControlsSlackClient } from "../src/incidents/controls";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { PostmortemStore } from "../src/postmortem/store";
+import { D1Db } from "../src/status/d1";
 
 describe("incident answerer", () => {
   const created: string[] = [];
@@ -51,6 +55,33 @@ describe("incident answerer", () => {
     return r;
   }
 
+  it("names the on-call as a working mention, or as flagged plain text (#236)", async () => {
+    const { incidentId } = await declare("On-call mention");
+    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const seed = async (rid: string, name: string) => {
+      await env.DB.prepare("INSERT INTO oncall_responders (id, name, phone, active, sort_order) VALUES (?, ?, NULL, 1, 0)").bind(rid, name).run();
+      await env.DB.prepare("INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES ('shift_236', ?, ?, ?, 1)")
+        .bind(rid, iso(-3600_000), iso(3600_000)).run();
+    };
+    const clean = async () => {
+      await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_236'").run();
+      await env.DB.prepare("DELETE FROM oncall_responders WHERE id IN ('U0ONCALL01', 'den')").run();
+    };
+    try {
+      await seed("U0ONCALL01", "Priya");
+      let ctx = await buildIncidentContext(env as any, incidentId);
+      expect(ctx!.onCall).toBe("<@U0ONCALL01>");
+      expect(renderContext(ctx!)).toContain("not the same as the incident roles");
+      await clean();
+      await seed("den", "den");
+      ctx = await buildIncidentContext(env as any, incidentId);
+      expect(ctx!.onCall).toContain("den (name only");
+      expect(ctx!.onCall).not.toContain("<@");
+    } finally {
+      await clean();
+    }
+  });
+
   it("buildIncidentContext reflects real incident state", async () => {
     const { incidentId, channelId } = await declare("Checkout down");
     await setSeverity(env as any, incidentId, "sev1");
@@ -64,6 +95,55 @@ describe("incident answerer", () => {
     expect(ctx!.status).toBe("identified");
     expect(ctx!.roles.some((r) => r.holder === "U_ENG")).toBe(true);
     expect(ctx!.timeline.some((t) => t.body.includes("found the bad deploy"))).toBe(true);
+  });
+
+  it("puts the saved post-mortem and its action items in the context (#307)", async () => {
+    const { incidentId } = await declare("Pool saturation");
+    let ctx = await buildIncidentContext(env as any, incidentId);
+    expect(ctx!.postmortem).toBeNull();
+    expect(renderContext(ctx!)).toContain("none saved yet");
+
+    const store = new PostmortemStore(new D1Db(env.DB));
+    try {
+      const pm = await store.saveDraft(incidentId, {
+        summary: "Connection pool ran out",
+        impact: "",
+        root_cause: "Pool size too small",
+        contributing_factors: "",
+        action_items: ["Add a pool saturation alert", "Raise the pool size", "Write the runbook <!channel>"],
+      });
+      const [alert, raise, runbook] = pm.action_items;
+      await store.setActionItemOwnerDue(alert.id, { owner: "Eddie", owner_slack_id: "U_EDDIE", due_at: "2026-12-12" });
+      await store.setActionItemOwnerDue(runbook.id, { owner: "Sam", owner_slack_id: null, due_at: null });
+      await store.setActionItemDone(raise.id, true);
+
+      ctx = await buildIncidentContext(env as any, incidentId);
+      expect(ctx!.postmortem!.status).toBe("draft");
+      expect(ctx!.postmortem!.actionItems).toHaveLength(3);
+      let text = renderContext(ctx!);
+      expect(text).toContain("DRAFT, not published yet");
+      expect(text).toContain("Root cause: Pool size too small");
+      expect(text).toMatch(/Add a pool saturation alert \| owner: <@U_EDDIE> \| due: 2026-12-12 \| open/);
+      expect(text).toMatch(/Raise the pool size \| owner: nobody yet \| due: no date \| DONE/);
+      expect(text).toMatch(/Write the runbook .* \| owner: Sam \(name only/);
+      // Text typed on the web can't ping the channel when the bot quotes it.
+      expect(text).not.toContain("<!channel>");
+
+      await store.publish(incidentId);
+      ctx = await buildIncidentContext(env as any, incidentId);
+      text = renderContext(ctx!);
+      expect(ctx!.postmortem!.publishedAt).toBeTruthy();
+      expect(text).toContain(`PUBLISHED at ${readableTime(ctx!.postmortem!.publishedAt!, ctx!.timeZone)}`);
+    } finally {
+      await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(incidentId).run();
+      await env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(incidentId).run();
+    }
+  });
+
+  it("says the post-mortem could not be loaded, not that there is none (#307)", () => {
+    const ctx = { postmortem: undefined } as unknown as IncidentContext;
+    Object.assign(ctx, { roles: [], timeline: [], durations: {}, maintenance: [] });
+    expect(renderContext(ctx)).toContain("could not be loaded");
   });
 
   it("buildIncidentContext returns null for an unknown incident", async () => {
@@ -94,6 +174,43 @@ describe("incident answerer", () => {
     expect(text).toContain("1h 0m"); // total duration formatted
   });
 
+  it("states the current status as live and gives every time a date and zone (#458)", () => {
+    const ctx: IncidentContext = {
+      incidentId: "INC-227",
+      name: "Menu sync lag",
+      status: "resolved",
+      severity: "SEV3",
+      routingPath: "internal",
+      createdAt: "2026-12-12T11:40:00.000Z",
+      resolvedAt: "2026-12-12T12:03:48.000Z",
+      roles: [],
+      onCall: null,
+      durations: { total_seconds: null, time_to_identify_seconds: null, time_to_resolve_seconds: null },
+      timeline: [{ at: "2026-12-12T12:03:48.000Z", status: "resolved", body: "sync caught up" }],
+      timeZone: "Australia/Melbourne",
+    };
+    const text = renderContext(ctx);
+    expect(text).toContain("Current state (live from the incident record");
+    expect(text).toContain("Status: resolved");
+    // 12:03 UTC is 23:03 the same day in Melbourne (AEDT, UTC+11).
+    expect(text).toContain("Resolved: 12 Dec 2026, 23:03 AEDT");
+    expect(text).toContain("Declared: 12 Dec 2026, 22:40 AEDT");
+    expect(text).toContain("[12 Dec 2026, 23:03 AEDT] (resolved) sync caught up");
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T/); // no raw ISO left
+
+    const prompt = answerSystemPrompt(ctx);
+    expect(prompt).toContain("live, current values");
+    expect(prompt).toContain("Never say the current status is unknown");
+    expect(prompt).toContain("never a bare clock time");
+    expect(prompt).not.toContain("timeline updates only");
+  });
+
+  it("readableTime falls back to UTC and leaves junk alone (#458)", () => {
+    expect(readableTime("2026-12-13T02:21:07.000Z")).toBe("13 Dec 2026, 02:21 UTC");
+    expect(readableTime("2026-12-13T02:21:07.000Z", "Not/AZone")).toBe("13 Dec 2026, 02:21 UTC");
+    expect(readableTime("x")).toBe("x");
+  });
+
   it("fallbackAnswer is grounded in status/severity/roles", () => {
     const ctx: IncidentContext = {
       incidentId: "INC-3",
@@ -113,6 +230,38 @@ describe("incident answerer", () => {
     expect(a).toContain("investigating");
     expect(a).toContain("SEV1");
     expect(a).toContain("<@U_ENG>");
+  });
+
+  it("never offers refused changes on a resolved incident (#444)", () => {
+    const base: IncidentContext = {
+      incidentId: "INC-9",
+      name: "$0 orders",
+      status: "resolved",
+      severity: "SEV2",
+      routingPath: "internal",
+      createdAt: "x",
+      resolvedAt: "y",
+      roles: [],
+      onCall: null,
+      durations: { total_seconds: null, time_to_identify_seconds: null, time_to_resolve_seconds: null },
+      timeline: [],
+    };
+    const notice =
+      "INC-9 is already resolved, so nothing was changed. If it's broken again, declare a new incident from a channel that isn't an incident channel and mention INC-9 in it.";
+    const fb = fallbackAnswer(base);
+    expect(fb).toContain(notice);
+    expect(fb).not.toContain("Ask me to");
+    const prompt = answerSystemPrompt(base);
+    expect(prompt).toContain(notice);
+    expect(prompt).not.toContain("suggest what you CAN do");
+    expect(prompt).toContain("never offer any of those");
+
+    // An open incident keeps the usual offer, in both places.
+    const open = { ...base, status: "investigating", resolvedAt: null };
+    expect(fallbackAnswer(open)).toContain("Ask me to post an update");
+    expect(fallbackAnswer(open)).not.toContain("already resolved");
+    expect(answerSystemPrompt(open)).toContain("suggest what you CAN do");
+    expect(answerSystemPrompt(open)).not.toContain("already resolved");
   });
 
   it("answerMention answers via the injected answerer", async () => {

@@ -8,13 +8,20 @@ run through Slack. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 current state, and what to build next (the source of intent for goal-driven
 development). The ordered feature list is [`ROADMAP.md`](ROADMAP.md).
 
+**Website:** the public site lives in [`site/`](site/) and is published to GitHub
+Pages by [`.github/workflows/pages.yml`](.github/workflows/pages.yml). Feature
+changes update it in the same PR (see [`.claude/skills/website/SKILL.md`](.claude/skills/website/SKILL.md)).
+
 ## Develop
 
 ```bash
-npm install
+npm ci && npm --prefix web ci
+npm run web:build   # vitest needs ./public from the web build
 npm run typecheck   # worker + scripts
-npm run test        # vitest (vitest-pool-workers) — deterministic, no network
+npm run test        # vitest (@cloudflare/vitest-plugin) — deterministic, no network
 ```
+
+CI (`.github/workflows/ci.yml`) runs exactly this gate on every PR and on `main`.
 
 ## Local development WITHOUT Slack
 

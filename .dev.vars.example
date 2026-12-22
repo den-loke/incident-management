@@ -8,6 +8,19 @@ SLACK_SIGNING_SECRET=...
 SLACK_CLIENT_ID=...
 SLACK_CLIENT_SECRET=...
 OPENAI_API_KEY=sk-...
+# Optional model overrides (src/ai/models.ts); default gpt-4o-mini when unset.
+# OPENAI_MODEL_FAST=gpt-6-luna
+# OPENAI_MODEL_SMART=gpt-6.2-sol
+
+# --- Optional: drills-only mode (#547). "true" refuses real incidents and alerts; Slack offers /drill. ---
+# DRILLS_ONLY=true
+
+# --- Optional: severity naming. sev (SEV1–SEV3, default), p0 (P0–P3) or p1 (P1–P4) ---
+# SEVERITY_SCHEME=sev
+
+# --- Optional: per-user MCP sign-in through Claude (#382). Both or neither. ---
+# MCP_EMA_ISSUER=https://identity.anthropic.com/issuers/<id>
+# MCP_ALLOWED_EMAIL_DOMAIN=example.com
 
 # --- Optional: enables the Statuspage mirror sink ---
 STATUSPAGE_API_KEY=
@@ -18,6 +31,11 @@ RECALLAI_API_KEY=
 
 # --- E2E only: set to "bypass" to stub the Slack session ---
 AUTH_MODE=
+
+# --- Optional: fake Slack/OpenAI clients (src/clients/deps.ts). Unset follows
+# AUTH_MODE=bypass; 1/true forces fakes on, 0/false forces them off. Ignored when
+# DEPLOYMENT_ENV=production. ---
+# FAKE_INTEGRATIONS=
 
 # When running locally, the dashboard is at http://localhost:8787/ and Slack
 # sign-in is gated. Either set AUTH_MODE=bypass (stub session, no real Slack),
@@ -34,3 +52,9 @@ AUTH_MODE=
 # With AUTH_MODE=bypass the Incident DO uses in-process fake Slack + OpenAI
 # clients; the internal status page is still written to the local D1.
 # =====================================================================
+
+# Practice API (agent-driven practice incidents; see docs/DEPLOY.md). Only runs
+# when DEPLOYMENT_ENV=test (set in wrangler.jsonc per env) AND this is set.
+# Never set it on production.
+# DEPLOYMENT_ENV=test
+# PRACTICE_API_TOKEN=

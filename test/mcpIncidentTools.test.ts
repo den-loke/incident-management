@@ -1,8 +1,19 @@
 import { env, SELF } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createAgentToken } from "../src/mcp/agentTokens";
+import { __setUsergroupClient } from "../src/teams/service";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../src/incidents/read";
 
-const TOKEN = "e2e-mcp-token"; // matches vitest.config.ts binding
+const CREATOR = "U_MCP_READ_CREATOR";
+let TOKEN = "";
+beforeAll(async () => {
+  __setUsergroupClient({ listUsers: async (id) => (id === "S_ENG_E2E" ? [CREATOR] : []), setUsers: async () => {} });
+  TOKEN = (await createAgentToken(env as any, "read-test-agent", CREATOR)).token;
+});
+afterAll(async () => {
+  __setUsergroupClient(null);
+  await env.DB.prepare("DELETE FROM mcp_agent_tokens WHERE created_by = ?").bind(CREATOR).run();
+});
 
 async function seedIncident(id: string) {
   // Declared at 00:00, identified 00:10, resolved 00:40 → durations derivable.
@@ -20,6 +31,13 @@ async function seedIncident(id: string) {
   await env.DB.prepare(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
   ).bind("iu_2", id, "Fixed", "resolved", "2026-09-02T00:40:00.000Z").run();
+}
+
+async function seedIncident2(id: string) {
+  await env.DB.prepare(
+    `INSERT INTO incidents (id, name, status, severity, routing_path, created_at, last_updated_at)
+     VALUES (?, 'Slow checkout', 'investigating', 'sev2', 'internal', ?, ?)`,
+  ).bind(id, "2026-09-02T01:00:00.000Z", "2026-09-02T01:00:00.000Z").run();
 }
 
 async function rpc(body: unknown) {
@@ -86,5 +104,60 @@ describe("per-incident read helpers + MCP tools", () => {
       params: { name: "get_incident", arguments: { incident_id: "INC-nope" } },
     })).json()) as { result: { isError: boolean } };
     expect(bad.result.isError).toBe(true);
+  });
+
+  it("get_incident and get_draft_report_data return components as a list and drop bookkeeping columns (#319)", async () => {
+    await seedIncident("INC-104");
+    await seedIncident2("INC-105");
+    await env.DB.prepare(
+      "UPDATE incidents SET components = ?, reminder_count = 3, last_reminded_at = ?, keep_until = ? WHERE id = ?",
+    ).bind('["cmp_office"]', "2026-09-02T00:20:00.000Z", "2026-09-09T00:00:00.000Z", "INC-104").run();
+
+    const call = async (name: string, id: string) => {
+      const res = (await (await rpc({
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { incident_id: id } },
+      })).json()) as { result: { content: { text: string }[]; isError: boolean } };
+      expect(res.result.isError).toBe(false);
+      return JSON.parse(res.result.content[0].text) as Record<string, any>;
+    };
+
+    const inc = await call("get_incident", "INC-104");
+    expect(inc.components).toEqual(["cmp_office"]);
+    expect(Array.isArray(inc.regions)).toBe(true);
+    for (const f of ["last_catch_up_ts", "last_catch_up_at", "soak_prompted_at", "last_reminded_at", "reminder_count", "keep_until"]) {
+      expect(inc).not.toHaveProperty(f);
+    }
+
+    const report = await call("get_draft_report_data", "INC-104");
+    expect(report.incident.components).toEqual(["cmp_office"]);
+    expect(report.incident).not.toHaveProperty("reminder_count");
+
+    // No components set: an empty list, not the string "[]".
+    expect((await call("get_incident", "INC-105")).components).toEqual([]);
+
+    // The helper other surfaces use keeps the bookkeeping but parses the list too.
+    const detail = await getIncidentDetail(env as any, "INC-104");
+    expect(detail!.components).toEqual(["cmp_office"]);
+    expect((detail as any).reminder_count).toBe(3);
+  });
+
+  it("the read tools trim incident_id like the write tools do (#508)", async () => {
+    await seedIncident("INC-106");
+    const call = async (name: string, incident_id: string) =>
+      ((await (await rpc({
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { incident_id } },
+      })).json()) as { result: { content: { text: string }[]; isError: boolean } }).result;
+
+    for (const name of ["get_incident", "get_incident_timeline", "get_draft_report_data"]) {
+      for (const padded of [" INC-106 ", "INC-106\n", "\tINC-106"]) {
+        const res = await call(name, padded);
+        expect(res.isError, `${name} ${JSON.stringify(padded)}`).toBe(false);
+      }
+      // Whitespace only is still a missing id, not a lookup of "".
+      const blank = await call(name, "   ");
+      expect(blank.isError).toBe(true);
+      expect(blank.content[0].text).toContain("(none)");
+    }
+    expect(JSON.parse((await call("get_incident", " INC-106 ")).content[0].text).id).toBe("INC-106");
   });
 });

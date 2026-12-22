@@ -34,16 +34,20 @@ export interface PostIncidentFlow {
  *   4. Action items filed (exported to the tracker) — n/a if none captured
  *   5. Post-mortem published
  * A step is `pending` until its predecessor is `done`; `blocked` is not used yet
- * (reserved) — everything is done/pending. `n/a` steps (no action items) count as
- * done so the flow can complete.
+ * (reserved) — everything is done/pending. `n/a` steps count as done so the flow
+ * can complete. Filing is n/a when there are no action items, for a drill (drill
+ * items are never exported, #317), and when no tracker is connected (#344).
  */
 export async function buildPostIncidentFlow(
   db: Db,
   incidentId: string,
   incidentStatus: IncidentStatus,
+  opts: { trackerConfigured?: boolean } = {},
 ): Promise<PostIncidentFlow> {
   const pm = await new PostmortemStore(db).get(incidentId);
   const items = pm?.action_items ?? [];
+  const drill = (await db.get<{ is_drill: number | null }>("SELECT is_drill FROM incidents WHERE id = ?", [incidentId]))?.is_drill === 1;
+  const trackerConfigured = opts.trackerConfigured ?? true;
 
   const resolved = incidentStatus === "resolved";
   const drafted = pm !== null;
@@ -54,18 +58,33 @@ export async function buildPostIncidentFlow(
 
   const done = (b: boolean): ChecklistState => (b ? "done" : "pending");
 
+  // n/a (no items, a drill, or no tracker) counts as done so the flow can complete.
+  function filedStep(): ChecklistItem {
+    const base = { key: "filed", label: "Action items filed to the tracker" };
+    if (!anyItems) return { ...base, state: "done", detail: "No action items to file." };
+    if (allFiled) return { ...base, state: "done", detail: "All action items exported to the tracker." };
+    if (drill) return { ...base, state: "done", detail: "Not applicable: a drill's action items are never filed to the tracker." };
+    if (!trackerConfigured) return { ...base, state: "done", detail: "Not applicable: no tracker is connected, so action items stay here." };
+    const unfiled = items.filter((i) => !i.jira_key).length;
+    return {
+      ...base,
+      state: "pending",
+      detail: published ? `${unfiled} not filed: the export on publish did not reach the tracker.` : `${unfiled} not yet filed (files on publish).`,
+    };
+  }
+
   const checklist: ChecklistItem[] = [
     {
       key: "resolved",
       label: "Incident resolved",
       state: done(resolved),
-      detail: resolved ? "Resolved via the two-person sign-off." : "Not yet resolved.",
+      detail: resolved ? await signoffDetail(db, incidentId) : "Not yet resolved.",
     },
     {
       key: "drafted",
       label: "Post-mortem drafted",
       state: done(drafted),
-      detail: drafted ? "Auto-drafted on resolve; editable in the web UI." : "Drafts on resolve.",
+      detail: drafted ? "Drafted; editable in the web UI. Resolving keeps what is already written." : "Drafts on resolve.",
     },
     {
       key: "action_items",
@@ -73,17 +92,7 @@ export async function buildPostIncidentFlow(
       state: done(captured),
       detail: captured ? `${items.length} action item(s).` : "No action items captured.",
     },
-    {
-      key: "filed",
-      label: "Action items filed to the tracker",
-      // n/a when there are none → counts as done so the flow can complete.
-      state: anyItems ? done(allFiled) : "done",
-      detail: !anyItems
-        ? "No action items to file."
-        : allFiled
-          ? "All action items exported to the tracker."
-          : `${items.filter((i) => !i.jira_key).length} not yet filed (files on publish).`,
-    },
+    filedStep(),
     {
       key: "published",
       label: "Post-mortem published",
@@ -97,4 +106,29 @@ export async function buildPostIncidentFlow(
     complete: checklist.every((c) => c.state === "done"),
     items: checklist,
   };
+}
+
+/**
+ * "Resolved via the two-person sign-off" plus who signed off, when the confirmed
+ * request is on record (#378). Names come from the cached Slack directory; an
+ * unknown id is shown as is. Falls back to the plain line (an older incident, or
+ * one resolved another way).
+ */
+async function signoffDetail(db: Db, incidentId: string): Promise<string> {
+  const plain = "Resolved via the two-person sign-off.";
+  try {
+    const req = await db.get<{ requested_by: string; confirmed_by: string | null }>(
+      "SELECT requested_by, confirmed_by FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NOT NULL",
+      [incidentId],
+    );
+    if (!req?.confirmed_by) return plain;
+    const name = async (actor: string): Promise<string> => {
+      const id = actor.replace(/^web:/, "");
+      const row = await db.get<{ display_name: string }>("SELECT display_name FROM slack_users WHERE slack_user_id = ?", [id]);
+      return row?.display_name ?? id;
+    };
+    return `Resolved via the two-person sign-off: requested by ${await name(req.requested_by)}, confirmed by ${await name(req.confirmed_by)}.`;
+  } catch {
+    return plain;
+  }
 }

@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/incidents/reminders";
+import { sweepStakeholderReminders, thresholdLabel, elapsedLabel, resolveNudgeTarget, __setReminderSlackClient } from "../src/incidents/reminders";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import type { Env } from "../src/env";
 
 function iso(minsAgo: number, from = Date.now()): string {
   return new Date(from - minsAgo * 60_000).toISOString();
@@ -72,6 +73,31 @@ describe("stakeholder-waiting reminders", () => {
     await wipe();
   });
 
+  it.each([
+    ["test", "sev1", 15_000],
+    ["test", "sev2", 15_000],
+    ["test", "sev3", 60_000],
+    ["production", "sev1", 900_000],
+    ["production", "sev3", 3_600_000],
+    [undefined, "sev1", 900_000],
+  ] as const)("uses exact stale and repeat-reminder boundaries in %s for %s", async (deployment, severity, threshold) => {
+    const timerEnv = { ...env, DEPLOYMENT_ENV: deployment, TIME_SCALE: "60" } as Env;
+    await seed({ id: "INC-SCALE", severity, lastUpdatedMinsAgo: 0 });
+    const start = new Date().toISOString();
+    const startMs = new Date(start).getTime();
+    await env.DB.prepare("UPDATE incidents SET created_at = ?, last_updated_at = ? WHERE id = 'INC-SCALE'")
+      .bind(start, start).run();
+
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold - 1))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold))).reminded).toBe(1);
+    // Second nudge backs off to 2x threshold after the first (#267).
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 3 * threshold - 1))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + 3 * threshold))).reminded).toBe(1);
+    const row = await env.DB.prepare("SELECT last_reminded_at FROM incidents WHERE id = 'INC-SCALE'")
+      .first<{ last_reminded_at: string }>();
+    expect(row?.last_reminded_at).toBe(new Date(startMs + 3 * threshold).toISOString());
+  });
+
   it("nudges a SEV1 quiet for >15 min, tagging the Customer Support Lead", async () => {
     await seed({ id: "INC-1", severity: "sev1", lastUpdatedMinsAgo: 20, csl: "U_CSL", el: "U_EL" });
     const r = await sweepStakeholderReminders(env as any);
@@ -105,6 +131,31 @@ describe("stakeholder-waiting reminders", () => {
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
   });
 
+  it("backs off, stops after MAX_REMINDERS, and re-arms on an update (#267)", async () => {
+    const T = 15 * 60_000;
+    await seed({ id: "INC-BO", severity: "sev1", lastUpdatedMinsAgo: 0, csl: "U_CSL" });
+    const t0 = Date.now();
+    await env.DB.prepare("UPDATE incidents SET created_at = ?, last_updated_at = ? WHERE id = 'INC-BO'")
+      .bind(new Date(t0).toISOString(), new Date(t0).toISOString()).run();
+    // Nudges land at 1x, then +1x, +2x, +4x, +8x threshold gaps.
+    let at = T;
+    for (let n = 0; n < 5; n++) {
+      expect((await sweepStakeholderReminders(env as any, new Date(t0 + at - 1))).reminded).toBe(0);
+      expect((await sweepStakeholderReminders(env as any, new Date(t0 + at))).reminded).toBe(1);
+      at += T * 2 ** (n + 1);
+    }
+    expect(fake.posted).toHaveLength(5);
+    expect(fake.posted[0].text).not.toContain("reminder ");
+    expect(fake.posted[4].text).toContain("reminder 5 of 5");
+    // Capped: nothing more however long it stays quiet.
+    expect((await sweepStakeholderReminders(env as any, new Date(t0 + 1000 * T))).reminded).toBe(0);
+    // An update after the last nudge re-arms the count.
+    const upd = new Date(t0 + 1000 * T + 1).toISOString();
+    await env.DB.prepare("UPDATE incidents SET last_updated_at = ? WHERE id = 'INC-BO'").bind(upd).run();
+    expect((await sweepStakeholderReminders(env as any, new Date(t0 + 1001 * T + 1))).reminded).toBe(1);
+    expect(fake.posted[5].text).not.toContain("reminder ");
+  });
+
   it("falls back to the Engineering Lead, then @channel, when no CSL", async () => {
     await seed({ id: "INC-6", severity: "sev1", lastUpdatedMinsAgo: 20, el: "U_EL" });
     await sweepStakeholderReminders(env as any);
@@ -128,5 +179,72 @@ describe("stakeholder-waiting reminders", () => {
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
     // Immediately again: last_reminded_at just set → within window → no-op.
     expect((await sweepStakeholderReminders(env as any)).reminded).toBe(0);
+  });
+
+  it("nudges someone other than the requester when a resolve request is pending (#146)", async () => {
+    await seed({ id: "INC-10", severity: "sev1", lastUpdatedMinsAgo: 1, csl: "U_CSL", el: "U0ENGINEER" });
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at) VALUES ('INC-10', 'U0ENGINEER', ?)",
+    ).bind(iso(20)).run();
+    expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
+    const text = fake.posted[0].text;
+    expect(text).toContain("<@U_CSL>");
+    expect(text).toContain("resolve requested by <@U0ENGINEER>");
+    expect(text).toContain("waiting for a second person");
+    expect(text).toContain("Confirm resolve or Cancel");
+    expect(text).not.toMatch(/✅|❌/);
+    expect(text).not.toContain("Post an update for stakeholders");
+    const audit = await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE target_id = 'INC-10' ORDER BY rowid DESC LIMIT 1",
+    ).first<{ action: string }>();
+    expect(audit?.action).toBe("incident.resolve_pending_reminder");
+  });
+
+  it("waits a full threshold after the resolve request before nudging", async () => {
+    // Quiet for 40 min, but the request is only 5 min old: no stakeholder nag either.
+    await seed({ id: "INC-11", severity: "sev1", lastUpdatedMinsAgo: 40, csl: "U_CSL", el: "U_ENG" });
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at) VALUES ('INC-11', 'U_ENG', ?)",
+    ).bind(iso(5)).run();
+    expect((await sweepStakeholderReminders(env as any)).reminded).toBe(0);
+  });
+
+  it("ignores a confirmed resolve request", async () => {
+    await seed({ id: "INC-12", severity: "sev1", lastUpdatedMinsAgo: 20, csl: "U_CSL", el: "U_ENG" });
+    await env.DB.prepare(
+      "INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at, confirmed_by, confirmed_at) VALUES ('INC-12', 'U_ENG', ?, 'U_CSL', ?)",
+    ).bind(iso(20), iso(1)).run();
+    await sweepStakeholderReminders(env as any);
+    expect(fake.posted[0].text).toContain("Post an update for stakeholders");
+  });
+});
+
+describe("resolveNudgeTarget", () => {
+  it("prefers the CSL, skips the requester (across surfaces), then falls back to @channel", () => {
+    expect(resolveNudgeTarget("U_ENG", "U_CSL", "U_ENG")).toBe("<@U_CSL>");
+    expect(resolveNudgeTarget("web:U_CSL", "U_CSL", "U_ENG")).toBe("<@U_ENG>");
+    expect(resolveNudgeTarget("U_X", null, "U_X")).toBe("<!channel>");
+    expect(resolveNudgeTarget("U_X", null, null)).toBe("<!channel>");
+  });
+});
+
+describe("elapsedLabel", () => {
+  it("reports real minutes when timers are not compressed", () => {
+    expect(elapsedLabel({ DEPLOYMENT_ENV: "production" } as Env, 20 * 60_000)).toBe("~20 min");
+  });
+  it("reports nominal time on compressed test timers", () => {
+    const t = { DEPLOYMENT_ENV: "test", TIME_SCALE: "60" } as Env;
+    expect(elapsedLabel(t, 15_000)).toBe("~15 min");
+    expect(elapsedLabel(t, 4 * 60_000)).toBe("~4 h");
+  });
+});
+
+describe("thresholdLabel", () => {
+  it("states the nominal threshold when timers are not compressed", () => {
+    expect(thresholdLabel("sev2", 900_000)).toBe("SEV2 threshold 15 min");
+  });
+  it("says the window is compressed on test instead of claiming 15 min", () => {
+    expect(thresholdLabel("sev2", 15_000)).toBe("SEV2 threshold 15 min, compressed to 15 s on test");
+    expect(thresholdLabel("sev3", 600_000)).toBe("SEV3 threshold 60 min, compressed to 10 min on test");
   });
 });

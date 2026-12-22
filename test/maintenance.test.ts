@@ -76,6 +76,19 @@ describe("scheduled maintenance", () => {
     expect(list.find((x) => x.id === w.id)?.status).toBe("completed");
   });
 
+  it("overlapping windows: the first to end leaves the component under maintenance", async () => {
+    await scheduleMaintenance(env as any, { title: "MW_short", components: [COMP], starts_at: iso(-60_000), ends_at: iso(60_000) });
+    const long = await scheduleMaintenance(env as any, { title: "MW_long", components: [COMP], starts_at: iso(-60_000), ends_at: iso(3600_000) });
+    await reconcileMaintenance(env as any);
+    expect(await compStatus()).toBe("under_maintenance");
+    // The short window ends; the long one is still running.
+    await reconcileMaintenance(env as any, new Date(Date.now() + 120_000));
+    expect(await compStatus()).toBe("under_maintenance");
+    // Cancelling the long one restores the component.
+    expect(await cancelMaintenance(env as any, long.id)).toBe(true);
+    expect(await compStatus()).toBe("operational");
+  });
+
   it("cancel restores components on an active window", async () => {
     const w = await scheduleMaintenance(env as any, {
       title: "MW_cancel",

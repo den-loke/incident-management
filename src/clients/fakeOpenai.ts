@@ -8,7 +8,7 @@ import type { SlackMessage } from "./slack";
  */
 export class FakeSummarizer implements Summarizer {
   calls: { incidentName: string; messages: SlackMessage[] }[] = [];
-  postmortemCalls: { incidentName: string; timeline: TimelineEntry[] }[] = [];
+  postmortemCalls: { incidentName: string; timeline: TimelineEntry[]; alreadyCaptured: string[] }[] = [];
 
   constructor(private readonly log = false) {}
 
@@ -26,8 +26,9 @@ export class FakeSummarizer implements Summarizer {
   async draftPostmortem(
     incidentName: string,
     timeline: TimelineEntry[],
+    opts: { alreadyCaptured?: string[] } = {},
   ): Promise<PostmortemDraftFields> {
-    this.postmortemCalls.push({ incidentName, timeline });
+    this.postmortemCalls.push({ incidentName, timeline, alreadyCaptured: opts.alreadyCaptured ?? [] });
     return {
       summary: `Post-mortem draft for "${incidentName}" (${timeline.length} timeline entries).`,
       impact: "Impact derived from the incident timeline.",

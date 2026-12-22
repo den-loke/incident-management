@@ -37,4 +37,9 @@ export class D1Db implements Db {
       .first<T>();
     return row ?? null;
   }
+
+  async batch(stmts: { sql: string; params?: unknown[] }[]): Promise<void> {
+    if (!stmts.length) return;
+    await this.db.batch(stmts.map((s) => this.db.prepare(s.sql).bind(...(s.params ?? []))));
+  }
 }

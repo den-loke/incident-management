@@ -85,6 +85,18 @@ describe("on-call rotation", () => {
     expect(now!.id).toBe(other);
   });
 
+  it("whoIsOnCall skips shifts and overrides held by an inactive responder (#205)", async () => {
+    const at = new Date();
+    const from = new Date(at.getTime() - 3600_000).toISOString();
+    const to = new Date(at.getTime() + 3600_000).toISOString();
+    await setOverride(env as any, R.a, from, to);
+    expect((await whoIsOnCall(env as any, at))!.id).toBe(R.a);
+    await env.DB.prepare("UPDATE oncall_responders SET active = 0 WHERE id = ?").bind(R.a).run();
+    const now = await whoIsOnCall(env as any, at);
+    expect(now?.id).not.toBe(R.a);
+    if (now) expect(now.active).toBe(1);
+  });
+
   it("whoIsOnCall returns null on an empty rotation (no deadlock)", async () => {
     await clean(); // no responders, no shifts
     const oc = await whoIsOnCall(env as any, new Date());

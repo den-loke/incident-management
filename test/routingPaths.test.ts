@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { InternalStatusSink } from "../src/status/internalSink";
 import { D1Db } from "../src/status/d1";
-import { rolesForPath, rolesBlocks } from "../src/roles/service";
+import { rolesFor, rolesBlocks } from "../src/roles/service";
 import { declareIncident } from "../src/incidents/commands";
 import {
   __setIncidentClientOverrides,
@@ -50,12 +50,12 @@ describe("routing paths — model", () => {
   });
 
   it("rolesForPath: internal = both roles, external = Support Lead only", () => {
-    expect(rolesForPath("internal")).toEqual(["engineering_lead", "customer_support_lead"]);
-    expect(rolesForPath("external")).toEqual(["customer_support_lead"]);
+    expect(rolesFor("internal", "sev3")).toEqual(["engineering_lead", "customer_support_lead"]);
+    expect(rolesFor("external", "sev3")).toEqual(["customer_support_lead"]);
   });
 
   it("rolesBlocks for external offers only one Take button", () => {
-    const blocks = rolesBlocks({}, rolesForPath("external")) as any[];
+    const blocks = rolesBlocks({}, rolesFor("external", "sev3")) as any[];
     const actions = blocks.find((b) => b.type === "actions");
     expect(actions.elements).toHaveLength(1);
     expect(actions.elements[0].value).toBe("customer_support_lead");
@@ -82,7 +82,7 @@ describe("routing paths — declare", () => {
   });
 
   it("external declare posts a roles panel with only the Support Lead button", async () => {
-    const { incidentId } = await declareIncident(env as any, "Upstream POS down", undefined, "sev2", "external");
+    const { incidentId } = await declareIncident(env as any, "Upstream POS down", undefined, "sev3", "external");
     const row = await env.DB.prepare("SELECT routing_path FROM incidents WHERE id = ?")
       .bind(incidentId).first<{ routing_path: string }>();
     expect(row?.routing_path).toBe("external");

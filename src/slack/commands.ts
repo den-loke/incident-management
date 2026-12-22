@@ -15,6 +15,7 @@
 //   /incident status <status> [note]
 //                               → advance THIS channel's incident lifecycle status
 //   /incident resolve [note]    → request resolution (joint sign-off) for THIS incident
+//   /incident request <title>   → add a feature request to the board (#164)
 //   /incident help / (unknown)  → usage
 //
 // The bare-declare path reuses the SAME declare modal the Home-tab "Declare
@@ -22,29 +23,35 @@
 // entry points share one modal and one view_submission handler on
 // /slack/interactivity. See docs/ARCHITECTURE.md §4.
 
+import { isIncidentResolved, resolvedBeforeSavedNotice, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
+import { SOAK_UNREADABLE_TEXT, isUnreadableSoak, parseSoakNote } from "../incidents/soak";
+import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
+import { visibleText } from "../incidents/visibleText";
+import { INCIDENT_NAME_MAX, drillName, isBareDrillTag, isDrillIncident, titleTooLongText } from "../incidents/drills";
+import { DRILLS_ONLY_NOTICE, DRILLS_ONLY_REFUSAL, isDrillsOnly, slashText } from "../incidents/drillsOnly";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
+import { auditSlack } from "../audit/log";
+import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
+import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
+import { FULL_RESPONSE_REQUIRED, ROUTING_PATH_LABEL } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import {
   INCIDENT_STATUSES,
   type IncidentStatus,
 } from "../status/types";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // --- Test/bypass seam, mirroring the other Slack-touching services. ---
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setCommandsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("slashCommands", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("slashCommands", env);
 }
 
 // Slack requires a status the human types; only the three PRE-resolved
@@ -77,9 +84,30 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident declare [title]` — open the declare form, or declare immediately when you pass a title",
   "• `/incident update <text>` — post an update to this incident channel",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
+  "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
-  "• `/incident escalate <@user> [message]` — page someone for more hands on this incident",
+  "• `/incident escalate <@user> [<@user>…] [message]` — page people for more hands on this incident",
+  "• `/incident route <full|partner|minor>` — Full response, or Support-led (partner outage / minor; SEV3 only)",
+  "• `/incident drill <title>` — start a drill: a practice incident that only involves the drill teams",
+  "• `/incident drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
+  "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
+
+/** `/drill help` (#547): the drill commands, which work in any install. */
+const DRILL_USAGE = [
+  "*/drill* — practice incidents that only involve the drill teams:",
+  "• `/drill <title>` (or `/drill start <title>`) — start a drill",
+  "• `/drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
+  "• `/drill update <text>` — post an update to this drill",
+  "• `/drill status <investigating|identified|monitoring> [note]` — advance this drill's status",
+  "• `/drill resolve [note]` — request resolution (a different person confirms)",
+  "• `/drill escalate <@user> [<@user>…] [message]` — pull people into this drill",
+  "• `/drill route <full|partner|minor>` — Full response, or Support-led (SEV3 only)",
+  "• `/drill request <idea>` — suggest a feature or improvement (works in any channel)",
+].join("\n");
+
+/** `/drill` subcommands that act on the drill whose channel they're typed in. */
+const DRILL_CHANNEL_SUBS = new Set(["update", "status", "resolve", "escalate", "route"]);
 
 /** Look up the incident that owns a Slack channel (null if the channel is unmapped). */
 async function incidentForChannel(
@@ -118,11 +146,31 @@ export async function handleSlackCommand(
   const params = new URLSearchParams(rawBody);
   const payload: SlashPayload = {
     command: params.get("command") ?? "",
-    text: params.get("text") ?? "",
+    // `&` arrives as `&amp;`; bodies (update, resolve note, escalate) are stored as typed (#361).
+    text: unescapeSlackAmp(params.get("text") ?? ""),
     user_id: params.get("user_id") ?? "unknown",
     channel_id: params.get("channel_id") ?? "",
     trigger_id: params.get("trigger_id") ?? "",
   };
+
+  const res = await dispatchCommand(payload, env, ctx);
+  // Drills-only mode (#547): every hint in a reply names `/drill`, not `/incident`.
+  return isDrillsOnly(env) ? withSlashText(env, res) : res;
+}
+
+/** Rewrite an ephemeral reply's text for drills-only mode. */
+async function withSlashText(env: Env, res: Response): Promise<Response> {
+  if (!(res.headers.get("content-type") ?? "").includes("json")) return res;
+  const body = (await res.json()) as Record<string, unknown>;
+  if (typeof body.text === "string") body.text = slashText(env, body.text);
+  return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
+}
+
+async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
+  // `/drill` (#547): its own subcommands, in any install. In drills-only mode
+  // it is the only command; `/incident` (an older manifest) is refused.
+  if (payload.command === "/drill") return handleDrillCommand(payload, env, ctx);
+  if (isDrillsOnly(env)) return ephemeral(DRILLS_ONLY_REFUSAL);
 
   const trimmed = payload.text.trim();
   const [subRaw, ...rest] = trimmed.split(/\s+/);
@@ -132,15 +180,25 @@ export async function handleSlackCommand(
   switch (sub) {
     case "":
     case "declare":
-      return handleDeclare(payload, arg, env, ctx);
+      // Slack escapes &, < and > in slash text; the title is stored as typed (#359).
+      return handleDeclare(payload, visibleText(unescapeSlackText(arg)), env, ctx);
     case "update":
-      return handleUpdate(payload, arg, env, ctx);
+      // Zero-width characters alone are not an update (#483).
+      return handleUpdate(payload, visibleText(arg), env, ctx);
     case "status":
       return handleStatus(payload, arg, env, ctx);
     case "resolve":
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
+    case "drill":
+      return handleDrill(payload, visibleText(arg), env, ctx);
+    case "route":
+      return handleRoute(payload, arg, env);
+    case "request":
+    case "suggest":
+      // Zero-width characters alone are not an idea (#537).
+      return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
     case "help":
       return ephemeral(USAGE);
     default:
@@ -149,16 +207,133 @@ export async function handleSlackCommand(
 }
 
 /**
+ * `/drill …` (#547). `/drill <title>` or `/drill start <title>` starts a drill,
+ * `/drill page` pages the drill on-call, and the in-channel commands work like
+ * their `/incident` versions but only in a drill's channel. A first word that
+ * names a subcommand is the subcommand; `start` lets a title begin with one.
+ */
+async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const trimmed = payload.text.trim();
+  const [subRaw, ...rest] = trimmed.split(/\s+/);
+  const sub = (subRaw ?? "").toLowerCase();
+  const arg = rest.join(" ").trim();
+  if (sub === "" || sub === "help") {
+    return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${DRILL_USAGE}` : DRILL_USAGE);
+  }
+  if (sub === "start") return handleDrill(payload, visibleText(unescapeSlackText(arg)), env, ctx);
+  if (sub === "page") return handleDrill(payload, "page", env, ctx);
+  if (sub === "request" || sub === "suggest") {
+    return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
+  }
+  if (DRILL_CHANNEL_SUBS.has(sub)) {
+    // Only on a drill: `/drill resolve` must never touch a real incident.
+    const here = await incidentForChannel(env, payload.channel_id);
+    if (here && !(await isDrillIncident(env, here))) {
+      return ephemeral(
+        isDrillsOnly(env)
+          ? `\`/drill ${sub}\` works only in a drill's channel, and ${here} isn't a drill.`
+          : `\`/drill ${sub}\` works in a drill's channel. ${here} is a real incident: use \`/incident ${sub}\` here.`,
+      );
+    }
+    switch (sub) {
+      case "update":
+        return handleUpdate(payload, visibleText(arg), env, ctx);
+      case "status":
+        return handleStatus(payload, arg, env, ctx);
+      case "resolve":
+        return handleResolve(payload, arg, env, ctx);
+      case "escalate":
+        return handleEscalate(payload, arg, env, ctx);
+      default:
+        return handleRoute(payload, arg, env);
+    }
+  }
+  // Anything else is a drill title.
+  return handleDrill(payload, visibleText(unescapeSlackText(trimmed)), env, ctx);
+}
+
+/**
+ * `/incident drill <title>` starts a drill; `/incident drill page`, typed in a
+ * drill's channel, pages the drill on-call (#317). A drill runs through the
+ * real engine but only ever involves the drill teams.
+ */
+async function handleDrill(
+  payload: SlashPayload,
+  arg: string,
+  env: Env,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
+  if (arg.trim().toLowerCase() === "page") {
+    if (!here) return ephemeral("Run `/incident drill page` inside a drill's channel. Start one with `/incident drill <title>`.");
+    const { pageDrillOnCall, drillPageText } = await import("../incidents/drillPage");
+    // Refusals are answered straight away; a page that will go out runs in the background.
+    const { isDrillIncident } = await import("../incidents/drills");
+    if (!(await isDrillIncident(env, here))) return ephemeral(drillPageText({ result: "not_a_drill" }));
+    ctx.waitUntil(
+      (async () => {
+        const outcome = await pageDrillOnCall(env, here, payload.user_id);
+        if (outcome.result !== "paged") {
+          await buildSlack(env).postEphemeral(payload.channel_id, payload.user_id, drillPageText(outcome));
+        }
+      })().catch(() => {}),
+    );
+    return ephemeral("Paging the drill on-call…");
+  }
+  if (here) {
+    const { alreadyInIncidentText } = await import("./eventRouter");
+    const { isIncidentResolved } = await import("../incidents/openGuard");
+    // A resolved drill can't be paged (#445), so only offer that while it's live.
+    if (await isIncidentResolved(env, here).catch(() => false)) return ephemeral(alreadyInIncidentText(here, true));
+    return ephemeral(`${alreadyInIncidentText(here)} To page the drill on-call here, use \`/incident drill page\`.`);
+  }
+  if (!arg || isBareDrillTag(arg)) {
+    return ephemeral(
+      "Usage: `/incident drill <title>` starts a drill. It runs like a real incident but only invites and pages the drill teams, and nothing goes to Statuspage or Jira.",
+    );
+  }
+  // The stored name gains a "[DRILL] " tag, so measure that (#348).
+  const drillTitle = drillName(arg);
+  if (drillTitle.length > INCIDENT_NAME_MAX) return ephemeral(titleTooLongText(drillTitle.length));
+  ctx.waitUntil(
+    (async () => {
+      const { incidentId, channelId, duplicate } = await declareIncident(env, arg, undefined, undefined, undefined, {
+        declaredBy: payload.user_id,
+        sourceChannel: payload.channel_id || undefined,
+        dedupe: true,
+        drill: true,
+      });
+      if (duplicate) return;
+      await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash", drill: true });
+      await buildSlack(env)
+        .postMessage(channelId, `Drill started by <@${payload.user_id}>.`)
+        .catch(() => {});
+    })(),
+  );
+  return ephemeral(`Starting drill *${arg}*… I'll spin up its channel now.`);
+}
+
+/** Reply for a slash declare whose title is only a drill tag (#347). */
+const DECLARE_TAG_ONLY =
+  "What's wrong? Add a short title after the tag, for example `/incident declare [DRILL] checkout is returning errors`. Nothing was declared.";
+
+/**
  * `/incident declare` — bare opens the modal; with a title declares immediately
  * (default SEV2, changeable in-channel afterwards). Both paths converge on the
  * shared declareIncident() so behaviour matches the web + message-trigger paths.
  */
-function handleDeclare(
+async function handleDeclare(
   payload: SlashPayload,
   title: string,
   env: Env,
   ctx: ExecutionContext,
-): Response {
+): Promise<Response> {
+  // Already in an incident's channel: don't open another from here (#200).
+  const here = payload.channel_id ? await incidentForChannel(env, payload.channel_id) : null;
+  if (here) {
+    const { alreadyInIncidentReply } = await import("./eventRouter");
+    return ephemeral(await alreadyInIncidentReply(env, here));
+  }
   if (!title) {
     // Open the SHARED declare modal (same one the Home-tab button opens).
     // views.open needs the trigger_id promptly; do it in waitUntil and ack with
@@ -166,15 +341,39 @@ function handleDeclare(
     ctx.waitUntil(openDeclareModal(env, payload.trigger_id).catch(() => {}));
     return new Response(null, { status: 200 });
   }
+  // Only a drill tag ("[E2E]", "[DRILL]") is no title at all (#347).
+  if (isBareDrillTag(title)) return ephemeral(DECLARE_TAG_ONLY);
+  // Same 200-character limit as the web, MCP and practice doors (#348).
+  if (title.length > INCIDENT_NAME_MAX) return ephemeral(titleTooLongText(title.length));
   ctx.waitUntil(
     (async () => {
-      const { channelId } = await declareIncident(env, title);
+      const { incidentId, channelId, duplicate } = await declareIncident(env, title, undefined, undefined, undefined, {
+        declaredBy: payload.user_id,
+        sourceChannel: payload.channel_id || undefined,
+        dedupe: true,
+      });
+      if (duplicate) {
+        // Nothing new was opened (#147). The source channel got the pointer;
+        // when declared from the incident channel itself, say it there.
+        if (!payload.channel_id || payload.channel_id === channelId) {
+          await buildSlack(env).postMessage(channelId, `<@${payload.user_id}> ${duplicate.notice}`).catch(() => {});
+        }
+        return;
+      }
+      await auditSlack(env, payload.user_id, "incident.declare", { type: "incident", id: incidentId }, { via: "slash" });
       await buildSlack(env)
         .postMessage(channelId, `Incident declared by <@${payload.user_id}>.`)
         .catch(() => {});
     })(),
   );
   return ephemeral(`Declaring *${title}*… I'll spin up its channel now.`);
+}
+
+/** Ephemeral follow-up to the caller when an accepted command wasn't saved (#495). Best-effort. */
+async function tellNotSaved(env: Env, payload: SlashPayload, text: string): Promise<void> {
+  await buildSlack(env)
+    .postEphemeral(payload.channel_id, payload.user_id, text)
+    .catch(() => {});
 }
 
 /** `/incident update <text>` — post an update to THIS channel's incident. */
@@ -187,8 +386,17 @@ async function handleUpdate(
   if (!text) return ephemeral("Usage: `/incident update <what changed>`");
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   ctx.waitUntil(
-    postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`),
+    (async () => {
+      // A resolve can land between the check above and this write; then nothing
+      // is saved, so say so instead of leaving "Update posted" standing (#495).
+      if (!(await postIncidentUpdate(env, incidentId, `<@${payload.user_id}>: ${text}`))) {
+        await tellNotSaved(env, payload, resolvedBeforeSavedNotice(incidentId));
+        return;
+      }
+      await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status: null, via: "slash" });
+    })(),
   );
   return ephemeral(`Update posted: “${text}”`);
 }
@@ -203,9 +411,13 @@ async function handleStatus(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const [statusRaw, ...noteParts] = arg.split(/\s+/);
-  const status = (statusRaw ?? "").toLowerCase();
-  const note = noteParts.join(" ").trim();
+  const statusRaw = arg.trim().split(/\s+/)[0] ?? "";
+  // Punctuation after the status word is how people type it ("identified: bad
+  // deploy", "identified, bad deploy"), so it separates the note like a space (#324).
+  const typed = arg.trim().match(/^([a-z]+)(?:[\s:,.;\-—–]+([\s\S]*))?$/i);
+  const status = (typed?.[1] ?? "").toLowerCase();
+  // A note of only zero-width characters is no note (#483).
+  const note = visibleText(typed?.[2]);
   const allowed = SETTABLE_STATUSES as readonly string[];
   if (!allowed.includes(status)) {
     return ephemeral(
@@ -215,11 +427,76 @@ async function handleStatus(
   }
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
-  const body = note || `Status set to *${status}* by <@${payload.user_id}>.`;
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
+  const elsewhere = await wrongIncidentNamed(env, note, incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
+  // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
+  if (status === "monitoring" && isUnreadableSoak(note)) {
+    return ephemeral(SOAK_UNREADABLE_TEXT);
+  }
+  const soak = status === "monitoring" ? parseSoakNote(note) : undefined;
+  const body = (soak ? soak.rest : note) || `Status set to *${status}* by <@${payload.user_id}>.`;
   ctx.waitUntil(
-    postIncidentUpdate(env, incidentId, body, status as IncidentStatus),
+    (async () => {
+      const saved = await postIncidentUpdate(env, incidentId, body, status as IncidentStatus, {
+        by: `<@${payload.user_id}>`,
+        soakMs: soak?.durationMs,
+      });
+      if (!saved) {
+        await tellNotSaved(env, payload, resolvedBeforeSavedNotice(incidentId, "status change"));
+        return;
+      }
+      await auditSlack(env, payload.user_id, "incident.update.post", { type: "incident", id: incidentId }, { status, via: "slash", ...(soak ? { soak_ms: soak.durationMs } : {}) });
+    })(),
   );
-  return ephemeral(`Status → *${status}*.`);
+  return ephemeral(
+    soak
+      ? `Status → *${status}*. I'll check back in ${soakDurationLabel(soak.durationMs)} and hold the update reminders until then.`
+      : `Status → *${status}*.`,
+  );
+}
+
+/** Usage line for `/incident route`, in the response names (#366). Exported for tests. */
+export const ROUTE_USAGE =
+  "Usage: `/incident route <full|partner|minor>`. *Full response* = Engineering Lead and Support Lead; " +
+  "*Support-led* (`partner` for a partner outage, `minor` otherwise) = Support Lead only, nobody paged, SEV3 only. " +
+  "`internal`, `external`, `support` and `support-led` also work.";
+
+/** `/incident route <full|partner|minor>` — change the response (#202, #366). */
+async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
+  const { setRoutingPath, parseRoute } = await import("../incidents/routing");
+  const [want = "", ...restWords] = arg.trim().split(/\s+/);
+  const to = parseRoute(want === "support-only" ? "support" : want);
+  if (!to) return ephemeral(ROUTE_USAGE);
+  const incidentId = await incidentForChannel(env, payload.channel_id);
+  if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  // "route minor INC-<other> is support only" typed here was meant for the other incident (#471).
+  const elsewhere = await wrongIncidentNamed(env, restWords.join(" "), incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
+  const outcome = await setRoutingPath(env, incidentId, to, payload.user_id);
+  if (outcome === "resolved") return ephemeral(resolvedNotice(incidentId));
+  if (outcome === "full_required") {
+    return ephemeral(`${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`);
+  }
+  if (outcome === "changed") {
+    await auditSlack(env, payload.user_id, "incident.route.set", { type: "incident", id: incidentId }, { routing_path: to, via: "slash" });
+    return ephemeral(`Response → *${ROUTING_PATH_LABEL[to]}*.`);
+  }
+  return ephemeral(`${incidentId} is already ${ROUTING_PATH_LABEL[to]}.`);
+}
+
+/**
+ * A state-changing slash command typed in one incident's channel whose note
+ * names a DIFFERENT, known incident was most likely meant for that one: the
+ * reply that points at the right channel, or undefined to carry on. The same
+ * rule as @mention commands (#323); used by status, resolve (#394), route and
+ * escalate (#471). `/incident update` is exempt because an update body naming
+ * another incident is normal (#394).
+ */
+async function wrongIncidentNamed(env: Env, note: string, incidentId: string): Promise<string | undefined> {
+  const { otherIncidentNamed, wrongChannelText } = await import("./eventRouter");
+  const other = await otherIncidentNamed(new D1Db(env.DB), note, incidentId);
+  return other ? wrongChannelText(incidentId, other, "`/incident update <text>`") : undefined;
 }
 
 /** `/incident resolve [note]` — request resolution (joint sign-off). */
@@ -231,14 +508,14 @@ async function handleResolve(
 ): Promise<Response> {
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
+  const elsewhere = await wrongIncidentNamed(env, note, incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
   ctx.waitUntil(
-    requestResolve(
-      env,
-      incidentId,
-      payload.channel_id,
-      payload.user_id,
-      note || undefined,
-    ),
+    (async () => {
+      await requestResolve(env, incidentId, payload.channel_id, payload.user_id, note || undefined);
+      await auditSlack(env, payload.user_id, "incident.resolve.request", { type: "incident", id: incidentId }, { via: "slash" });
+    })(),
   );
   return ephemeral(
     "Resolution requested — a different person needs to confirm in-channel.",
@@ -263,34 +540,73 @@ async function handleEscalate(
   // ids are alphanumeric, a strict subset.)
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
-  const m = arg.match(/^<@([A-Z0-9_]+)(?:\|[^>]*)?>\s*(.*)$/i);
-  if (!m) {
+  const { parseEscalateTargets, escalateRefusal, escalateToUser, ESCALATE_MAX_TARGETS } = await import("../incidents/escalate");
+  const parsed = parseEscalateTargets(arg);
+  if (!parsed) {
     return ephemeral("Usage: `/incident escalate <@user> [message]` — mention who to page.");
   }
-  const targetId = m[1];
-  const note = m[2].trim();
+  const { note } = parsed;
+  // A note naming another open incident means the page was meant for that one (#471).
+  const elsewhere = await wrongIncidentNamed(env, note, incidentId);
+  if (elsewhere) return ephemeral(elsewhere);
+  // Nobody is pulled into a closed incident (#540).
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
+  // Everyone mentioned up front is paged (#335), not only the first; yourself
+  // and the incident app are refused with a reason instead of "paged".
+  const slack = buildSlack(env);
+  const lines: string[] = [];
+  const targets: string[] = [];
+  // Checked in parallel: Slack needs the reply within 3 seconds.
+  const checked = parsed.targets.slice(0, ESCALATE_MAX_TARGETS);
+  const refusals = await Promise.all(checked.map((t) => escalateRefusal(slack, payload.user_id, t)));
+  checked.forEach((t, i) => (refusals[i] ? lines.push(refusals[i]!) : targets.push(t)));
+  for (const t of parsed.targets.slice(ESCALATE_MAX_TARGETS)) {
+    lines.push(`Not paged <@${t}>: at most ${ESCALATE_MAX_TARGETS} people per escalate.`);
+  }
+  if (targets.length === 0) return ephemeral(lines.join("\n"));
 
   ctx.waitUntil(
     (async () => {
-      const slack = buildSlack(env);
-      const channelMention = `<#${payload.channel_id}>`;
       const reason = note ? `: “${note}”` : ".";
-      // DM the target (Slack treats a user id as a valid channel for chat.postMessage).
-      await slack
-        .postMessage(
-          targetId,
-          `:rotating_light: <@${payload.user_id}> is pulling you into incident ${channelMention}${reason}`,
-        )
-        .catch(() => {});
-      // Visible note in the incident channel.
-      await slack
-        .postMessage(
-          payload.channel_id,
-          `<@${payload.user_id}> escalated to <@${targetId}> for more hands${reason}`,
-        )
-        .catch(() => {});
+      for (const target of targets) {
+        await escalateToUser(env, slack, {
+          incidentId,
+          channelId: payload.channel_id,
+          from: payload.user_id,
+          target,
+          reason,
+          via: "slash",
+        });
+      }
     })(),
   );
-  return ephemeral(`Paged <@${targetId}> to help on this incident.`);
+  // The DM has not been sent yet: say "paging", and that the channel will say
+  // if it could not be delivered, rather than promise it landed.
+  const who = targets.map((t) => `<@${t}>`).join(", ");
+  lines.unshift(`Paging ${who} to help on this incident. The channel will say if a message could not be delivered.`);
+  return ephemeral(lines.join("\n"));
 }
 
+
+/**
+ * `/incident request <idea>` — add a feature request to the board (#164), with
+ * the caller's upvote. Works in any channel. Bare, it links to the board.
+ */
+async function handleFeatureRequest(payload: SlashPayload, title: string, env: Env): Promise<Response> {
+  const board = boardUrl(env);
+  if (!title) {
+    return ephemeral(
+      `Usage: \`/incident request <your idea>\`. Everyone's requests are on the board, where you can upvote them: <${board}|Feature requests>`,
+    );
+  }
+  const invalid = validateRequest(title, "");
+  if (invalid === "title_too_long") {
+    return ephemeral(`Keep the title under ${TITLE_MAX} characters, then add details on the board: <${board}|Feature requests>`);
+  }
+  const created = await createRequest(env, { title, createdBy: payload.user_id });
+  await auditSlack(env, payload.user_id, "feature_request.create", { type: "feature_request", id: created.id }, { via: "slash", title });
+  return ephemeral(
+    `Added *${escapeMrkdwn(created.title)}* to the feature request board with your upvote. ` +
+      `<${boardUrl(env, created.id)}|Add details or see what others asked for>`,
+  );
+}

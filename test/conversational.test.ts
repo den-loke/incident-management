@@ -1,20 +1,21 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
-import { ruleClassify, stripMention, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
+import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
   __resetIncidentClientOverrides,
   __setIncidentClientOverrides,
 } from "../src/incident";
-import { __setJointResolveSlackClient, getResolutionRequest } from "../src/incidents/jointResolve";
+import { __setJointResolveSlackClient, confirmResolve, getResolutionRequest, requestResolve } from "../src/incidents/jointResolve";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setControlsSlackClient } from "../src/incidents/controls";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 
 describe("intent — ruleClassify", () => {
   it("stripMention removes a leading bot mention", () => {
@@ -23,6 +24,17 @@ describe("intent — ruleClassify", () => {
   it("update please → update", () => {
     expect(ruleClassify("<@U_BOT> update please").action).toBe("update");
   });
+  it("mark this as monitoring → status with no note", () => {
+    const i = ruleClassify("<@U_BOT> mark this as monitoring");
+    expect(i).toMatchObject({ action: "status", status: "monitoring" });
+    expect(i.text).toBeUndefined();
+  });
+
+  it("status note is the text after the status word", () => {
+    const i = ruleClassify("<@U_BOT> set status to identified: vendor confirmed a bad deploy");
+    expect(i).toMatchObject({ action: "status", status: "identified", text: "vendor confirmed a bad deploy" });
+  });
+
   it("set status to identified → status", () => {
     const i = ruleClassify("<@U_BOT> set status to identified");
     expect(i.action).toBe("status");
@@ -43,6 +55,20 @@ describe("intent — ruleClassify", () => {
   });
   it("resolve → resolve", () => {
     expect(ruleClassify("<@U_BOT> resolve please").action).toBe("resolve");
+  });
+  it("isQuestion tells questions from instructions", () => {
+    expect(isQuestion("<@U_BOT> what is the current status and who is leading?")).toBe(true);
+    expect(isQuestion("<@U_BOT> who is the lead")).toBe(true);
+    expect(isQuestion("<@U_BOT> summarize please")).toBe(false);
+    expect(isQuestion("<@U_BOT> post a summary")).toBe(false);
+  });
+  it("explicitUpdateBody returns the text after `update:` verbatim (#208)", () => {
+    expect(explicitUpdateBody("<@U_BOT> update: pool raised, monitoring")).toBe("pool raised, monitoring");
+    expect(explicitUpdateBody("<@U_BOT> post an update: vendor says ETA 10:30")).toBe("vendor says ETA 10:30");
+    expect(explicitUpdateBody("<@U_BOT> Update:  multi\nline  ")).toBe("multi\nline");
+    expect(explicitUpdateBody("<@U_BOT> update please")).toBeUndefined();
+    expect(explicitUpdateBody("<@U_BOT> update:")).toBeUndefined();
+    expect(explicitUpdateBody("<@U_BOT> set status to identified: update: x")).toBeUndefined();
   });
   it("gibberish → unknown", () => {
     expect(ruleClassify("<@U_BOT> asdfghjkl").action).toBe("unknown");
@@ -85,6 +111,63 @@ describe("conversational control — router dispatch", () => {
     return { incidentId, channelId };
   }
 
+  it("@bot update: <body> posts the body as typed even when the model trims it (#208)", async () => {
+    // A model classifier that picks the right action but shortens the text.
+    __setIntentClassifier(() => ({
+      classify: async () => ({ action: "update", text: "balance service connection pool raised" }),
+    }));
+    const { incidentId, channelId } = await declareInChannel("CV verbatim update");
+    const res = await routeSlackEvent(
+      mention(channelId, "<@U_BOT> update: balance service connection pool raised, monitoring"),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "mention-actioned", intent: "update" });
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    expect(updates.some((u) => u.body.endsWith("balance service connection pool raised, monitoring"))).toBe(true);
+  });
+
+  it("@bot update: stores '&' as typed, not as Slack's &amp; (#361)", async () => {
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "update", text: "x" }) }));
+    const { incidentId, channelId } = await declareInChannel("CV amp update");
+    await routeSlackEvent(mention(channelId, "<@U_BOT> update: Fish &amp; chips orders back, &lt;b&gt; &amp;lt; <@U_BOB>"), env as any);
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    // Only &amp; is decoded: &lt;/&gt; stay escaped, a typed "&lt;" is not turned
+    // into "<", and a real mention token survives.
+    expect(updates.some((u) => u.body.endsWith("Fish & chips orders back, &lt;b&gt; &amp;lt; <@U_BOB>"))).toBe(true);
+  });
+
+  it("an update without an explicit colon body keeps the classifier's text (#208)", async () => {
+    __setIntentClassifier(() => ({
+      classify: async () => ({ action: "update", text: "pool raised" }),
+    }));
+    const { incidentId, channelId } = await declareInChannel("CV model update");
+    await routeSlackEvent(mention(channelId, "<@U_BOT> please let everyone know the pool was raised"), env as any);
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    expect(updates.some((u) => u.body.endsWith(": pool raised"))).toBe(true);
+  });
+
+  it("@bot update: with nothing after it posts nothing and tells the sender (#237)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV empty update");
+    const before = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    for (const text of ["<@U_BOT> update:", "<@U_BOT> update:   ", "<@U_BOT> post an update:"]) {
+      const res = await routeSlackEvent(mention(channelId, text), env as any);
+      expect(res).toMatchObject({ action: "answered", intent: "update-empty" });
+    }
+    const after = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    expect(after.length).toBe(before.length);
+    expect(after.some((u) => u.body.includes("Update requested by"))).toBe(false);
+    expect(slack.posted.some((m: any) => m.text.includes("Add the text after"))).toBe(true);
+  });
+
   it("@bot update please → posts an update", async () => {
     const { incidentId, channelId } = await declareInChannel("CV update");
     const res = await routeSlackEvent(mention(channelId, "<@U_BOT> update please"), env as any);
@@ -105,6 +188,48 @@ describe("conversational control — router dispatch", () => {
     expect(row?.status).toBe("identified");
   });
 
+  it("@bot set status with a note → status notice in channel and note on the pinned card (#224)", async () => {
+    __setDashboardSlackClient(() => slack);
+    try {
+      const { incidentId, channelId } = await declareInChannel("CV status note");
+      await routeSlackEvent(
+        mention(channelId, "<@U_BOT> set status to monitoring: 4.17 is live, consumer lag falling", "U_EDDIE"),
+        env as any,
+      );
+      const row = await new D1Db(env.DB).get<{ status: string; latest_update: string; latest_update_by: string }>(
+        "SELECT status, latest_update, latest_update_by FROM incidents WHERE id = ?",
+        [incidentId],
+      );
+      expect(row).toMatchObject({ status: "monitoring", latest_update: "4.17 is live, consumer lag falling", latest_update_by: "<@U_EDDIE>" });
+      // The channel gets a status-change notice, not the bare note parroted back.
+      const posts = slack.posted.filter((p) => p.channel === channelId).map((p) => p.text);
+      expect(posts).not.toContain("4.17 is live, consumer lag falling");
+      expect(posts.some((t) => t.includes("Status changed from Investigating to *Monitoring* by <@U_EDDIE>: 4.17 is live, consumer lag falling"))).toBe(true);
+      // The pinned card was edited in place and shows the status and the note.
+      const card = JSON.stringify(slack.updated.at(-1)?.blocks ?? []);
+      expect(card).toContain("Monitoring");
+      expect(card).toContain("*Latest update*\\n4.17 is live, consumer lag falling");
+      expect(card).toContain("<@U_EDDIE>");
+    } finally {
+      __setDashboardSlackClient(undefined);
+    }
+  });
+
+  it("@bot update: … → the pinned card shows it too (#224)", async () => {
+    __setDashboardSlackClient(() => slack);
+    try {
+      const { channelId } = await declareInChannel("CV update card");
+      await routeSlackEvent(mention(channelId, "<@U_BOT> post an update: rolling back to 4.17", "U_EDDIE"), env as any);
+      const card = JSON.stringify(slack.updated.at(-1)?.blocks ?? []);
+      expect(card).toContain("*Latest update*");
+      await routeSlackEvent(mention(channelId, "<@U_BOT> post an update: heads up <!channel>", "U_EDDIE"), env as any);
+      expect(JSON.stringify(slack.updated.at(-1)?.blocks ?? [])).not.toContain("<!channel>");
+      expect(card).toContain("<@U_EDDIE>");
+    } finally {
+      __setDashboardSlackClient(undefined);
+    }
+  });
+
   it("@bot this is sev1 → changes severity", async () => {
     const { incidentId, channelId } = await declareInChannel("CV sev");
     const res = await routeSlackEvent(mention(channelId, "<@U_BOT> this is sev1"), env as any);
@@ -122,6 +247,39 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("<@U_ALICE>"))).toBe(true);
   });
 
+  it("@bot escalate says so when the DM could not be delivered (#279)", async () => {
+    const { channelId } = await declareInChannel("CV escalate fail");
+    slack.posted.length = 0;
+    const real = slack.postMessage.bind(slack);
+    slack.postMessage = async (channel: string, text: string, threadTs?: string) => {
+      if (channel === "U_ALICE") throw new Error("cannot_dm_bot");
+      return real(channel, text, threadTs);
+    };
+    await routeSlackEvent(mention(channelId, "<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("escalated to"))).toBe(false);
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("could not be delivered"))).toBe(true);
+  });
+
+  it("the escalated person joining the channel is acknowledged once (#279)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV escalate ack");
+    await routeSlackEvent(mention(channelId, "<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    slack.posted.length = 0;
+    const join = (user: string) =>
+      routeSlackEvent(
+        { type: "event_callback", authorizations: [{ user_id: "U_BOT" }], event: { type: "member_joined_channel", channel: channelId, user } } as any,
+        env as any,
+      );
+    const other = await join("U_RANDOM");
+    expect(other.intent).not.toBe("escalation-ack");
+    const res = await join("U_ALICE");
+    expect(res.intent).toBe("escalation-ack");
+    expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("<@U_ALICE> acknowledged"))).toBe(true);
+    slack.posted.length = 0;
+    await join("U_ALICE");
+    expect(slack.posted.some((p) => p.text.includes("acknowledged"))).toBe(false);
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id = ?").bind(incidentId).run();
+  });
+
   it("@bot resolve → requests joint resolution", async () => {
     const { incidentId, channelId } = await declareInChannel("CV resolve");
     const res = await routeSlackEvent(mention(channelId, "<@U_BOT> resolve please"), env as any);
@@ -133,7 +291,7 @@ describe("conversational control — router dispatch", () => {
   it("@bot summarize → posts an on-demand summary", async () => {
     const { channelId } = await declareInChannel("CV summary");
     const postsBefore = slack.posted.length;
-    const res = await routeSlackEvent(mention(channelId, "<@U_BOT> what's the summary?"), env as any);
+    const res = await routeSlackEvent(mention(channelId, "<@U_BOT> summarize please"), env as any);
     expect(res.intent).toBe("summarize");
     expect(slack.posted.length).toBeGreaterThan(postsBefore); // a summary was posted
   });
@@ -154,6 +312,128 @@ describe("conversational control — router dispatch", () => {
     expect(row?.status).toBe("investigating");
   });
 
+  it("a question the classifier labels summarize is answered to the asker (#171)", async () => {
+    // The OpenAI classifier labelled this summarize in the nightly E2E, which
+    // posted an unaddressed summary; the asker must get an addressed answer.
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "summarize" as const }) }));
+    const { incidentId, channelId } = await declareInChannel("CV status question");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      mention(channelId, "<@U_BOT> what is the current status and who is leading?", "U_SUPPORT"),
+      env as any,
+    );
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === channelId);
+    expect(reply!.text.startsWith("<@U_SUPPORT>")).toBe(true);
+    expect(reply!.text).toContain(incidentId);
+  });
+
+  it("an answer goes in a thread under the question; a command stays top-level", async () => {
+    const { channelId } = await declareInChannel("CV threaded answer");
+    slack.posted.length = 0;
+    const q = mention(channelId, "<@U_BOT> what's going on here and how many customers are affected?", "U_MGR");
+    (q.event as { ts?: string }).ts = "1796365121.906709";
+    expect((await routeSlackEvent(q, env as any)).action).toBe("answered");
+    const answers = slack.posted.filter((p) => p.channel === channelId && p.text.startsWith("<@U_MGR>"));
+    expect(answers).toHaveLength(1);
+    expect(answers[0].threadTs).toBe("1796365121.906709");
+
+    // Asked inside an existing thread: the reply joins that thread.
+    slack.posted.length = 0;
+    const inThread = mention(channelId, "<@U_BOT> who is leading?", "U_MGR");
+    Object.assign(inThread.event as object, { ts: "1796365200.000100", thread_ts: "1796365121.906709" });
+    await routeSlackEvent(inThread, env as any);
+    expect(slack.posted.find((p) => p.channel === channelId)?.threadTs).toBe("1796365121.906709");
+
+    // A state-changing command keeps its channel-visible posts.
+    slack.posted.length = 0;
+    const cmd = mention(channelId, "<@U_BOT> set status to identified");
+    (cmd.event as { ts?: string }).ts = "1796365300.000100";
+    await routeSlackEvent(cmd, env as any);
+    const cmdPosts = slack.posted.filter((p) => p.channel === channelId);
+    expect(cmdPosts.length).toBeGreaterThan(0);
+    expect(cmdPosts.every((p) => !p.threadTs)).toBe(true);
+  });
+
+  it("answers outside an incident channel are threaded too", async () => {
+    slack.posted.length = 0;
+    const q = mention("C_RANDOM", "<@U_BOT> what incidents are open right now?", "U_SUP");
+    (q.event as { ts?: string }).ts = "1796365400.000100";
+    await routeSlackEvent(q, env as any);
+    expect(slack.posted.find((p) => p.channel === "C_RANDOM")?.threadTs).toBe("1796365400.000100");
+  });
+
+  async function declareResolved(name: string) {
+    const { incidentId, channelId } = await declareInChannel(name);
+    await requestResolve(env as any, incidentId, channelId, "U_ENG");
+    expect((await confirmResolve(env as any, incidentId, "U_SUP")).ok).toBe(true);
+    const row = await new D1Db(env.DB).get<{ resolved_at: string; closed_at: string }>(
+      "SELECT resolved_at, closed_at FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    const updates = await new D1Db(env.DB).all("SELECT id FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    slack.posted.length = 0;
+    return { incidentId, channelId, resolvedAt: row!.resolved_at, closedAt: row!.closed_at, updateCount: updates.length };
+  }
+
+  it("a summary asked for after resolve is answered and changes nothing (#156)", async () => {
+    const r = await declareResolved("CV summary after resolve");
+    await new Promise((res) => setTimeout(res, 5));
+    for (const text of ["<@U_BOT> what's the summary?", "<@U_BOT> summarize please"]) {
+      const res = await routeSlackEvent(mention(r.channelId, text, "U_SUPPORT"), env as any);
+      expect(res.action).toBe("answered");
+    }
+    const row = await new D1Db(env.DB).get<{ status: string; resolved_at: string; closed_at: string }>(
+      "SELECT status, resolved_at, closed_at FROM incidents WHERE id = ?",
+      [r.incidentId],
+    );
+    expect(row).toMatchObject({ status: "resolved", resolved_at: r.resolvedAt, closed_at: r.closedAt });
+    const updates = await new D1Db(env.DB).all("SELECT id FROM incident_updates WHERE incident_id = ?", [r.incidentId]);
+    expect(updates).toHaveLength(r.updateCount);
+    expect(slack.posted.filter((p) => p.channel === r.channelId).every((p) => p.text.startsWith("<@U_SUPPORT>"))).toBe(true);
+  });
+
+  it("a command in a resolved incident's channel gets a visible reply (#157)", async () => {
+    const r = await declareResolved("CV command after resolve");
+    const res = await routeSlackEvent(mention(r.channelId, "<@U_BOT> set severity to sev1", "U_MGR"), env as any);
+    expect(res.intent).toBe("refused_resolved");
+    const reply = slack.posted.find((p) => p.channel === r.channelId && p.text.includes("already resolved"));
+    expect(reply?.text).toContain("<@U_MGR>");
+    expect(reply?.text).toContain("declare a new incident");
+  });
+
+  it("escalating from a resolved incident pages nobody and gets a visible reply (#540)", async () => {
+    const r = await declareResolved("CV escalate after resolve");
+    const { applyIntent } = await import("../src/incidents/intent");
+    const tries = [
+      async () => (await routeSlackEvent(mention(r.channelId, "<@U_BOT> escalate to <@U_ALICE> can you look", "U_MGR"), env as any)).intent,
+      // The model can return escalate with nobody named: still "resolved", not "who should I page?".
+      async () => (await applyIntent(env as any, r.incidentId, r.channelId, "U_MGR", { action: "escalate" })).applied,
+    ];
+    for (const attempt of tries) {
+      slack.posted.length = 0;
+      expect(await attempt()).toBe("refused_resolved");
+      expect(slack.posted).toHaveLength(1);
+      expect(slack.posted[0].channel).toBe(r.channelId);
+      expect(slack.posted[0].text).toContain("<@U_MGR>");
+      expect(slack.posted[0].text).toContain("already resolved");
+    }
+    const logged = await new D1Db(env.DB).all("SELECT id FROM audit_log WHERE target_id = ? AND action = 'incident.escalate'", [r.incidentId]);
+    expect(logged).toEqual([]);
+  });
+
+  it("'resolve again' in a resolved incident's channel gets a visible reply (#157)", async () => {
+    const r = await declareResolved("CV resolve again");
+    const res = await routeSlackEvent(
+      { type: "event_callback", event: { type: "message", channel: r.channelId, user: "U_MGR", text: "resolve the incident again" } } as Parameters<typeof routeSlackEvent>[0],
+      env as any,
+    );
+    expect(res.action).toBe("ignored");
+    const reply = slack.posted.find((p) => p.channel === r.channelId && p.text.includes("already resolved"));
+    expect(reply?.text).toContain("<@U_MGR>");
+    expect(await getResolutionRequest(env as any, r.incidentId)).toBeNull();
+  });
+
   it("@bot gibberish → answers instead of a canned help string", async () => {
     const { channelId } = await declareInChannel("CV unknown");
     slack.posted.length = 0;
@@ -164,8 +444,346 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === channelId && p.text.length > 0)).toBe(true);
   });
 
-  it("@bot in an UNMAPPED channel is ignored", async () => {
+  it("@bot command in an UNMAPPED channel says it isn't an incident channel and changes nothing (#148)", async () => {
+    slack.posted.length = 0;
     const res = await routeSlackEvent(mention("C_RANDOM", "<@U_BOT> update please"), env as any);
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === "C_RANDOM");
+    expect(reply?.text).toContain("<@U_DEN>");
+    expect(reply?.text).toContain("isn't an incident channel");
+  });
+
+  it("@bot question with no incident id in an UNMAPPED channel lists open incidents (#188)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV open list");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention("C_RANDOM", "<@U_BOT> what incidents are open right now?"), env as any);
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === "C_RANDOM");
+    expect(reply?.text).toContain("<@U_DEN>");
+    expect(reply?.text).not.toContain("didn't change anything");
+    expect(reply?.text).toContain(incidentId);
+    expect(reply?.text).toContain(`<#${channelId}>`);
+  });
+
+  it("@bot set severity naming an incident from an UNMAPPED channel points at its channel, no change (#148)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV wrong channel");
+    const before = await new D1Db(env.DB).get<{ severity: string }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> set ${incidentId} severity to sev1`), env as any);
+    expect(res.action).toBe("answered");
+    const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+    expect(reply?.text).toContain(`<#${channelId}>`);
+    expect(reply?.text).toContain("didn't change anything");
+    const after = await new D1Db(env.DB).get<{ severity: string }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+    expect(after?.severity).toBe(before?.severity);
+  });
+
+  it("@bot question about a known incident from an UNMAPPED channel is answered (#148)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV status from afar");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> what's the status of ${incidentId.toLowerCase()}?`, "U_SUP"), env as any);
+    expect(res).toMatchObject({ action: "answered", incidentId });
+    const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+    expect(reply?.text).toContain("<@U_SUP>");
+    expect(reply?.text).toContain(`<#${channelId}>`);
+    expect(slack.posted.some((p) => p.channel === channelId)).toBe(false);
+  });
+
+  it("@bot question naming ANOTHER incident inside an incident channel is answered from that incident (#207)", async () => {
+    const a = await declareInChannel("CV gift card timeouts");
+    const b = await declareInChannel("CV pickup orders stuck");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> what is the latest on ${b.incidentId}?`, "U_SUP"), env as any);
+    expect(res).toMatchObject({ action: "answered", incidentId: b.incidentId, intent: "other-incident" });
+    const reply = slack.posted.find((p) => p.channel === a.channelId);
+    expect(reply?.text).toContain("<@U_SUP>");
+    expect(reply?.text).toContain(b.incidentId);
+    expect(reply?.text).toContain(`<#${b.channelId}>`);
+    expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("a question comparing this incident with ANOTHER one gets both records, each labelled (#300)", async () => {
+    const a = await declareInChannel("CV kiosk payments failing");
+    const b = await declareInChannel("CV receipt emails late");
+    await new D1Db(env.DB).run(
+      "INSERT OR IGNORE INTO incident_roles (incident_id, role, slack_user_id) VALUES (?, 'engineering_lead', 'U_HOMELEAD')",
+      [a.incidentId],
+    );
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      mention(a.channelId, `<@U_BOT> is this related to ${b.incidentId}? who leads each?`, "U_SUP"),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "answered", incidentId: b.incidentId, intent: "other-incident" });
+    // The model is asked about the named incident and is given the channel's own one too.
+    expect(fake.calls).toHaveLength(1);
+    const ctx = fake.calls[0].ctx;
+    expect(ctx.incidentId).toBe(b.incidentId);
+    expect(ctx.askedFrom).toMatchObject({ incidentId: a.incidentId, name: "CV kiosk payments failing" });
+    expect(ctx.askedFrom?.roles.map((r) => r.holder)).toContain("U_HOMELEAD");
+    const prompt = renderContext(ctx);
+    expect(prompt).toContain(`Incident ${b.incidentId}:`);
+    expect(prompt).toContain(`Incident ${a.incidentId}:`);
+    expect(prompt.indexOf("THE INCIDENT ASKED ABOUT")).toBeLessThan(prompt.indexOf(`Incident ${b.incidentId}:`));
+    expect(prompt.indexOf("THIS INCIDENT")).toBeLessThan(prompt.indexOf(`Incident ${a.incidentId}:`));
+    // The reply covers both, still points at the other channel, and posts nothing there.
+    const reply = slack.posted.find((p) => p.channel === a.channelId);
+    expect(reply?.text).toContain(a.incidentId);
+    expect(reply?.text).toContain("<@U_HOMELEAD>");
+    expect(reply?.text).toContain(`<#${b.channelId}>`);
+    expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("a question naming THIS incident first and another second still gets both records (#479)", async () => {
+    const a = await declareInChannel("CV tills offline");
+    const b = await declareInChannel("CV card terminals slow");
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      mention(a.channelId, `<@U_BOT> does ${a.incidentId} share a cause with ${b.incidentId}? what is each one's severity?`, "U_SUP"),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "answered", incidentId: b.incidentId, intent: "other-incident" });
+    expect(fake.calls).toHaveLength(1);
+    const ctx = fake.calls[0].ctx;
+    expect(ctx.incidentId).toBe(b.incidentId);
+    expect(ctx.askedFrom).toMatchObject({ incidentId: a.incidentId, inChannel: true });
+    const reply = slack.posted.find((p) => p.channel === a.channelId);
+    expect(reply?.text).toContain(a.incidentId);
+    expect(reply?.text).toContain(b.incidentId);
+    expect(reply?.text).toContain(`<#${b.channelId}>`);
+    expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+  });
+
+  it("outside any incident channel, a question naming two incidents gets both records (#479)", async () => {
+    const a = await declareInChannel("CV menu sync failing");
+    const b = await declareInChannel("CV vouchers not applying");
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    for (const q of [`what's the status of ${a.incidentId} and ${b.incidentId}?`, `is ${a.incidentId} or ${b.incidentId} more severe?`]) {
+      slack.posted.length = 0;
+      fake.calls.length = 0;
+      const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> ${q}`, "U_SUP"), env as any);
+      expect(res, q).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "outside-incident" });
+      expect(fake.calls, q).toHaveLength(1);
+      const ctx = fake.calls[0].ctx;
+      expect(ctx.incidentId).toBe(a.incidentId);
+      expect(ctx.askedFrom).toMatchObject({ incidentId: b.incidentId, inChannel: false, name: "CV vouchers not applying" });
+      const prompt = renderContext(ctx);
+      expect(prompt).toContain(`Incident ${a.incidentId}:`);
+      expect(prompt).toContain(`Incident ${b.incidentId}:`);
+      expect(prompt).toContain("THE OTHER INCIDENT NAMED IN THE QUESTION");
+      // Neither is "this" incident: the question was not asked in either channel.
+      expect(prompt).not.toContain("THIS INCIDENT");
+      const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+      expect(reply?.text).toContain("<@U_SUP>");
+      expect(reply?.text).toContain(a.incidentId);
+      expect(reply?.text).toContain(b.incidentId);
+      expect(reply?.text).not.toContain("This incident");
+      expect(reply?.text).toContain(`<#${a.channelId}>`);
+      expect(reply?.text).toContain(`<#${b.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === a.channelId || p.channel === b.channelId)).toBe(false);
+    }
+  });
+
+  it("a question in an incident's own channel carries no second incident (#300)", async () => {
+    const a = await declareInChannel("CV single record question");
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    await routeSlackEvent(mention(a.channelId, "<@U_BOT> who is the engineering lead?"), env as any);
+    expect(fake.calls.at(-1)?.ctx.askedFrom).toBeUndefined();
+    expect(renderContext(fake.calls.at(-1)!.ctx)).not.toContain("THIS INCIDENT");
+  });
+
+  it("@bot 'what other incidents are open?' inside an incident channel lists the others, not this one (#299)", async () => {
+    const a = await declareInChannel("CV checkout errors");
+    const b = await declareInChannel("CV loyalty points late");
+    for (const q of ["what other incidents are open right now?", "are there any other open incidents at the moment?"]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${q}`, "U_SUP"), env as any);
+      expect(res).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-open-incidents" });
+      const reply = slack.posted.find((p) => p.channel === a.channelId);
+      expect(reply?.text).toContain("<@U_SUP>");
+      expect(reply?.text).toContain("other incident");
+      expect(reply?.text).toContain(b.incidentId);
+      expect(reply?.text).toContain(`<#${b.channelId}>`);
+      // This channel's own incident is not listed as one of the "others".
+      expect(reply?.text).not.toContain(`<#${a.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === b.channelId)).toBe(false);
+    }
+  });
+
+  it("isOtherIncidentsQuestion matches the general question only (#299)", () => {
+    for (const yes of [
+      "<@U_BOT> what other incidents are open right now?",
+      "are there any other open incidents at the moment?",
+      "how many incidents are open",
+      "do we have other incidents going on?",
+      "is anything else going on right now?",
+      "any other active incidents?",
+    ]) {
+      expect(isOtherIncidentsQuestion(yes), yes).toBe(true);
+    }
+    for (const no of [
+      "is this incident still open?",
+      "what's the status?",
+      "is anything else going on with the database?",
+      "is this related to INC-12 or other incidents?",
+      "other incidents are open, noting for the record",
+      "who is the engineering lead?",
+    ]) {
+      expect(isOtherIncidentsQuestion(no), no).toBe(false);
+    }
+  });
+
+  async function snapshot(incidentId: string) {
+    const db = new D1Db(env.DB);
+    const inc = await db.get<{ severity: string | null; status: string }>("SELECT severity, status FROM incidents WHERE id = ?", [incidentId]);
+    const updates = await db.all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [incidentId]);
+    return { ...inc, updates: updates.length, resolve: await getResolutionRequest(env as any, incidentId) };
+  }
+
+  it("a command naming ANOTHER incident inside an incident channel changes nothing and points at its channel (#323)", async () => {
+    const a = await declareInChannel("CV own incident");
+    const b = await declareInChannel("CV other incident");
+    const before = { a: await snapshot(a.incidentId), b: await snapshot(b.incidentId) };
+    for (const cmd of [
+      `update ${b.incidentId}: rolled back the payments deploy`,
+      `resolve ${b.incidentId}`,
+      `set ${b.incidentId} to sev1`,
+      `status of ${b.incidentId.toLowerCase()} is now monitoring`,
+      `this is sev1 like ${b.incidentId}`,
+    ]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
+      expect(res, cmd).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-incident-command" });
+      const reply = slack.posted.find((p) => p.channel === a.channelId);
+      expect(reply?.text, cmd).toContain("<@U_ENG>");
+      expect(reply?.text, cmd).toContain("didn't change anything");
+      expect(reply?.text, cmd).toContain(`<#${b.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === b.channelId), cmd).toBe(false);
+      expect(await snapshot(a.incidentId), cmd).toEqual(before.a);
+      expect(await snapshot(b.incidentId), cmd).toEqual(before.b);
+    }
+  });
+
+  it("commands naming the channel's OWN incident, or an id that is no incident, still work (#323)", async () => {
+    const a = await declareInChannel("CV own id command");
+    await declareInChannel("CV bystander");
+    const sev = await routeSlackEvent(mention(a.channelId, `<@U_BOT> set ${a.incidentId} to sev1`), env as any);
+    expect(sev).toMatchObject({ action: "mention-actioned", intent: "severity" });
+    expect((await snapshot(a.incidentId)).severity).toBe("sev1");
+    const upd = await routeSlackEvent(mention(a.channelId, "<@U_BOT> update: vendor ticket INC-999999 raised"), env as any);
+    expect(upd).toMatchObject({ action: "mention-actioned", intent: "update" });
+    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> resolve ${a.incidentId.toLowerCase()}`), env as any);
+    expect(res).toMatchObject({ action: "mention-actioned", intent: "resolve" });
+  });
+
+  it("an explicit update whose BODY mentions another incident is still posted here (#323)", async () => {
+    const a = await declareInChannel("CV update mentions other");
+    const b = await declareInChannel("CV the other one");
+    const res = await routeSlackEvent(
+      mention(a.channelId, `<@U_BOT> update: same root cause as ${b.incidentId}, rolling back`),
+      env as any,
+    );
+    expect(res).toMatchObject({ action: "mention-actioned", incidentId: a.incidentId, intent: "update" });
+    const updates = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [a.incidentId]);
+    expect(updates.some((u) => u.body.endsWith(`same root cause as ${b.incidentId}, rolling back`))).toBe(true);
+    expect((await snapshot(b.incidentId)).updates).toBe(0);
+  });
+
+  it("plain chat about resolving ANOTHER incident does not offer to resolve this one (#323)", async () => {
+    const a = await declareInChannel("CV chat resolve own");
+    const b = await declareInChannel("CV chat resolve other");
+    slack.ephemeral.length = 0;
+    const msg = (text: string) =>
+      ({ type: "event_callback", event: { type: "message", channel: a.channelId, user: "U_ENG", text } }) as Parameters<typeof routeSlackEvent>[0];
+    const res = await routeSlackEvent(msg(`can we resolve the ${b.incidentId} incident?`), env as any);
+    expect(res).toMatchObject({ action: "ignored", incidentId: a.incidentId });
+    expect(slack.ephemeral.at(-1)?.text).toContain(`<#${b.channelId}>`);
+    const own = await routeSlackEvent(msg(`let's resolve the incident ${a.incidentId}`), env as any);
+    expect(own.action).toBe("confirm-prompted");
+  });
+
+  it("a question naming its OWN incident in its channel is answered as usual (#207)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV own id question");
+    const res = await routeSlackEvent(mention(channelId, `<@U_BOT> what is the latest on ${incidentId}?`), env as any);
+    expect(res).toMatchObject({ action: "answered", incidentId, intent: "answer" });
+  });
+
+  it("@bot naming an unknown incident from an UNMAPPED channel says so (#148)", async () => {
+    slack.posted.length = 0;
+    await routeSlackEvent(mention("C_DECLARE", "<@U_BOT> what's the status of INC-999999?"), env as any);
+    expect(slack.posted.find((p) => p.channel === "C_DECLARE")?.text).toContain("can't find INC-999999");
+  });
+
+  it("a plain message in an UNMAPPED channel stays ignored", async () => {
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(
+      { type: "event_callback", event: { type: "message", channel: "C_RANDOM", user: "U_DEN", text: "update please" } } as Parameters<typeof routeSlackEvent>[0],
+      env as any,
+    );
     expect(res.action).toBe("ignored");
+    expect(slack.posted).toHaveLength(0);
+  });
+});
+
+describe("a command missing what it needs gets a reply, not silence (#453)", () => {
+  let slack: FakeSlackClient;
+  beforeEach(() => {
+    slack = new FakeSlackClient();
+    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
+    __setRouterSlackClient(() => slack);
+    __setIncidentAnswerer(() => new FakeIncidentAnswerer());
+  });
+  afterEach(async () => {
+    __resetIncidentClientOverrides();
+    __setRouterSlackClient(undefined);
+    __setIntentClassifier(undefined);
+    __setIncidentAnswerer(undefined);
+    for (const t of ["incident_updates", "incident_roles", "incident_channels", "incidents"]) {
+      await env.DB.prepare(`DELETE FROM ${t}`).run();
+    }
+  });
+
+  function mention(channel: string, text: string) {
+    return { type: "event_callback", event: { type: "app_mention", channel, user: "U_DEN", text, ts: "1700000000.000100" } } as Parameters<typeof routeSlackEvent>[0];
+  }
+
+  for (const [action, typed, expected] of [
+    ["escalate", "<@U_BOT> escalate to <!here>", "Who should I page?"],
+    ["escalate", "<@U_BOT> page the database team please", "Nobody was paged."],
+    ["status", "<@U_BOT> set the status", "Which status?"],
+    ["severity", "<@U_BOT> change the severity", "Which severity?"],
+    ["route", "<@U_BOT> change the routing", "Support only or needs Engineering?"],
+  ] as const) {
+    it(`${action} with nothing to act on: "${typed}"`, async () => {
+      __setIntentClassifier(() => ({ classify: async () => ({ action }) }));
+      const { incidentId, channelId } = await declareIncident(env as any, `Missing ${action} ${typed.length}`);
+      const before = slack.posted.length;
+      const res = await routeSlackEvent(mention(channelId, typed), env as any);
+      expect(res).toMatchObject({ action: "answered", incidentId, intent: `${action}-missing` });
+      const replies = slack.posted.slice(before).filter((p) => p.channel === channelId);
+      expect(replies).toHaveLength(1);
+      expect(replies[0].text).toContain("<@U_DEN>");
+      expect(replies[0].text).toContain(expected);
+      // In a thread under the question, and no DM was sent to anyone.
+      expect(replies[0].threadTs).toBe("1700000000.000100");
+      expect(slack.posted.slice(before).every((p) => p.channel === channelId)).toBe(true);
+    });
+  }
+
+  it("a model target that isn't a Slack user id is not paged", async () => {
+    const { userIdTarget } = await import("../src/incidents/intent");
+    expect(userIdTarget("U123ABC")).toBe("U123ABC");
+    expect(userIdTarget("<@U123ABC|den>")).toBe("U123ABC");
+    expect(userIdTarget("here")).toBeUndefined();
+    expect(userIdTarget("<!here>")).toBeUndefined();
+    expect(userIdTarget("database team")).toBeUndefined();
+    expect(userIdTarget("#infra")).toBeUndefined();
+    expect(userIdTarget(undefined)).toBeUndefined();
   });
 });

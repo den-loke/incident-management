@@ -136,7 +136,7 @@ describe("homeBlocks", () => {
       "https://dash.example.com",
     ) as any[];
     const json = JSON.stringify(blocks);
-    expect(json).toContain("https://dash.example.com/?incident=inc_stk_2");
+    expect(json).toContain("https://dash.example.com/incidents/inc_stk_2");
     expect(json).not.toContain("<#");
   });
 });
@@ -219,6 +219,12 @@ describe("declareModalView", () => {
     expect(json).toContain("sev1");
     expect(json).toContain("sev2");
     expect(json).toContain("sev3");
+  });
+
+  it("caps the name input at 200 characters, like every other door (#348)", () => {
+    const view = declareModalView() as any;
+    const name = view.blocks.find((b: any) => b.element?.action_id === "declare_name_input");
+    expect(name.element.max_length).toBe(200);
   });
 });
 

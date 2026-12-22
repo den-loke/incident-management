@@ -36,6 +36,12 @@ function uid(prefix: string): string {
   return `${prefix}_${crypto.randomUUID()}`;
 }
 
+/** The fixed rotation shape, for display ("weekly, Monday 10:00 Australia/Melbourne"). */
+export function rotationInfo(env: Env): { days: number; tz: string; changeover: string } {
+  const day = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][CHANGEOVER_DOW];
+  return { days: rotationDays(env), tz: tz(env), changeover: `${day} ${String(CHANGEOVER_HOUR).padStart(2, "0")}:00` };
+}
+
 function tz(env: Env): string {
   return env.ONCALL_TZ || DEFAULT_TZ;
 }
@@ -179,14 +185,43 @@ export async function setOverride(
   const id = uid("shift");
   await db.run(
     "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 1)",
-    [id, responder, startsAt, endsAt],
+    // whoIsOnCall compares these as text, so store the UTC form whatever was sent (#297).
+    [id, responder, new Date(startsAt).toISOString(), new Date(endsAt).toISOString()],
   );
   return id;
 }
 
+export type CancelOverrideResult =
+  | { result: "cancelled"; responder: string; starts_at: string; ends_at: string; previous_ends_at: string }
+  | { result: "not_found" }
+  | { result: "already_ended" };
+
+/**
+ * End an override early (#477). Nothing is deleted, so history is kept: one
+ * that has started ends now, one still in the future ends at its own start (a
+ * zero-length row that whoIsOnCall and the upcoming list both skip).
+ */
+export async function cancelOverride(env: Env, id: string, now: Date = new Date()): Promise<CancelOverrideResult> {
+  const db = new D1Db(env.DB);
+  const row = await db.get<{ responder: string; starts_at: string; ends_at: string }>(
+    "SELECT responder, starts_at, ends_at FROM oncall_shifts WHERE id = ? AND is_override = 1",
+    [id],
+  );
+  if (!row) return { result: "not_found" };
+  const nowIso = now.toISOString();
+  if (row.ends_at <= nowIso || row.ends_at <= row.starts_at) return { result: "already_ended" };
+  const endsAt = row.starts_at > nowIso ? row.starts_at : nowIso;
+  // Guarded on ends_at so two cancels racing each other can't both report success.
+  const res = await env.DB.prepare("UPDATE oncall_shifts SET ends_at = ? WHERE id = ? AND is_override = 1 AND ends_at = ?")
+    .bind(endsAt, id, row.ends_at)
+    .run();
+  if (!res.meta?.changes) return { result: "already_ended" };
+  return { result: "cancelled", responder: row.responder, starts_at: row.starts_at, ends_at: endsAt, previous_ends_at: row.ends_at };
+}
+
 /**
  * Who is on call at `at`. An override covering `at` wins; otherwise the base
- * shift covering `at`. Returns null when nobody is scheduled (empty rotation) —
+ * shift covering `at`. Shifts held by inactive responders are ignored. Returns null when nobody is scheduled (empty rotation) —
  * callers must handle this without deadlocking (fallback channel, skip escalation).
  */
 export async function whoIsOnCall(
@@ -195,18 +230,19 @@ export async function whoIsOnCall(
 ): Promise<Responder | null> {
   const db = new D1Db(env.DB);
   const iso = at.toISOString();
-  const shift = await db.get<{ responder: string }>(
-    `SELECT responder FROM oncall_shifts
-      WHERE starts_at <= ? AND ends_at > ?
-      ORDER BY is_override DESC, starts_at DESC
+  // Inactive (deactivated) responders are never on call: their shifts and
+  // overrides are skipped, so the next covering shift wins or, if none, the
+  // caller's no-one-on-call fallback applies.
+  const row = await db.get<Responder>(
+    `SELECT r.id, r.name, r.phone, r.active, r.sort_order
+       FROM oncall_shifts s
+       JOIN oncall_responders r ON r.id = s.responder
+      WHERE s.starts_at <= ? AND s.ends_at > ? AND r.active = 1
+      ORDER BY s.is_override DESC, s.starts_at DESC
       LIMIT 1`,
     [iso, iso],
   );
-  if (!shift) return null;
-  return db.get<Responder>(
-    "SELECT id, name, phone, active, sort_order FROM oncall_responders WHERE id = ?",
-    [shift.responder],
-  );
+  return row ?? null;
 }
 
 /**

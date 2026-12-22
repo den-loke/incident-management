@@ -31,10 +31,13 @@ export interface Summarizer {
   /**
    * Draft a structured post-mortem from the incident's name + update timeline.
    * The result is a starting point for human editing, never auto-published.
+   * `alreadyCaptured` lists follow-ups the post-mortem already has (kept on
+   * Regenerate, #443); the drafter should not suggest them again.
    */
   draftPostmortem(
     incidentName: string,
     timeline: TimelineEntry[],
+    opts?: { alreadyCaptured?: string[] },
   ): Promise<PostmortemDraftFields>;
 }
 
@@ -47,7 +50,7 @@ export class OpenAiSummarizer implements Summarizer {
     private readonly apiKey: string,
     model?: string,
   ) {
-    // Non-secret OPENAI_MODEL var, with a known-good fallback. Treat an empty /
+    // OPENAI_MODEL_SMART (src/ai/models.ts), with a known-good fallback. Treat an empty /
     // whitespace value as unset so a blank var doesn't send model:"" to the API.
     this.model = model?.trim() ? model.trim() : "gpt-4o-mini";
   }
@@ -68,7 +71,6 @@ export class OpenAiSummarizer implements Summarizer {
       },
       body: JSON.stringify({
         model: this.model,
-        temperature: 0,
         messages: [
           {
             role: "system",
@@ -99,10 +101,17 @@ export class OpenAiSummarizer implements Summarizer {
   async draftPostmortem(
     incidentName: string,
     timeline: TimelineEntry[],
+    opts: { alreadyCaptured?: string[] } = {},
   ): Promise<PostmortemDraftFields> {
     const rendered = timeline
       .map((t) => `[${t.created_at}] (${t.status}) ${t.body}`)
       .join("\n");
+    // Follow-ups the team already holds (#443): listed so the model doesn't
+    // hand back a reworded copy of each one on every Regenerate.
+    const captured = (opts.alreadyCaptured ?? []).filter((s) => s.trim());
+    const capturedBlock = captured.length
+      ? `\n\nFollow-ups already captured (do NOT repeat or reword these in action_items; only add genuinely new ones):\n${captured.map((c) => `- ${c}`).join("\n")}`
+      : "";
 
     const res = await fetch(OPENAI_API, {
       method: "POST",
@@ -112,7 +121,6 @@ export class OpenAiSummarizer implements Summarizer {
       },
       body: JSON.stringify({
         model: this.model,
-        temperature: 0,
         response_format: { type: "json_object" },
         messages: [
           {
@@ -123,11 +131,13 @@ export class OpenAiSummarizer implements Summarizer {
               "a JSON object with these string fields: summary, impact, " +
               "root_cause, contributing_factors; and action_items as an array of " +
               "short imperative strings. Be concise and factual; this is a draft " +
-              "for human review, so do not invent facts not in the timeline.",
+              "for human review, so do not invent facts not in the timeline. " +
+              "The (declared) entry is when the incident was declared: date the " +
+              "incident from it and use it for how long the incident was open.",
           },
           {
             role: "user",
-            content: `Incident: ${incidentName}\n\nTimeline:\n${rendered}`,
+            content: `Incident: ${incidentName}\n\nTimeline:\n${rendered}${capturedBlock}`,
           },
         ],
       }),

@@ -8,10 +8,12 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
+import { neutralizeBroadcasts } from "../slack/escape";
+import { isIncidentResolved } from "./openGuard";
+import { setClientOverride, slackClientFor } from "../clients/deps";
+import { visibleText } from "./visibleText";
 
 export interface ResolutionRequest {
   incident_id: string;
@@ -23,15 +25,14 @@ export interface ResolutionRequest {
 }
 
 export const CONFIRM_RESOLVE_ACTION = "confirm_resolve";
+/** Cancel the pending request from its card (replaces the old ❌ reaction). */
+export const CANCEL_RESOLVE_ACTION = "cancel_resolve";
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setJointResolveSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("jointResolve", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("jointResolve", env);
 }
 
 export async function getResolutionRequest(
@@ -44,15 +45,35 @@ export async function getResolutionRequest(
   );
 }
 
+/**
+ * Record a resolve sign-off step on the incident timeline (incident_updates), so
+ * the web page and the post-mortem show what Slack shows: who requested resolve,
+ * a cancelled request and by whom, and who confirmed (#378). Written at the
+ * incident's current status. Best-effort: never fails the sign-off itself.
+ */
+async function recordSignoffStep(env: Env, incidentId: string, body: string): Promise<void> {
+  try {
+    const inc = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+    if (!inc) return;
+    await env.DB.prepare(
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+    )
+      .bind(`iu_${crypto.randomUUID()}`, incidentId, body, inc.status, new Date().toISOString())
+      .run();
+  } catch {
+    /* non-fatal */
+  }
+}
+
 /** Build the Slack confirm-resolve button panel. */
 export function confirmResolveBlocks(requestedBy: string, note?: string | null): unknown[] {
-  const detail = note ? `\n> ${note}` : "";
+  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
   return [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Resolve requested* by <@${requestedBy}>.${detail}\nA different person (ideally the Customer Support Lead) should confirm.`,
+        text: `*Resolve requested* by ${mentionOf(requestedBy)}.${detail}\nA different person (ideally the Customer Support Lead) should confirm.`,
       },
     },
     {
@@ -65,6 +86,12 @@ export function confirmResolveBlocks(requestedBy: string, note?: string | null):
           action_id: CONFIRM_RESOLVE_ACTION,
           value: "confirm",
         },
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Cancel" },
+          action_id: CANCEL_RESOLVE_ACTION,
+          value: "cancel",
+        },
       ],
     },
   ];
@@ -72,53 +99,134 @@ export function confirmResolveBlocks(requestedBy: string, note?: string | null):
 
 /**
  * Request resolution. Records the pending request (idempotent per incident) and
- * posts the Confirm button to the channel. Returns the request.
+ * posts the Confirm button to the channel. Returns the request, or null when
+ * the incident is already resolved (nothing is recorded or posted).
  */
 export async function requestResolve(
   env: Env,
   incidentId: string,
   channelId: string,
   requestedBy: string,
-  note?: string,
-): Promise<ResolutionRequest> {
-  const db = new D1Db(env.DB);
-  await db.run(
+  rawNote?: string | null,
+): Promise<ResolutionRequest | null> {
+  if (await isIncidentResolved(env, incidentId)) return null;
+  // A note with nothing visible (spaces, zero-width characters) is no note, so
+  // the sign-off step, the final Resolved entry, the Slack message and the
+  // Statuspage proposal fall back to their defaults. Done here so every door
+  // (web, slash command, button, @mention, practice API) gets the rule (#523).
+  const note = visibleText(rawNote) || undefined;
+  // Atomic: only a missing or already-confirmed row is (re)written. If a
+  // pending request is there, nothing changes and we know a request is open, so
+  // a double click cannot post a second card (#233).
+  const inserted = await env.DB.prepare(
     `INSERT INTO incident_resolution_requests (incident_id, requested_by, note)
        VALUES (?, ?, ?)
      ON CONFLICT(incident_id) DO UPDATE SET
        requested_by = excluded.requested_by,
        requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
        note = excluded.note,
-       confirmed_by = NULL, confirmed_at = NULL`,
-    [incidentId, requestedBy, note ?? null],
+       confirmed_by = NULL, confirmed_at = NULL
+     WHERE incident_resolution_requests.confirmed_at IS NOT NULL`,
+  )
+    .bind(incidentId, requestedBy, note ?? null)
+    .run();
+  if (!inserted.meta?.changes) {
+    const open = await getResolutionRequest(env, incidentId);
+    // The same person repeating the same request (double click, retry): one card.
+    if (open && open.requested_by === requestedBy && (open.note ?? null) === (note ?? null)) return open;
+    // A different request replaces the open one. Close the old card so only one
+    // live card is left, and it is the current request's.
+    const replaced = await env.DB.prepare(
+      `UPDATE incident_resolution_requests SET requested_by = ?, note = ?,
+         requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), confirmed_by = NULL, confirmed_at = NULL
+       WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?`,
+    )
+      .bind(requestedBy, note ?? null, incidentId, open?.requested_at ?? "")
+      .run();
+    if (!replaced.meta?.changes) return getResolutionRequest(env, incidentId);
+    if (open) await closeSupersededCard(env, incidentId, open);
+  }
+  const current = await getResolutionRequest(env, incidentId);
+  await recordSignoffStep(
+    env,
+    incidentId,
+    `Resolve requested by ${mentionOf(requestedBy)}${note ? `: ${note}` : "."}`,
   );
   try {
     const slack = buildSlack(env);
     const ts = await slack.postBlocks(
       channelId,
-      `Resolve requested by <@${requestedBy}>. A different person should confirm — react ✅ to confirm.`,
+      `Resolve requested by ${mentionOf(requestedBy)}. A different person should confirm: click Confirm resolve, or Cancel.`,
       confirmResolveBlocks(requestedBy, note),
     );
-    // Track the message so a ✅ reaction confirms (emoji path alongside the button).
+    // Track the card so confirm/cancel can rewrite it. ui "buttons": reactions
+    // on it are ignored (only cards from before the buttons take ✅/❌).
     await recordSuggestion(env, {
       incidentId,
       channel: channelId,
       ts,
       kind: "confirm_resolve",
-      payload: { requestedBy },
+      payload: { requestedBy, ui: "buttons", requestedAt: current?.requested_at },
     });
-    // Seed affordances so responders see the ✅/❌ options without discovering them.
-    await slack.addReaction(channelId, ts, "white_check_mark");
-    await slack.addReaction(channelId, ts, "x");
   } catch {
-    /* non-fatal — the Block Kit button still works if reaction seeding fails */
+    /* non-fatal */
   }
-  return (await getResolutionRequest(env, incidentId))!;
+  // A soak-ended prompt is answered by the request: take its buttons off (#357).
+  try {
+    const { settleSoakPrompt } = await import("./soak");
+    await settleSoakPrompt(env, incidentId, `Soak ended. Resolve requested by ${mentionOf(requestedBy)}.`, { keep: true });
+  } catch {
+    /* non-fatal */
+  }
+  return getResolutionRequest(env, incidentId);
 }
 
 export type ConfirmOutcome =
   | { ok: true }
-  | { ok: false; reason: "no_request" | "same_person" };
+  | { ok: false; reason: "no_request" | "same_person" | "stale_card" };
+
+/**
+ * True when the card with this ts belongs to a DIFFERENT request than the one
+ * now open (an older card that was left behind). Cards from before requests
+ * were stamped (no requestedAt) are treated as current.
+ */
+async function isStaleCard(env: Env, incidentId: string, cardTs: string | undefined, req: ResolutionRequest): Promise<boolean> {
+  if (!cardTs) return false;
+  const row = await new D1Db(env.DB).get<{ payload: string | null }>(
+    "SELECT payload FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve' AND ts = ?",
+    [incidentId, cardTs],
+  );
+  if (!row?.payload) return false;
+  try {
+    const at = (JSON.parse(row.payload) as { requestedAt?: string }).requestedAt;
+    return !!at && at !== req.requested_at;
+  } catch {
+    return false;
+  }
+}
+
+/** Rewrite the card of a request that a newer request replaced, so it has no live buttons. */
+async function closeSupersededCard(env: Env, incidentId: string, old: ResolutionRequest): Promise<void> {
+  try {
+    const db = new D1Db(env.DB);
+    const cards = await db.all<{ channel: string; ts: string }>(
+      "SELECT channel, ts FROM incident_suggestions WHERE incident_id = ? AND kind = 'confirm_resolve' AND status = 'pending'",
+      [incidentId],
+    );
+    for (const c of cards) {
+      await db.run("UPDATE incident_suggestions SET status = 'rejected', decided_by = 'system', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel = ? AND ts = ?", [c.channel, c.ts]);
+      const why = "replaced by a newer request";
+      await buildSlack(env).updateMessage(
+        c.channel,
+        c.ts,
+        `Resolve request replaced. Requested by ${mentionOf(old.requested_by)}.`,
+        cancelledResolveBlocks(old, why),
+      );
+    }
+  } catch {
+    /* non-fatal */
+  }
+}
 
 /**
  * Confirm resolution. Must be a DIFFERENT person than the requester (two-person
@@ -128,18 +236,240 @@ export async function confirmResolve(
   env: Env,
   incidentId: string,
   confirmedBy: string,
+  opts: { cardTs?: string } = {},
 ): Promise<ConfirmOutcome> {
   const req = await getResolutionRequest(env, incidentId);
   if (!req) return { ok: false, reason: "no_request" };
-  if (req.requested_by === confirmedBy) return { ok: false, reason: "same_person" };
+  // Confirming from a card that is not the current request's would sign off
+  // something the confirmer never saw (#233).
+  if (await isStaleCard(env, incidentId, opts.cardTs, req)) return { ok: false, reason: "stale_card" };
+  // Same person across surfaces too: a Slack request (U123) confirmed from the
+  // web (web:U123) is still one person.
+  if (personOf(req.requested_by) === personOf(confirmedBy)) {
+    return { ok: false, reason: "same_person" };
+  }
 
-  const db = new D1Db(env.DB);
-  await db.run(
-    "UPDATE incident_resolution_requests SET confirmed_by = ?, confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE incident_id = ?",
-    [confirmedBy, incidentId],
+  // Claim the request atomically: of several confirms arriving together (two
+  // people clicking, a click plus a ✅), exactly one wins and resolves; the rest
+  // find nothing left to confirm.
+  const claimed = await env.DB.prepare(
+    "UPDATE incident_resolution_requests SET confirmed_by = ?, confirmed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?",
+  )
+    .bind(confirmedBy, incidentId, req.requested_at)
+    .run();
+  if (!claimed.meta?.changes) return { ok: false, reason: "no_request" };
+  // Who signed off goes on the timeline before the final "resolved" entry. Kept
+  // out of the resolve body itself: that body is proposed to Statuspage.
+  await recordSignoffStep(
+    env,
+    incidentId,
+    `Resolve confirmed by ${mentionOf(confirmedBy)} (requested by ${mentionOf(req.requested_by)}).`,
   );
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
-  await resolveIncident(env, incidentId, req.note ?? undefined);
+  // visibleText again for requests stored before #523 with an invisible note.
+  await resolveIncident(env, incidentId, visibleText(req.note) || undefined);
+  try {
+    const { settleSoakPrompt } = await import("./soak");
+    await settleSoakPrompt(
+      env,
+      incidentId,
+      `:white_check_mark: Soak ended. Resolved by ${mentionOf(req.requested_by)}, confirmed by ${mentionOf(confirmedBy)}.`,
+    );
+  } catch {
+    /* non-fatal: the incident is resolved either way */
+  }
+
+  // Close out the request message itself: swap the Confirm button for who
+  // confirmed, so the channel visibly shows the two-person sign-off happened.
+  await markRequestConfirmed(env, incidentId, req, confirmedBy);
   return { ok: true };
+}
+
+/** On a card from before the buttons, remove the bot's own seeded ✅/❌. */
+async function clearLegacyReactions(env: Env, msg: { channel: string; ts: string; payload: string | null }): Promise<void> {
+  if (msg.payload?.includes('"ui":"buttons"')) return;
+  const slack = buildSlack(env);
+  if (!slack.removeReaction) return;
+  for (const emoji of ["white_check_mark", "x"]) {
+    try {
+      await slack.removeReaction(msg.channel, msg.ts, emoji);
+    } catch {
+      /* non-fatal */
+    }
+  }
+}
+
+/** Strip a surface prefix (`web:`) so the same person compares equal everywhere. */
+function personOf(actor: string): string {
+  return actor.replace(/^web:/, "");
+}
+
+/** Render an actor for Slack: a mention for Slack user ids, plain text otherwise. */
+function mentionOf(actor: string): string {
+  const id = personOf(actor);
+  return /^[UW][A-Z0-9]{6,}$/.test(id) ? `<@${id}>` : id;
+}
+
+/** Blocks for a confirmed (resolved) request: no button, who requested + confirmed. */
+export function confirmedResolveBlocks(
+  requestedBy: string,
+  confirmedBy: string,
+  note?: string | null,
+): unknown[] {
+  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text:
+          `:white_check_mark: *Resolved.* Requested by ${mentionOf(requestedBy)}, ` +
+          `confirmed by ${mentionOf(confirmedBy)}.${detail}`,
+      },
+    },
+  ];
+}
+
+async function markRequestConfirmed(
+  env: Env,
+  incidentId: string,
+  req: ResolutionRequest,
+  confirmedBy: string,
+): Promise<void> {
+  try {
+    const db = new D1Db(env.DB);
+    const msg = await db.get<{ channel: string; ts: string; payload: string | null }>(
+      `SELECT channel, ts, payload FROM incident_suggestions
+         WHERE incident_id = ? AND kind = 'confirm_resolve'
+         ORDER BY created_at DESC LIMIT 1`,
+      [incidentId],
+    );
+    if (!msg) return;
+    // A button/web confirm leaves the suggestion pending; close it so a late ✅
+    // on the old message is a no-op.
+    await db.run(
+      "UPDATE incident_suggestions SET status = 'accepted', decided_by = COALESCE(decided_by, ?), decided_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE channel = ? AND ts = ? AND status = 'pending'",
+      [confirmedBy, msg.channel, msg.ts],
+    );
+    const text = `Resolved. Requested by ${mentionOf(req.requested_by)}, confirmed by ${mentionOf(confirmedBy)}.`;
+    await buildSlack(env).updateMessage(
+      msg.channel,
+      msg.ts,
+      text,
+      confirmedResolveBlocks(req.requested_by, confirmedBy, req.note),
+    );
+    await clearLegacyReactions(env, msg);
+  } catch {
+    /* non-fatal: the incident is resolved either way */
+  }
+}
+
+/**
+ * Cancel a pending resolve request: someone rejected it (Cancel on the request card)
+ * or the incident's status moved after it was made, so its note no longer
+ * describes reality. Removes the pending request (the Confirm button, ✅ and the
+ * web confirm then find nothing to confirm), closes the card's pending ✅/❌
+ * suggestion, and rewrites the card to say it was cancelled and why.
+ * Returns false when there was no pending request.
+ */
+export async function cancelResolveRequest(
+  env: Env,
+  incidentId: string,
+  reason: { by: string } | { status: string },
+  opts: { cardTs?: string } = {},
+): Promise<boolean> {
+  const req = await getResolutionRequest(env, incidentId);
+  if (!req) return false;
+  if (await isStaleCard(env, incidentId, opts.cardTs, req)) return false;
+  // Only the pending request we read is removed; a confirm that won the race
+  // (confirmed_at set) or a newer request (different requested_at) stays.
+  const removed = await env.DB.prepare(
+    "DELETE FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?",
+  )
+    .bind(incidentId, req.requested_at)
+    .run();
+  if (!removed.meta?.changes) return false;
+  await recordSignoffStep(
+    env,
+    incidentId,
+    "by" in reason
+      ? `Resolve request by ${mentionOf(req.requested_by)} cancelled by ${mentionOf(reason.by)}.`
+      : `Resolve request by ${mentionOf(req.requested_by)} cancelled: the status moved to ${reason.status} after it was made.`,
+  );
+
+  try {
+    const db = new D1Db(env.DB);
+    const msg = await db.get<{ channel: string; ts: string; status: string; payload: string | null }>(
+      `SELECT channel, ts, status, payload FROM incident_suggestions
+         WHERE incident_id = ? AND kind = 'confirm_resolve'
+         ORDER BY created_at DESC LIMIT 1`,
+      [incidentId],
+    );
+    if (!msg) return true;
+    const decidedBy = "by" in reason ? reason.by : "system";
+    await db.run(
+      "UPDATE incident_suggestions SET status = 'rejected', decided_by = COALESCE(decided_by, ?), decided_at = COALESCE(decided_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE channel = ? AND ts = ? AND status = 'pending'",
+      [decidedBy, msg.channel, msg.ts],
+    );
+    const why =
+      "by" in reason
+        ? `by ${mentionOf(reason.by)}`
+        : `the status moved to ${reason.status} after it was made`;
+    const text = `Resolve request cancelled (${why}). Requested by ${mentionOf(req.requested_by)}.`;
+    await buildSlack(env).updateMessage(msg.channel, msg.ts, text, cancelledResolveBlocks(req, why));
+    await clearLegacyReactions(env, msg);
+  } catch {
+    /* non-fatal: the request is gone either way */
+  }
+  return true;
+}
+
+/** Blocks for a cancelled request: no button, who requested and why it was cancelled. */
+export function cancelledResolveBlocks(req: ResolutionRequest, why: string): unknown[] {
+  const detail = req.note ? `\n> ~${neutralizeBroadcasts(req.note)}~` : "";
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text:
+          `:x: *Resolve request cancelled* (${why}). Requested by ${mentionOf(req.requested_by)}.${detail}\n` +
+          "Request a new resolve when the incident is fixed.",
+      },
+    },
+  ];
+}
+
+/**
+ * Tell a would-be confirmer why nothing happened (only they see it). Used by the
+ * Slack button and ✅ paths, which otherwise fail silently.
+ */
+export async function explainConfirmRefusal(
+  env: Env,
+  channelId: string,
+  userId: string,
+  outcome: ConfirmOutcome,
+): Promise<void> {
+  if (outcome.ok) return;
+  const text =
+    outcome.reason === "same_person"
+      ? "You requested this resolve, so someone else needs to confirm it (two-person sign-off)."
+      : outcome.reason === "stale_card"
+        ? "That request is no longer open. Use the latest resolve request, or request a new one."
+        : "There's no open resolve request for this incident (it may have been cancelled). Request a new resolve if it's fixed.";
+  try {
+    await buildSlack(env).postEphemeral(channelId, userId, text);
+  } catch {
+    /* non-fatal */
+  }
+}
+
+/** A private, best-effort line to one person in the channel (reaction hints, #350). */
+export async function postReactionHint(env: Env, channelId: string, userId: string, text: string): Promise<void> {
+  try {
+    await buildSlack(env).postEphemeral(channelId, userId, text);
+  } catch {
+    /* non-fatal */
+  }
 }

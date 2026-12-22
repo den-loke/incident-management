@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { InternalStatusSink } from "../src/status/internalSink";
 import { FakeDb } from "./fakeDb";
 
@@ -40,6 +40,27 @@ describe("InternalStatusSink", () => {
     const after = await sink.getIncident(inc.id);
     expect(after?.status).toBe("resolved");
     expect(after?.resolved_at).not.toBeNull();
+  });
+
+  it("a later update on a resolved incident keeps the original resolve time (#156)", async () => {
+    const db = new FakeDb();
+    const sink = new InternalStatusSink(db);
+    const inc = await sink.openIncident({ name: "Outage" });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-03T05:52:51Z"));
+      await sink.appendIncidentUpdate(inc.id, "All clear", "resolved");
+      vi.setSystemTime(new Date("2026-12-03T05:55:14Z"));
+      await sink.appendIncidentUpdate(inc.id, "Late summary", "resolved");
+    } finally {
+      vi.useRealTimers();
+    }
+    const after = await sink.getIncident(inc.id);
+    expect(after?.status).toBe("resolved");
+    expect(after?.resolved_at).toBe("2026-12-03T05:52:51.000Z");
+    expect(after?.closed_at).toBe("2026-12-03T05:52:51.000Z");
+    expect(after?.last_updated_at).toBe("2026-12-03T05:55:14.000Z");
   });
 
   it("stamps last_updated_at on open and identified_at when first reaching identified", async () => {

@@ -18,6 +18,7 @@ import { D1Db } from "../status/d1";
 
 const SLACK_API = "https://slack.com/api";
 const STALE_MS = 24 * 60 * 60 * 1000; // refresh a cached name at most daily
+const REFRESH_COOLDOWN_MS = 5 * 60 * 1000; // never refetch the directory more often than this
 
 interface SlackMember {
   id: string;
@@ -90,16 +91,31 @@ async function readCache(db: D1Db, ids: string[]): Promise<Map<string, { name: s
   return out;
 }
 
-/** Upsert freshly-seen id→name pairs into the durable cache. */
-async function writeCache(db: D1Db, names: Record<string, string>): Promise<void> {
+/**
+ * Upsert freshly-seen id→name pairs into the durable cache, in D1 batches
+ * (one round trip per 50 rows, not one per member: a 24 s status page, #252).
+ */
+async function writeCache(d1: D1Database, names: Record<string, string>): Promise<void> {
   const now = new Date().toISOString();
-  for (const [id, name] of Object.entries(names)) {
-    await db.run(
-      "INSERT INTO slack_users (slack_user_id, display_name, updated_at) VALUES (?, ?, ?) " +
-        "ON CONFLICT(slack_user_id) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at",
-      [id, name, now],
-    );
-  }
+  const stmt = d1.prepare(
+    "INSERT INTO slack_users (slack_user_id, display_name, updated_at) VALUES (?, ?, ?) " +
+      "ON CONFLICT(slack_user_id) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at",
+  );
+  const rows = Object.entries(names).map(([id, name]) => stmt.bind(id, name, now));
+  for (let i = 0; i < rows.length; i += 50) await d1.batch(rows.slice(i, i + 50));
+}
+
+/**
+ * True when the directory was refreshed within the cooldown. An id that is
+ * still unknown after a fresh fetch (practice personas, `web:` actors, deleted
+ * users) is not a reason to fetch the whole directory again on every request.
+ */
+async function refreshedRecently(db: D1Db, now: number): Promise<boolean> {
+  const row = await db
+    .get<{ newest: string | null }>("SELECT MAX(updated_at) AS newest FROM slack_users")
+    .catch(() => undefined);
+  const at = row?.newest ? new Date(row.newest).getTime() : 0;
+  return now - at < REFRESH_COOLDOWN_MS;
 }
 
 /**
@@ -123,11 +139,11 @@ export async function resolveNames(env: Env, ids: Iterable<string>): Promise<Rec
     return !hit || now - hit.at > STALE_MS;
   });
 
-  if (missingOrStale.length > 0) {
+  if (missingOrStale.length > 0 && !(await refreshedRecently(db, now))) {
     try {
       const fresh = await fetchFromSlack(env);
       if (Object.keys(fresh).length > 0) {
-        await writeCache(db, fresh);
+        await writeCache(env.DB, fresh);
         for (const [id, name] of Object.entries(fresh)) cached.set(id, { name, at: now });
       }
     } catch {

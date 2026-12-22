@@ -3,6 +3,7 @@
 // data we already record (incidents, incident_updates, components, action items).
 // See ROADMAP.md. Pure over the Db port so it is unit-testable.
 
+import { acknowledgeSeconds } from "./acknowledge";
 import type { Db } from "../status/sink";
 
 export interface Report {
@@ -56,18 +57,18 @@ export async function buildReport(
   to: string,
 ): Promise<Report> {
   const opened = await db.all<IncidentRow>(
-    "SELECT id, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ?",
+    "SELECT id, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ? AND is_drill = 0",
     [from, to],
   );
   const resolvedInWindow = await db.all<IncidentRow>(
-    "SELECT id, created_at, resolved_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ?",
+    "SELECT id, created_at, resolved_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ? AND is_drill = 0",
     [from, to],
   );
   const openNowRow = await db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM incidents WHERE status != 'resolved'",
+    "SELECT COUNT(*) AS n FROM incidents WHERE status != 'resolved' AND is_drill = 0",
   );
   const backlogRow = await db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM postmortem_action_items WHERE done = 0",
+    "SELECT COUNT(*) AS n FROM postmortem_action_items ai JOIN postmortems pm ON pm.id = ai.postmortem_id JOIN incidents i ON i.id = pm.incident_id WHERE ai.done = 0 AND i.is_drill = 0",
   );
 
   // MTTR: created -> resolved, over incidents resolved in the window.
@@ -76,26 +77,12 @@ export async function buildReport(
     .map((r) => secondsBetween(r.created_at, r.resolved_at as string))
     .filter((s) => s >= 0);
 
-  // MTTA: created -> identified_at (real time-to-acknowledge, since migration
-  // 0015). For older rows with no identified_at, fall back to the "first update
-  // after the opening one" proxy so historical reports stay populated.
+  // MTTA: created -> first acknowledgement. identified_at when it marks a real
+  // acknowledgement, else the first update after the opening one (#521).
   const mttas: number[] = [];
   for (const inc of opened) {
-    if (inc.identified_at) {
-      const s = secondsBetween(inc.created_at, inc.identified_at);
-      if (s >= 0) mttas.push(s);
-      continue;
-    }
-    const updates = await db.all<{ created_at: string }>(
-      "SELECT created_at FROM incident_updates WHERE incident_id = ? ORDER BY created_at",
-      [inc.id],
-    );
-    // updates[0] is the opening update (same instant as created); the next one
-    // is the first human/engine acknowledgement.
-    if (updates.length >= 2) {
-      const s = secondsBetween(inc.created_at, updates[1].created_at);
-      if (s >= 0) mttas.push(s);
-    }
+    const s = await acknowledgeSeconds(db, inc);
+    if (s !== null) mttas.push(s);
   }
 
   return {
@@ -111,6 +98,16 @@ export async function buildReport(
 }
 
 /** Map a period token (7d/30d/90d/all) to an ISO [from, to) window ending now. */
+/** The report periods we understand; anything else is treated as 30d. */
+export const REPORT_PERIODS = ["7d", "30d", "90d", "all"] as const;
+export type ReportPeriod = (typeof REPORT_PERIODS)[number];
+
+/** Map a caller-supplied period to the one the report actually uses (unknown → "30d"),
+ *  so anything derived from it (e.g. the CSV file name) only ever sees a known value (#396). */
+export function normalizePeriod(period: string | null | undefined): ReportPeriod {
+  return (REPORT_PERIODS as readonly string[]).includes(period ?? "") ? (period as ReportPeriod) : "30d";
+}
+
 export function periodWindow(
   period: string,
   now: Date = new Date(),

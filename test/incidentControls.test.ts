@@ -160,6 +160,22 @@ describe("incident controls panel", () => {
     expect(inc?.severity).toBe("sev1");
   });
 
+  it("a severity change is announced in the channel, naming who changed it", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "CTL severity notice");
+    const { setSeverity } = await import("../src/incidents/severity");
+    fake.posted.length = 0;
+    await setSeverity(env as any, incidentId, "sev1", "U0ACTOR1");
+    const notices = fake.posted.filter((p) => p.channel === channelId && /Severity changed/.test(p.text));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].text).toContain("to *SEV1");
+    expect(notices[0].text).toContain("<@U0ACTOR1>");
+
+    // Setting the same severity again says nothing.
+    fake.posted.length = 0;
+    await setSeverity(env as any, incidentId, "sev1", "U0ACTOR1");
+    expect(fake.posted.filter((p) => /Severity changed/.test(p.text))).toHaveLength(0);
+  });
+
   it("escalate modal submission DMs the target and notes in-channel", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "CTL escalate");
     fake.posted.length = 0;
@@ -172,6 +188,19 @@ describe("incident controls panel", () => {
     );
     expect(fake.posted.some((p) => p.channel === "U_DEV" && p.text.includes("need eyes"))).toBe(true);
     expect(fake.posted.some((p) => p.channel === channelId && p.text.includes("<@U_DEV>"))).toBe(true);
+  });
+
+  it("escalate modal submitted after the resolve pages nobody and tells the sender (#540)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "CTL escalate resolved");
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    fake.posted.length = 0;
+    const handled = await submitControlModal(
+      env as any,
+      submission(ESCALATE_MODAL_CALLBACK, incidentId, { e_user_b: { e_user_a: { selected_user: "U_DEV" } } }),
+    );
+    expect(handled).toBe(true);
+    expect(fake.posted).toEqual([]);
+    expect(fake.ephemeral.some((e) => e.channel === channelId && e.user === "U_ACTOR" && e.text.includes("already resolved"))).toBe(true);
   });
 
   it("submitControlModal ignores a foreign callback_id", async () => {

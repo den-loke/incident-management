@@ -15,7 +15,12 @@ configuration layer collapses into opinionated defaults written in code.
 **Deliberately hard-coded — we will NOT build a config layer for these:**
 - **Custom fields** → fixed schema (`affected_services`, `severity`, `lead`, …).
 - **Severities & statuses** → one fixed enum (`investigating → identified → fixing →
-  resolved`, and a fixed severity scale).
+  resolved`, and a fixed severity scale of up to four ranks; a deploy variable picks
+  SEV1–SEV3, P0–P3 or P1–P4 naming; the team can reword what each tier means on
+  the optional Severity definitions page, #383, but not add or rename tiers).
+- **Regions and components** → seeded lists the team may add to, rename, reorder
+  and archive on the optional Regions and components page (#465). Ids never
+  change and nothing is deleted.
 - **Declare form** → one fixed form.
 - **Workflows / automation** → hard-coded rules in the DO, not a trigger→action
   builder. (E.g. "on severity ≥ Major, prompt to update the status page.")
@@ -34,9 +39,35 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   status page. Statuspage.io remains the external mirror if/when its sink is built.
 
 ## Shipped
+- ✅ **Feature request board** — #164. Upvoty-style board at `/requests`: anyone
+  signed in submits a request, sees everyone's and upvotes once each (toggle);
+  sort by votes or newest, filter by status. Fixed statuses (open, planned,
+  in progress, done, declined) set by Engineering only; the author gets a Slack
+  DM on change. `/incident request <idea>` adds one from Slack. Behind Slack
+  sign-in like every page (not public to the internet). Migration `0027`.
+- ✅ **Drill incidents (practice / E2E)** — `is_drill` on incidents (migration `0024`).
+  Practice-API declares and names starting `[E2E]`/`[DRILL]` are drills: they run
+  through the real engine but are excluded from Insights, reports/CSV, history and
+  follow-ups. `POST /api/practice/drills/purge` (test env, practice token) archives
+  drill channels and deletes drill rows. See `docs/DEPLOY.md` → Drills.
+- ✅ **Drill mode with its own teams** — #317. `/incident drill <title>` or the Drill
+  switch on the web declare form starts a `[DRILL]` incident in an `inc-<n>-drill`
+  channel. A drill only involves the drill teams (Drill Engineering, Drill Support,
+  Drill Stakeholders; app-managed on the Teams page, migration `0041`): real
+  stakeholders, the real rotation and the on-call manager are never invited, paged
+  or named, and nothing goes to Statuspage or Jira. `/incident drill page` runs the
+  normal escalation ladder (Slack, SMS, voice) against Drill Engineering, taking
+  turns in list order. See `docs/DEPLOY.md` → Drills.
+- ✅ **Practice API for agent-driven practice runs (test env only)** — #81.
+  `/api/practice/incidents/*` (`src/practice/api.ts`) lets an agent declare,
+  inspect, update, talk in the channel and resolve (real two-person handshake)
+  as one of four fixed personas (`incident_commander`, `engineer`, `support`,
+  `customer_success`), each audited as `practice:<persona>`. Fails closed unless
+  `DEPLOYMENT_ENV=test` and `PRACTICE_API_TOKEN` are both set; production never
+  gets the token. Setup in `docs/DEPLOY.md`.
 - ✅ **Cmd+K command palette (navigation + quick actions)** — a dependency-free
   ⌘K / Ctrl+K overlay (`web/src/components/CommandPalette.tsx`) matching the
-  zero-dep hash router. Two tiers: **navigation** (every left-nav page from the
+  app router. Two tiers: **navigation** (every left-nav page from the
   `NAV` registry + dynamic "Go to INC-N" for each incident) and **quick actions**
   (Declare opens the shared declare modal directly; Post update / Change severity /
   Resolve on an open incident jump to that incident's detail page where the shared
@@ -44,8 +75,17 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   Actions/Incidents/Navigation. Declare was refactored into a controlled
   `DeclareIncidentDialog` so the header button and the palette drive ONE modal.
   Discoverable via a header "Search ⌘K" button. Fixed command set, no configurable
-  palette (stance). Tier 3 (agentic "Ask" over the MCP tool surface) is a separate
-  future PR. Frontend-only — no server/D1 change; storybook screenshot-verified.
+  palette (stance). Frontend-only — no server/D1 change; storybook screenshot-verified.
+- ✅ **Cmd+K tier 3: Ask (#98)** — type a question in the palette and pick "Ask:" to
+  get an answer from the incident data. `POST /api/ask` (`src/ask/service.ts`) runs
+  `OPENAI_MODEL_FAST` with function calling over the **read-only** MCP tools only
+  (report, insights, follow-ups, history, incident, timeline, post-mortem data; never
+  `raise_incident` or any write tool), at most 4 model turns, and returns the answer
+  with the tools it used and the incidents they touched (linked in the palette).
+  **No daily cap** (Den, 2026-12-03: spend is controlled by the budget on the OpenAI
+  API key). Model calls from Ask and the Slack bot (classifier, in-channel answers,
+  auto-summary ticks, #176) are still counted per UTC day in D1 `ai_usage` for
+  reporting, but nothing is blocked or falls back because of the count.
 - ✅ **Full incident-channel conversation capture** — Den: "everything discussed in
   the incident channel should be captured." Previously plain chat was routed but
   NOT persisted (the DO's `message` handler no-op'd; only 15-min AI summaries made
@@ -73,6 +113,13 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   @channel. Posting ANY update resets the clock (it's a prompt, not a nag);
   migration `0018` adds `last_reminded_at` so re-nudges fire at most once per
   threshold window, not every minute. No AI, no config surface.
+  A **Monitoring soak** pauses them (#280, `src/incidents/soak.ts`): `/incident status
+  monitoring until 24h: <note>` (or the same phrase to the bot) records a check-back
+  time (`monitoring_until`, migration `0038`). Until then no update reminders go out;
+  at that time the sweep posts one "Soak ended. Resolve, or extend?" prompt with
+  Request resolve (the existing two-person resolve) and Extend 24h. The pinned card and
+  the web page show "Monitoring until <time>". Leaving Monitoring ends the soak. Fixed
+  shape: 5 minutes to 7 days, extension always 24 hours.
 - ✅ **MCP per-incident tools** — the MCP connector was analytics-first (aggregates
   only). Added three read-only per-incident tools — `get_incident` (detail + timeline
   + derived durations in seconds), `get_incident_timeline` (just the narrative), and
@@ -93,8 +140,13 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   resolve-request / resolve-confirm, attributed to `web:<user>`. Session-gated
   `GET /api/audit` + a nav Audit page (actor names resolved, human action labels,
   target id, source badge). One of the two PCI drivers from the build brief (SSO is
-  the other, still blocked on IdP). Slack-interactivity + system/cron actors can be
-  instrumented at those boundaries later with no schema change.
+  the other, still blocked on IdP). Slack actions (buttons, modals, slash commands,
+  @-mentions, ✅/❌ reactions) are audited as `slack:<user>`, and system actions
+  (alert create/auto-resolve, on-call pages, maintenance start/finish, stakeholder
+  reminders, automatic summaries, shift generation) as `system:<component>`, with
+  no schema change (#96). Web maintenance cancels, on-call overrides and roster
+  edits, web alert ack/promote, post-mortem draft saves and follow-up changes are
+  audited too (#390).
 - ✅ **Structured post-incident editor** — the post-mortem editor was already
   sectioned (Summary / Impact / Root cause / Contributing factors + action items);
   added per-section static help text, an embedded read-only incident timeline under
@@ -138,9 +190,10 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   timeline from D1 via `GET /api/status`. Two-env deploy config (`test` /
   `production`).
 - ✅ **Multi-page web UI** — the SPA was one long scroll; split into a persistent
-  left-nav shell (`AppShell`) + client-side hash routing (`src/lib/router.tsx`, no
-  dependency, no server deep-link fallback needed) across seven pages: **Status,
-  Incidents (list → `#/incidents/:id` detail), On-call, Maintenance, Follow-ups,
+  left-nav shell (`AppShell`) + client-side path routing (React Router in history
+  mode behind `src/lib/router.tsx`; the Worker's SPA asset fallback serves deep
+  links; legacy `#/x` and `/?incident=INC-n` links redirect) across the pages: **Status,
+  Incidents (list → `/incidents/:id` detail), On-call, Maintenance, Follow-ups,
   Insights, Teams**. Simpler than incident.io — no Settings pages (config is
   hard-coded, per stance). Existing sections reused unchanged; shared incident card
   extracted to `src/components/incidentUi.tsx`.
@@ -184,6 +237,8 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   - **Notifiers** — Slack always on; **Twilio SMS/voice** optional behind a `Notifier`
     abstraction (config-gated), with SMS `Y`/voice press-1 phone ack.
   - **Alert → incident bridge** — Create-incident button (Slack + web) + `/incident escalate`.
+  - **Attach an alert to an open incident** (#227) — "Add to open incident" on the alert
+    page; the alert stops paging and its re-fires and recovery are noted in that incident.
   - **Web On-call section** — who's on now/next, rotation, open alerts with escalation
     trail, and Ack / Create-incident / Override buttons.
 
@@ -198,7 +253,7 @@ into "point at a Slack group" or "one opinionated shape".
 
 | incident.io nav | Our disposition |
 |---|---|
-| **Teams** (Engineering, Support, …) | **✅ Shipped** — linked Slack user groups (config), not a team-mgmt UI (below). |
+| **Teams** (Engineering, Support, …) | **✅ Shipped** — linked Slack user groups (config), with an app-managed fallback list only when no group is usable (below). |
 | On-call › **Alerts** | Have `POST /api/alerts`; **✅ Zendesk webhook receiver** `POST /api/alerts/zendesk` added (below). |
 | On-call › **Alert routing** | **New** — route inbound alerts; **partner status-page monitor** is the killer case (below). |
 | On-call › **Escalations** | **✅ Shipped** — cross-alert escalations list over `oncall_escalations` (below). |
@@ -210,7 +265,7 @@ into "point at a Slack group" or "one opinionated shape".
 | Response › **Post-incident flow** | **✅ Shipped** — read-only view of the hard-coded checklist (below). |
 | Response › **Follow-ups** | **✅ Shipped** — cross-incident action-item view + incident history (below). |
 | Response › **Post-mortems** | **Shipped** — auto-draft + edit/publish + Jira export. |
-| **Status pages** | Internal page **shipped**; public/branded **out of scope**; Statuspage mirror deferred. |
+| **Status pages** | Internal page **shipped**; public/branded **out of scope**; Statuspage mirror **shipped** behind the 👍 gate (#94). |
 | **Nexus › Catalog** | **Parked / likely out of scope** — multi-tenant service-catalog tooling. |
 | **Insights** | **✅ Shipped** — dashboards on `/api/insights`; also exposed read-only over **MCP** (`POST /mcp`, below). |
 
@@ -224,7 +279,14 @@ Detail on the real gaps:
   group's members are auto-invited to every new incident channel, **unioned + de-duped** with
   the Home-tab opt-in list (`incident_stakeholders`). Read-only `GET /api/teams` (returns the
   three teams **plus** the opt-in stakeholder list) + a web **Teams** page listing response
-  teams and opted-in stakeholders. No membership CRUD. *Replaces incident.io "Teams".*
+  teams and opted-in stakeholders. *Replaces incident.io "Teams".*
+  **Fallback (free Slack plans):** Slack's free plan deactivates user groups, and
+  `usergroups.users.list` then returns `no_such_subteam`. When a team's group is unset or
+  gone, the team resolves from an **app-managed list** instead (`team_members`, migration
+  0022, for Engineering/Support; the existing opt-in list for Stakeholders), editable on the
+  Teams page via `POST/DELETE /api/teams/:key/members` (audited). A readable Slack group
+  always wins and edits are refused (409) while it does; a transient Slack error never swaps
+  in the app list. This is a deliberate, narrow exception to "no team-management UI".
 
 - **Routing paths: internal vs external incidents.** *Medium — a real capability.* **✅ SHIPPED.**
   Two fixed incident shapes chosen at declare (`routing_path` on `incidents`, migration
@@ -235,6 +297,23 @@ Detail on the real gaps:
   as a badge on the incident card. Roles panel gating via `rolesForPath()`. Hard-coded
   set — not a routing-rule builder. (On-call engagement per path + alert-routing hooks
   build on this next.)
+  **Two responses (#366, ✅ SHIPPED):** what people see is the *response*, derived from
+  the stored path and the severity (no migration): **Full response** (Engineering Lead +
+  Support Lead) for `internal`, or ANY incident at SEV1/SEV2; **Support-led** (Support
+  Lead only, nobody paged) for `external`/`support` at SEV3. The path is shown as the
+  *reason* (`Partner outage`, `Minor`). `rolesFor(path, severity)` gates the roles;
+  choosing Support-led at SEV1/SEV2 is refused everywhere; raising a Support-led
+  incident to SEV1/SEV2 says why it now needs an Engineering Lead; dropping back to SEV3
+  stays Full while an Engineering Lead is engaged. One source of names in
+  `src/status/types.ts` (`RESPONSE_LABEL`, `RESPONSE_MEANING`, `ROUTE_REASON_LABEL`).
+  **Unclaimed Engineering Lead page (#368, ✅ SHIPPED):** a partner or minor incident
+  that is a Full response only because it is SEV1/SEV2, still with no Engineering Lead
+  after the severity's window (SEV1 5 min, SEV2 10 min), pages Engineering on-call once
+  through the normal escalation ladder (Slack, then SMS and voice via Twilio when
+  configured). Cron sweep `sweepUnclaimedLeadPages` (`src/incidents/leadPage.ts`),
+  one row per incident in `incident_lead_pages` (migration 0045); the page's alert
+  (`source = 'lead_unclaimed'`) stops climbing once someone takes Engineering Lead. A
+  drill pages the drill on-call (#317).
 
 - **Alert routing.** *Medium.* **✅ SHIPPED (decision layer).** An inbound alert carries
   a `route` (`internal`|`external`, migration 0012; default internal), and a fixed
@@ -270,6 +349,9 @@ Detail on the real gaps:
   components to `under_maintenance` when the window starts and back to `operational` when
   it ends (idempotent, cron-driven — no live timer). Cancel restores components.
   Surfaced in `/api/status` + the web section. One fixed window shape, no recurrence builder.
+  Incidents that overlap a window, or start within an hour of one ending, show it on the
+  pinned Slack card and the web incident page, and the answerer and post-mortem draft get
+  it as context (#286, `src/maintenance/overlap.ts`).
 
 - **On-call roster management (engineering only).** *Small — mostly done.* **✅ SHIPPED.**
   The rotation + overrides already existed; this reframes the web **On-call** section as
@@ -330,8 +412,8 @@ Detail on the real gaps:
   MCP-over-HTTP at **`POST /mcp`** (`src/mcp/server.ts`) — a minimal, self-contained
   JSON-RPC 2.0 handler for the core MCP methods (`initialize` / `tools/list` /
   `tools/call`, plus `ping` + `notifications/initialized`), no SDK dependency
-  (single-tenant, opinionated). Bearer-token auth via `MCP_TOKEN` (unset = disabled).
-  Four **read-only analytics** tools, thin wrappers over the existing reporting layer:
+  (single-tenant, opinionated). Per-agent bearer tokens are managed on the web MCP agents page (Engineering members only), stored as SHA-256 hashes, immediately revocable, and only valid while their creator is on the Engineering team. People can also sign in as themselves from Claude through Enterprise Managed Auth (#382): Claude-issued assertions only, one allowed email domain, matched to a Slack user by email, one-hour tokens, actions credited to the person.
+  Read-only analytics tools plus narrowly scoped live-response actions: `raise_incident`, `post_update`, `set_status` (investigating/identified/monitoring only) and `set_severity`, each audited with the agent as actor (`mcp:<agent>`). The three tools that target an existing incident refuse resolved incidents. No MCP resolve/close tools are exposed: resolve stays a human joint sign-off.
   `get_report` (metrics over a period), `get_insights` (severity/path/monthly-trend +
   MTTR breakdowns), `list_follow_ups` (cross-incident action items), `list_incidents`
   (history with severity/path filters). This is where an LLM adds the most value —
@@ -359,8 +441,13 @@ Detail on the real gaps:
 
 Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
 
-- **Status-page prompt (severity-gated, coupled to StatuspageSink).** *Small, but
-  DEFERRED until StatuspageSink is real.* Internal AI summaries stay **automatic** —
+- **Status-page prompt (severity-gated, coupled to StatuspageSink).** **✅ SHIPPED (#94).**
+  Each human-written update or resolve on an incident at or above
+  `STATUSPAGE_MIN_SEVERITY` (default sev2) is posted to the channel as a proposed
+  customer update, mentioning the Customer Support Lead if claimed; 👍 publishes it
+  through the real `StatuspageSink` (creating and linking the Statuspage incident on
+  the first one), ❌ skips. Config-gated on `STATUSPAGE_API_KEY` + `STATUSPAGE_PAGE_ID`;
+  tested against a fake API. Internal AI summaries stay **automatic** —
   a wrong internal note is cheaply corrected, so no gate there (decided). The only
   place a human 👍 is warranted is the **outbound-to-customers** hop: when a
   qualifying (e.g. ≥ Major) update would mirror to Statuspage.io, prompt "post this
@@ -395,11 +482,17 @@ Ordered roughly by value/effort. Each non-trivial item gets its own mini-spec.
 
   **Candidate suggestion producers** (the substrate is generic; each is a `kind` +
   payload the ✅/❌ dispatcher knows how to apply):
-  - **Joint-resolve confirm** — Eng requests resolve → ✅ confirms (reactor ≠
-    requester still enforced). *Exists today.*
-  - **Post-mortem publish** — auto-draft ready → ✅ publish, ❌ keep as draft. *Exists today.*
+  - **Joint-resolve confirm** — Eng requests resolve → **Confirm resolve** / **Cancel**
+    buttons (confirmer ≠ requester still enforced). Moved off ✅/❌ reactions; cards from
+    before the change still take them. *Exists today.*
+  - **Post-mortem publish** — auto-draft ready → **Publish** / **Keep as draft** buttons
+    (moved off ✅/❌ reactions: the buttons vanish once decided, stray reactions
+    decide nothing but get the reactor a private, once-per-prompt hint naming the
+    buttons (#350); prompts posted before the change still take ✅/❌). **✅ Wired**
+    (`src/postmortem/suggest.ts`: posted once after resolve; a web publish closes it).
   - **Status-page mirror (≥ severity)** — "post this update to the status page?" →
-    ✅ mirror, ❌ internal-only. *Deferred (StatuspageSink).*
+    **Publish to Statuspage** / **Skip** buttons (moved off 👍/❌; superseded proposals
+    lose their buttons). **✅ Wired** (`src/status/statuspageGate.ts`, #94).
   - **Severity-change suggestion** — AI/ticket-volume signal suggests a bump
     ("looks like SEV1?") → ✅ applies `setSeverity`, ❌ dismiss.
   - **Auto-drafted status update** — the 15-min AI summary posted as a *suggested*

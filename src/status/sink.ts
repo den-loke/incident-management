@@ -18,6 +18,9 @@ export interface Db {
     sql: string,
     params?: unknown[],
   ): Promise<T | null>;
+  /** Run the statements as one transaction: all apply or none do, and no other
+   * write interleaves with them. */
+  batch(stmts: { sql: string; params?: unknown[] }[]): Promise<void>;
 }
 
 /**

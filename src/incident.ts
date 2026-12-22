@@ -1,9 +1,13 @@
 /// <reference types="@cloudflare/workers-types" />
+import { configureSeverityScheme } from "./status/severityScheme";
 import type { Env } from "./env";
-import type { SlackClient } from "./clients/slack";
+import { auditSystem } from "./audit/log";
+import type { SlackClient, SlackMessage } from "./clients/slack";
 import type { Summarizer } from "./clients/openai";
 import { WebApiSlackClient } from "./clients/slack";
 import { OpenAiSummarizer } from "./clients/openai";
+import { recordAiCall } from "./ai/usage";
+import { smartModel } from "./ai/models";
 import { FakeSlackClient } from "./clients/fakeSlack";
 import { FakeSummarizer } from "./clients/fakeOpenai";
 import type { StatusSink } from "./status/sink";
@@ -12,19 +16,25 @@ import type { IncidentSeverity, RoutingPath } from "./status/types";
 import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
+import { scaledDurationMs } from "./timeScale";
+import { neutralizeBroadcasts } from "./slack/escape";
+import { isRepeatSummary } from "./incidents/summaryDedupe";
+import { isDrillName } from "./incidents/drills";
+import { useFakeIntegrations } from "./clients/deps";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
 
 /**
- * Local no-Slack dev: when AUTH_MODE=bypass the DO uses process-wide fake
+ * Local no-Slack dev: when fake integrations are on (src/clients/deps.ts:
+ * FAKE_INTEGRATIONS, default AUTH_MODE=bypass) the DO uses process-wide fake
  * Slack/OpenAI clients (singletons, so channel state persists across the DO's
  * requests within the isolate) instead of calling out. The status sink stays
  * REAL so the internal status page is written to the local D1.
  * See docs/ARCHITECTURE.md §4 (local dev) and the scripts/fake-incident harness.
  */
 function isBypass(env: Env): boolean {
-  return env.AUTH_MODE === "bypass";
+  return useFakeIntegrations(env);
 }
 let devSlack: FakeSlackClient | undefined;
 let devSummarizer: FakeSummarizer | undefined;
@@ -60,7 +70,10 @@ const KEY = {
   incidentName: "incidentName",
   channelId: "channelId",
   status: "status",
-  lastMessageCount: "lastMessageCount",
+  lastMessageCount: "lastMessageCount", // legacy (pre lastSeenTs); no longer read
+  lastSeenTs: "lastSeenTs", // newest channel message already covered by a summary
+  lastPostedTs: "lastPostedTs", // ts of our last summary post (to learn our bot user id)
+  botUser: "botUser", // our bot's Slack user id, learned from our own post in history
 } as const;
 
 interface DeclareCommand {
@@ -75,6 +88,10 @@ interface PostUpdateCommand {
   cmd: "postUpdate";
   body: string;
   status?: IncidentStatus;
+  /** Refuse (no timeline, Slack or status change) if the incident is resolved. */
+  requireOpen?: boolean;
+  /** What to post in the channel instead of the raw body (e.g. a status-change notice). */
+  announce?: string;
 }
 interface ResolveCommand {
   cmd: "resolve";
@@ -107,7 +124,9 @@ export class Incident implements DurableObject {
   constructor(
     protected readonly state: DurableObjectState,
     protected readonly env: Env,
-  ) {}
+  ) {
+    configureSeverityScheme(env); // labels in the workspace's severity scheme (#381)
+  }
 
   // --- injectable seams (overridden in tests via __setIncidentClientOverrides) ---
   protected buildSlack(): SlackClient {
@@ -118,7 +137,7 @@ export class Incident implements DurableObject {
   protected buildSummarizer(): Summarizer {
     if (overrides.summarizer) return overrides.summarizer(this.env);
     if (isBypass(this.env)) return getDevSummarizer();
-    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, this.env.OPENAI_MODEL);
+    return new OpenAiSummarizer(this.env.OPENAI_API_KEY, smartModel(this.env));
   }
   protected buildSink(): StatusSink {
     if (overrides.sink) return overrides.sink(this.env);
@@ -140,9 +159,73 @@ export class Incident implements DurableObject {
     incidentId: string,
     channelId: string,
     text: string,
-  ): Promise<void> {
-    await slack.postMessage(channelId, text);
+  ): Promise<string> {
+    // Bodies are typed by people (Slack, web) or agents (MCP): defuse broadcasts.
+    text = neutralizeBroadcasts(text);
+    const ts = await slack.postMessage(channelId, text);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
+    return ts;
+  }
+
+  /**
+   * Post an auto-generated summary as a small, labelled "📝 Current summary"
+   * note (a context block) rather than a full-size message that reads like a
+   * second copy of whatever was said just before, and mirror it on the pinned
+   * card. Recorded in the transcript like every other bot post.
+   */
+  private async postCurrentSummary(
+    slack: SlackClient,
+    incidentId: string,
+    channelId: string,
+    summary: string,
+  ): Promise<string> {
+    const text = neutralizeBroadcasts(summary);
+    const { currentSummaryBlock, refreshDashboard } = await import("./incidents/dashboard");
+    const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
+    await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
+    try {
+      const { setCurrentSummary } = await import("./incidents/store");
+      await setCurrentSummary(this.env, incidentId, text);
+      await refreshDashboard(this.env, incidentId);
+    } catch {
+      /* non-fatal: the card is a mirror; the summary is already posted */
+    }
+    return ts;
+  }
+
+  /**
+   * Remember what a summary covered, so the next tick only reacts to activity
+   * that came after it, and never to our own posts (which would make every
+   * summary trigger the next one).
+   */
+  private async markSummarized(messages: SlackMessage[], postedTs?: string): Promise<void> {
+    const newest = Math.max(Number(postedTs) || 0, ...messages.map((m) => Number(m.ts) || 0));
+    await this.state.storage.put(KEY.lastSeenTs, String(newest));
+    if (postedTs) await this.state.storage.put(KEY.lastPostedTs, postedTs);
+  }
+
+  /**
+   * Channel messages newer than the last summary, excluding our bot's own posts
+   * and messages addressed to the bot ("@bot what's going on?", "@bot set
+   * severity…"): the bot answers or acts on those directly, so they must not
+   * also set off an auto-summary that lands right under the answer.
+   */
+  private async freshMessages(messages: SlackMessage[]): Promise<SlackMessage[]> {
+    let botUser = await this.state.storage.get<string>(KEY.botUser);
+    if (!botUser) {
+      const posted = await this.state.storage.get<string>(KEY.lastPostedTs);
+      const own = posted ? messages.find((m) => m.ts === posted) : undefined;
+      if (own?.user && own.user !== "unknown") {
+        botUser = own.user;
+        await this.state.storage.put(KEY.botUser, botUser);
+      }
+    }
+    const lastSeen = Number((await this.state.storage.get<string>(KEY.lastSeenTs)) ?? "0") || 0;
+    return messages.filter(
+      (m) =>
+        (Number(m.ts) || 0) > lastSeen &&
+        (!botUser || (m.user !== botUser && !m.text.trimStart().startsWith(`<@${botUser}>`))),
+    );
   }
 
   /**
@@ -160,10 +243,22 @@ export class Incident implements DurableObject {
     switch (command.cmd) {
       case "declare":
         return json(await this.declare(command));
-      case "postUpdate":
-        return json(await this.postUpdate(command.body, command.status));
-      case "resolve":
-        return json(await this.resolve(command.body));
+      case "postUpdate": {
+        if (!command.requireOpen) return json(await this.postUpdate(command.body, command.status, command.announce));
+        // Open-only check and the write run as one exclusive section, and resolve
+        // is exclusive too, so a resolve can never land between check and write.
+        const { body, status, announce } = command;
+        return json(
+          await this.exclusive(async () => {
+            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
+            return this.postUpdate(body, status, announce);
+          }),
+        );
+      }
+      case "resolve": {
+        const { body } = command;
+        return json(await this.exclusive(() => this.resolve(body)));
+      }
       case "message":
         // Inbound human channel activity — capture it into the unified transcript
         // (migration 0020) so the report + detail page have the full conversation.
@@ -210,7 +305,7 @@ export class Incident implements DurableObject {
       severity: cmd.severity,
       routingPath: cmd.routingPath,
     });
-    const channelId = await slack.createChannel(channelName(incident.id));
+    const channelId = await slack.createChannel(channelName(incident.id, isDrillName(cmd.name)));
     if (cmd.body) {
       await this.postAndRecord(slack, incident.id, channelId, `:rotating_light: ${cmd.body}`);
     }
@@ -223,7 +318,7 @@ export class Incident implements DurableObject {
       [KEY.lastMessageCount]: 0,
     });
 
-    await this.state.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
 
     return { incidentId: incident.id, channelId };
   }
@@ -232,7 +327,8 @@ export class Incident implements DurableObject {
   private async postUpdate(
     body: string,
     status?: IncidentStatus,
-  ): Promise<{ ok: true }> {
+    announce?: string,
+  ): Promise<{ ok: true; slackError?: string }> {
     const incidentId = await this.requireIncidentId();
     const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
     const nextStatus =
@@ -244,14 +340,71 @@ export class Incident implements DurableObject {
     await sink.appendIncidentUpdate(incidentId, body, nextStatus);
     await this.state.storage.put(KEY.status, nextStatus);
 
+    // The update is saved above. If the channel post fails (someone archived
+    // the channel, Slack is down), say so instead of throwing: a thrown error
+    // here reached the web as a 500 for an update that had been applied, and a
+    // retry posted it twice (#452).
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, body);
+    try {
+      await this.postAndRecord(slack, incidentId, channelId, announce ?? body);
+    } catch (e) {
+      const slackError = e instanceof Error ? e.message : String(e);
+      console.error(`[incident] ${incidentId}: update saved but the channel post failed: ${slackError}`);
+      return { ok: true, slackError };
+    }
+    await this.proposeStatuspage(slack, incidentId, body, nextStatus);
 
     return { ok: true };
   }
 
+  /**
+   * Offer a human-written update for Statuspage, behind the 👍 gate (invariant
+   * 6). A no-op unless Statuspage is configured and severity meets the
+   * threshold. Best-effort: never fails the update itself.
+   */
+  private async proposeStatuspage(slack: SlackClient, incidentId: string, body: string, status: IncidentStatus): Promise<void> {
+    try {
+      const { proposeStatuspageUpdate } = await import("./status/statuspageGate");
+      await proposeStatuspageUpdate(this.env, slack, incidentId, { body, status });
+    } catch {
+      /* non-fatal */
+    }
+  }
+
+  /**
+   * In-memory mutex for this incident. Resolve and the open-only agent writes
+   * run through it, so a resolve can't interleave between an agent's open-only
+   * check and its write (the DO is single-threaded; interleaving only happens
+   * at awaits, which this chain serializes). Not blockConcurrencyWhile: that
+   * also gates unrelated events and outbound callbacks, and times out.
+   */
+  private lockTail: Promise<unknown> = Promise.resolve();
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.lockTail.then(fn, fn);
+    this.lockTail = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Whether this incident is resolved, per D1 (the source of truth) or DO
+   * storage. Only meaningful inside exclusive(), where resolve can't interleave.
+   */
+  private async isResolved(): Promise<boolean> {
+    if ((await this.state.storage.get<IncidentStatus>(KEY.status)) === "resolved") return true;
+    const incidentId = await this.state.storage.get<string>(KEY.incidentId);
+    if (!incidentId) return false;
+    const row = await new D1Db(this.env.DB).get<{ status: string }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    return row?.status === "resolved";
+  }
+
   /** Resolve the incident, post a final update, and stop the alarm loop. */
-  private async resolve(body?: string): Promise<{ ok: true }> {
+  private async resolve(body?: string): Promise<{ ok: true; already?: true }> {
+    // Idempotent: a second resolve (a duplicate confirm, a retry) must not post
+    // "Incident resolved" again or add another Resolved timeline entry.
+    if (await this.isResolved()) return { ok: true, already: true };
     const incidentId = await this.requireIncidentId();
     const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
 
@@ -264,7 +417,8 @@ export class Incident implements DurableObject {
     await this.state.storage.put(KEY.status, "resolved");
 
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, `:white_check_mark: ${body ?? "Resolved."}`);
+    await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
+    await this.proposeStatuspage(slack, incidentId, body ?? "This incident has been resolved.", "resolved");
 
     // Stop the loop: cancel any pending alarm so alarm() never reschedules.
     await this.state.storage.deleteAlarm();
@@ -284,14 +438,26 @@ export class Incident implements DurableObject {
     const incidentName =
       (await this.state.storage.get<string>(KEY.incidentName)) ?? "Incident";
 
+    // A resolved incident is closed: a late summary must not append an update,
+    // which would restamp resolved_at/closed_at and skew MTTR (#156).
+    const status = await this.currentStatus(incidentId);
+    if (status === "resolved") return { ok: true };
+
     const slack = this.buildSlack();
     const messages = await slack.history(channelId);
     const body = await this.buildSummarizer().summarize(incidentName, messages);
 
-    await this.buildSink().appendIncidentUpdate(incidentId, body, "monitoring");
-    await this.state.storage.put(KEY.status, "monitoring");
-    await this.state.storage.put(KEY.lastMessageCount, messages.length);
-    await this.postAndRecord(slack, incidentId, channelId, body);
+    // A summary reports progress; it never changes the lifecycle status. The
+    // model call takes seconds, so re-read the status under the resolve lock:
+    // a resolve that landed meanwhile must not be overwritten (#193).
+    await this.exclusive(async () => {
+      if (await this.isResolved()) return;
+      const now = await this.currentStatus(incidentId);
+      await this.buildSink().appendIncidentUpdate(incidentId, body, now);
+      await this.state.storage.put(KEY.status, now);
+      const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
+      await this.markSummarized(messages, postedTs);
+    });
     return { ok: true };
   }
 
@@ -316,27 +482,103 @@ export class Incident implements DurableObject {
       return;
     }
 
+    // D1 is the source of truth: an incident resolved outside this DO stops the loop too.
+    const row = await new D1Db(this.env.DB).get<{ status: IncidentStatus }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    if (!row) {
+      // The incident is gone from D1 (a purged drill): nothing left to update,
+      // so the loop ends here instead of polling an archived channel forever (#346).
+      console.log("alarm: incident row gone, stopping loop", incidentId);
+      return;
+    }
+    if (row.status === "resolved") {
+      await this.state.storage.put(KEY.status, "resolved");
+      return;
+    }
+
     const slack = this.buildSlack();
-    const messages = await slack.history(channelId);
+    let messages: SlackMessage[];
+    try {
+      messages = await slack.history(channelId);
+    } catch (e) {
+      // A Slack error (e.g. `ratelimited`) must not kill the loop: a throwing
+      // alarm is retried a few times, then dropped for good (#346). Skip this
+      // tick and try again on the next one.
+      console.error("alarm: channel history failed", incidentId, e instanceof Error ? e.message : e);
+      await this.rearm();
+      return;
+    }
 
-    // Only summarize/post when there is genuinely new activity, but always
-    // keep the loop alive so a quiet channel resumes updates once it speaks.
-    const lastCount =
-      (await this.state.storage.get<number>(KEY.lastMessageCount)) ?? 0;
-    if (messages.length > lastCount) {
+    // Only summarize/post when there is genuinely new activity (not our own
+    // posts), but always keep the loop alive so a quiet channel resumes
+    // updates once it speaks.
+    const fresh = await this.freshMessages(messages);
+    if (fresh.length > 0) {
+      // Counted for usage reporting only (#176); never skips a tick.
+      if (!overrides.summarizer && !isBypass(this.env)) await recordAiCall(this.env);
       const summarizer = this.buildSummarizer();
-      const body = await summarizer.summarize(incidentName, messages);
-
-      const sink = this.buildSink();
-      await sink.appendIncidentUpdate(incidentId, body, "monitoring");
-      await this.postAndRecord(slack, incidentId, channelId, body);
-
-      await this.state.storage.put(KEY.status, "monitoring");
-      await this.state.storage.put(KEY.lastMessageCount, messages.length);
+      let body: string | null = null;
+      try {
+        body = await summarizer.summarize(incidentName, messages);
+      } catch (e) {
+        // A model error must not kill the loop (a throwing alarm is retried a
+        // few times, then dropped for good). Skip this tick and try again next.
+        console.error("auto-summary failed", incidentId, e instanceof Error ? e.message : e);
+      }
+      if (body !== null) {
+        const summary = body;
+        // Keep the current status: an auto-summary is not a mitigation signal.
+        // Re-read it under the resolve lock, since the model call takes seconds
+        // and a resolve may have landed meanwhile (#193).
+        const stop = await this.exclusive(async () => {
+          if (await this.isResolved()) return true;
+          // Nothing new compared with the summary already on the card: skip the
+          // post, but mark the messages covered so the next tick isn't set off
+          // by the same activity (#219).
+          const prev = await new D1Db(this.env.DB)
+            .get<{ current_summary: string | null }>("SELECT current_summary FROM incidents WHERE id = ?", [incidentId])
+            .catch(() => undefined);
+          if (isRepeatSummary(prev?.current_summary, summary)) {
+            await this.markSummarized(messages);
+            return false;
+          }
+          const now = await this.currentStatus(incidentId);
+          await this.buildSink().appendIncidentUpdate(incidentId, summary, now);
+          const postedTs = await this.postCurrentSummary(slack, incidentId, channelId, summary);
+          await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
+            status: now,
+          });
+          await this.state.storage.put(KEY.status, now);
+          await this.markSummarized(messages, postedTs);
+          return false;
+        });
+        // Resolved while we were summarizing: the loop ends here.
+        if (stop) return;
+      }
     }
 
     // Reschedule while the incident remains open.
-    await this.state.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    await this.rearm();
+  }
+
+  /** Arm the next tick of the progress-update loop. */
+  private async rearm(): Promise<void> {
+    await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
+  }
+
+  /**
+   * The incident's status as D1 (the source of truth) has it. Status can change
+   * outside this DO (web UI, MCP, severity/joint-resolve services), so the DO's
+   * own copy may be stale.
+   */
+  private async currentStatus(incidentId: string): Promise<IncidentStatus> {
+    const row = await new D1Db(this.env.DB).get<{ status: IncidentStatus }>(
+      "SELECT status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    return row?.status ?? (await this.state.storage.get<IncidentStatus>(KEY.status)) ?? "investigating";
   }
 
   private async requireIncidentId(): Promise<string> {
@@ -347,11 +589,12 @@ export class Incident implements DurableObject {
 }
 
 /** Slack channel names: lowercase, no dots. */
-function channelName(incidentId: string): string {
+function channelName(incidentId: string, drill = false): string {
   // incidentId is like "INC-42"; lowercase and strip a leading inc[_-] so we
   // get "inc-42" (not "inc-inc-42"), then sanitise to Slack's charset.
   const bare = incidentId.replace(/^inc[_-]/i, "");
-  return `inc-${bare.replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`.slice(0, 80);
+  // A drill's channel says so in its name ("inc-42-drill"), so nobody mistakes it for the real thing (#317).
+  return `inc-${bare.replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`.slice(0, 74) + (drill ? "-drill" : "");
 }
 
 function json(body: unknown, status = 200): Response {

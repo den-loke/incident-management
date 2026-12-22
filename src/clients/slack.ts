@@ -11,10 +11,17 @@ export interface SlackMessage {
 export interface SlackClient {
   /** Create the incident channel; returns its channel id. */
   createChannel(name: string): Promise<string>;
-  /** Post a message to a channel; returns the posted message ts. */
-  postMessage(channel: string, text: string): Promise<string>;
+  /** Archive a channel (conversations.archive). Used to clean up drill channels. */
+  archiveChannel(channel: string): Promise<void>;
+  /** Post a message to a channel; returns the posted message ts. With
+   * `threadTs`, the message is a threaded reply under that message. */
+  postMessage(channel: string, text: string, threadTs?: string): Promise<string>;
   /** Post a Block Kit message with fallback text; returns the posted message ts. */
   postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string>;
+  /** Post a message only one user in the channel can see (chat.postEphemeral). */
+  postEphemeral(channel: string, user: string, text: string): Promise<void>;
+  /** An ephemeral Block Kit message (e.g. a confirm button only the sender sees). */
+  postEphemeralBlocks(channel: string, user: string, text: string, blocks: unknown[]): Promise<void>;
   /** Edit an existing message in place (chat.update) — used to keep the pinned
    * incident dashboard current without posting a new message each time. */
   updateMessage(channel: string, ts: string, text: string, blocks: unknown[]): Promise<void>;
@@ -25,12 +32,28 @@ export interface SlackClient {
   history(channel: string, limit?: number): Promise<SlackMessage[]>;
   /** Add a reaction emoji to a message (used to seed ✅/❌ affordances). */
   addReaction(channel: string, ts: string, emoji: string): Promise<void>;
+  /** Remove one of the bot's own reactions (reactions.remove). Optional: used to
+   * clear seeded ✅/❌ affordances once a decision is made. */
+  removeReaction?(channel: string, ts: string, emoji: string): Promise<void>;
   /** Publish a Block Kit view to a user's App Home tab. */
   viewsPublish(userId: string, blocks: unknown[]): Promise<void>;
   /** Open a modal view in response to a trigger (e.g. a Home-tab button). */
   viewsOpen(triggerId: string, view: unknown): Promise<void>;
   /** Invite users to a channel (used to add stakeholders to incident channels). */
   inviteToChannel(channel: string, userIds: string[]): Promise<void>;
+  /** Whether a user id is a bot or app user (users.info), e.g. to refuse
+   * escalating to the incident app itself (#335). Optional; throws on failure. */
+  isBot?(userId: string): Promise<boolean>;
+  /** Whether a user is currently a member of a channel (conversations.members),
+   * e.g. so escalating someone who is already in the incident channel counts as
+   * acknowledged straight away (#459). Optional; throws on failure. */
+  isMember?(channel: string, userId: string): Promise<boolean>;
+  /** The channel's current topic (conversations.info), so an unchanged topic
+   * isn't set again. Optional. */
+  channelTopic?(channel: string): Promise<string>;
+  /** Set the channel topic (conversations.setTopic): the one-line live status in
+   * the channel header. Optional. */
+  setTopic?(channel: string, topic: string): Promise<void>;
 }
 
 const SLACK_API = "https://slack.com/api";
@@ -64,9 +87,30 @@ export class WebApiSlackClient implements SlackClient {
     return data.channel.id;
   }
 
-  async postMessage(channel: string, text: string): Promise<string> {
-    const data = await this.call<{ ts: string }>("chat.postMessage", { channel, text });
+  async archiveChannel(channel: string): Promise<void> {
+    try {
+      await this.call("conversations.archive", { channel });
+    } catch (e) {
+      // Already archived is the outcome we wanted.
+      if (!String(e).includes("already_archived")) throw e;
+    }
+  }
+
+  async postMessage(channel: string, text: string, threadTs?: string): Promise<string> {
+    const data = await this.call<{ ts: string }>("chat.postMessage", {
+      channel,
+      text,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+    });
     return data.ts;
+  }
+
+  async postEphemeral(channel: string, user: string, text: string): Promise<void> {
+    await this.call("chat.postEphemeral", { channel, user, text });
+  }
+
+  async postEphemeralBlocks(channel: string, user: string, text: string, blocks: unknown[]): Promise<void> {
+    await this.call("chat.postEphemeral", { channel, user, text, blocks });
   }
 
   async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {
@@ -112,6 +156,15 @@ export class WebApiSlackClient implements SlackClient {
     }
   }
 
+  async removeReaction(channel: string, ts: string, emoji: string): Promise<void> {
+    try {
+      await this.call("reactions.remove", { channel, timestamp: ts, name: emoji });
+    } catch (e) {
+      // no_reaction is benign: the reaction was never there or already gone.
+      if (!String(e).includes("no_reaction")) throw e;
+    }
+  }
+
   async viewsPublish(userId: string, blocks: unknown[]): Promise<void> {
     await this.call("views.publish", {
       user_id: userId,
@@ -121,6 +174,56 @@ export class WebApiSlackClient implements SlackClient {
 
   async viewsOpen(triggerId: string, view: unknown): Promise<void> {
     await this.call("views.open", { trigger_id: triggerId, view });
+  }
+
+  async channelTopic(channel: string): Promise<string> {
+    // conversations.info takes form-encoded args, like users.info.
+    const res = await fetch(`${SLACK_API}/conversations.info`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.botToken}`,
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      },
+      body: new URLSearchParams({ channel }).toString(),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; channel?: { topic?: { value?: string } } };
+    if (!data.ok) throw new Error(`slack conversations.info failed: ${data.error}`);
+    return data.channel?.topic?.value ?? "";
+  }
+
+  async setTopic(channel: string, topic: string): Promise<void> {
+    await this.call("conversations.setTopic", { channel, topic });
+  }
+
+  async isBot(userId: string): Promise<boolean> {
+    if (userId === "USLACKBOT") return true;
+    // users.info takes form-encoded args, not JSON (same as users.list in people.ts).
+    const res = await fetch(`${SLACK_API}/users.info`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.botToken}`,
+        "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      },
+      body: new URLSearchParams({ user: userId }).toString(),
+    });
+    const data = (await res.json()) as { ok: boolean; error?: string; user?: { is_bot?: boolean; is_app_user?: boolean } };
+    if (!data.ok) throw new Error(`slack users.info failed: ${data.error}`);
+    return !!(data.user?.is_bot || data.user?.is_app_user);
+  }
+
+  async isMember(channel: string, userId: string): Promise<boolean> {
+    let cursor = "";
+    // Incident channels are small; cap the pages so a huge channel can't loop long.
+    for (let page = 0; page < 10; page++) {
+      const data = await this.call<{ members?: string[]; response_metadata?: { next_cursor?: string } }>(
+        "conversations.members",
+        cursor ? { channel, limit: 1000, cursor } : { channel, limit: 1000 },
+      );
+      if (data.members?.includes(userId)) return true;
+      cursor = data.response_metadata?.next_cursor ?? "";
+      if (!cursor) return false;
+    }
+    return false;
   }
 
   async inviteToChannel(channel: string, userIds: string[]): Promise<void> {

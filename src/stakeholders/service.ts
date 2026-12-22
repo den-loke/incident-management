@@ -12,11 +12,14 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
+import { DRILLS_ONLY_NOTICE, isDrillsOnly } from "../incidents/drillsOnly";
+import { selectableSeverities } from "../status/severityScheme";
+import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
+import { activeRegions, parseRegions, readRegions, regionsMrkdwn } from "../incidents/regions";
 import type { Env } from "../env";
+import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { StakeholderStore } from "./store";
 import {
   SEVERITY_LABEL,
@@ -29,19 +32,18 @@ import {
   type RoutingPath,
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
-import { SEVERITY_CRITERIA, ROUTING_CRITERIA } from "../incidents/decisionFlow";
+import { INCIDENT_NAME_MAX } from "../incidents/drills";
+import { visibleText } from "../incidents/visibleText";
+import { ROUTING_CRITERIA } from "../incidents/decisionFlow";
+import { escapeMrkdwn } from "../slack/escape";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test/bypass seam mirroring the roles service.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
-export function __setStakeholderSlackClient(
-  f: ((env: Env) => SlackClient) | undefined,
-): void {
-  slackOverride = f;
+export function __setStakeholderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
+  setClientOverride("stakeholders", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("stakeholders", env);
 }
 
 // Home-tab button that flips the caller's stakeholder subscription.
@@ -57,6 +59,8 @@ const DECLARE_SEV_BLOCK = "declare_sev_block";
 const DECLARE_SEV_ACTION = "declare_sev_select";
 const DECLARE_PATH_BLOCK = "declare_path_block";
 const DECLARE_PATH_ACTION = "declare_path_select";
+const DECLARE_REGIONS_BLOCK = "declare_regions_block";
+const DECLARE_REGIONS_ACTION = "declare_regions_select";
 
 const STATUS_EMOJI: Record<IncidentStatus, string> = {
   investigating: "🔴",
@@ -70,6 +74,7 @@ interface RecentIncidentRow {
   name: string;
   status: IncidentStatus;
   severity: IncidentSeverity;
+  regions?: string | null;
   created_at: string;
   resolved_at: string | null;
   channel: string | null;
@@ -81,10 +86,12 @@ async function recentIncidents(
   limit = 10,
 ): Promise<RecentIncidentRow[]> {
   return db.all<RecentIncidentRow>(
-    "SELECT i.id, i.name, i.status, i.severity, i.created_at, i.resolved_at, " +
+    "SELECT i.id, i.name, i.status, i.severity, i.regions, i.created_at, i.resolved_at, " +
       "c.channel AS channel " +
       "FROM incidents i " +
       "LEFT JOIN incident_channels c ON c.incident_id = i.id " +
+      // Drills (E2E/practice) never show on anyone's Home tab.
+      "WHERE i.is_drill = 0 " +
       "ORDER BY i.created_at DESC LIMIT ?",
     [limit],
   );
@@ -110,6 +117,7 @@ export function homeBlocks(
   isStakeholder: boolean,
   appBaseUrl?: string,
   notice?: string,
+  drillsOnly = false,
 ): unknown[] {
   const blocks: unknown[] = [
     {
@@ -123,46 +131,67 @@ export function homeBlocks(
       elements: [{ type: "mrkdwn", text: notice }],
     });
   }
-  blocks.push(
-    {
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: isStakeholder
-          ? "You're a *stakeholder*. You'll be added to every new incident channel."
-          : "You're *not* a stakeholder. Opt in to be added to every new incident channel.",
-      },
-    },
-    {
-      type: "actions",
-      elements: [
-        {
-          type: "button",
-          text: { type: "plain_text", text: "Declare incident", emoji: true },
-          style: "danger",
-          action_id: DECLARE_ACTION,
-        },
-        {
-          type: "button",
-          text: {
-            type: "plain_text",
-            text: isStakeholder
-              ? "Stop being a stakeholder"
-              : "Include me in future incidents",
-            emoji: true,
+  if (drillsOnly) {
+    // Drills-only mode (#547): say so up front, offer a drill instead of a
+    // declare, and leave out the stakeholder button (it edits a real Slack group).
+    blocks.push(
+      { type: "section", text: { type: "mrkdwn", text: DRILLS_ONLY_NOTICE } },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Start a drill", emoji: true },
+            style: "primary",
+            action_id: DECLARE_ACTION,
           },
-          style: isStakeholder ? undefined : "primary",
-          action_id: STAKEHOLDER_TOGGLE_ACTION,
-          value: isStakeholder ? "off" : "on",
+        ],
+      },
+      { type: "divider" },
+      { type: "header", text: { type: "plain_text", text: "Recent drills", emoji: true } },
+    );
+  } else {
+    blocks.push(
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: isStakeholder
+            ? "You're a *stakeholder*. You'll be added to every new incident channel."
+            : "You're *not* a stakeholder. Opt in to be added to every new incident channel.",
         },
-      ],
-    },
-    { type: "divider" },
-    {
-      type: "header",
-      text: { type: "plain_text", text: "Recent incidents", emoji: true },
-    },
-  );
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Declare incident", emoji: true },
+            style: "danger",
+            action_id: DECLARE_ACTION,
+          },
+          {
+            type: "button",
+            text: {
+              type: "plain_text",
+              text: isStakeholder
+                ? "Stop being a stakeholder"
+                : "Include me in future incidents",
+              emoji: true,
+            },
+            style: isStakeholder ? undefined : "primary",
+            action_id: STAKEHOLDER_TOGGLE_ACTION,
+            value: isStakeholder ? "off" : "on",
+          },
+        ],
+      },
+      { type: "divider" },
+      {
+        type: "header",
+        text: { type: "plain_text", text: "Recent incidents", emoji: true },
+      },
+    );
+  }
 
   if (incidents.length === 0) {
     blocks.push({
@@ -181,19 +210,20 @@ export function homeBlocks(
     // Primary link is the Slack channel: `<#Cxxx>` renders as a clickable
     // #channel mention that jumps straight into the incident channel. Fall back
     // to the dashboard deep-link (then plain bold) when the channel is unknown.
+    const safeName = escapeMrkdwn(inc.name);
     let namePart: string;
     if (inc.channel) {
-      namePart = `<#${inc.channel}> — ${inc.name}`;
+      namePart = `<#${inc.channel}> — ${safeName}`;
     } else if (base) {
-      namePart = `<${base}/?incident=${inc.id}|${inc.name}>`;
+      namePart = `<${base}/incidents/${inc.id}|${safeName}>`;
     } else {
-      namePart = `*${inc.name}*`;
+      namePart = `*${safeName}*`;
     }
     // When we have BOTH a channel link and a dashboard, offer the dashboard as
     // a small secondary link so the web view is still reachable.
     const dashboardTail =
       inc.channel && base
-        ? ` · <${base}/?incident=${inc.id}|dashboard ↗>`
+        ? ` · <${base}/incidents/${inc.id}|dashboard ↗>`
         : "";
     blocks.push({
       type: "section",
@@ -201,7 +231,7 @@ export function homeBlocks(
         type: "mrkdwn",
         text:
           `${STATUS_EMOJI[inc.status]} ${namePart}\n` +
-          `${SEVERITY_LABEL[inc.severity]} · ${inc.status} · ${when}${dashboardTail}`,
+          `${SEVERITY_LABEL[inc.severity]} · ${regionsMrkdwn(readRegions(inc.regions))} · ${inc.status} · ${when}${dashboardTail}`,
       },
     });
   }
@@ -236,7 +266,7 @@ export async function publishHomeView(env: Env, userId: string, notice?: string)
     recentIncidents(db),
     isStakeholderNow(env, userId),
   ]);
-  const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice);
+  const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice, isDrillsOnly(env));
   await buildSlack(env).viewsPublish(userId, blocks);
 }
 
@@ -252,6 +282,12 @@ export async function toggleStakeholder(
   userId: string,
   turnOn: boolean,
 ): Promise<void> {
+  // Drills-only mode (#547): the button is hidden, and a stale click changes
+  // nothing, so no real Slack group is ever written.
+  if (isDrillsOnly(env)) {
+    await publishHomeView(env, userId).catch(() => {});
+    return;
+  }
   const { setStakeholderMembership, stakeholdersUsergroupId } = await import("../teams/service");
   let notice: string | undefined;
   let handledByGroup = false;
@@ -307,14 +343,16 @@ export async function inviteStakeholdersToChannel(
 }
 
 /** Build the "Declare incident" modal view (name input + severity select). */
-export function declareModalView(): unknown {
+export function declareModalView(drillsOnly = false): unknown {
   return {
     type: "modal",
     callback_id: DECLARE_MODAL_CALLBACK,
-    title: { type: "plain_text", text: "Declare incident" },
-    submit: { type: "plain_text", text: "Declare" },
+    // Drills-only mode (#547): the same form starts a drill.
+    title: { type: "plain_text", text: drillsOnly ? "Start a drill" : "Declare incident" },
+    submit: { type: "plain_text", text: drillsOnly ? "Start drill" : "Declare" },
     close: { type: "plain_text", text: "Cancel" },
     blocks: [
+      ...(drillsOnly ? [{ type: "context", elements: [{ type: "mrkdwn", text: DRILLS_ONLY_NOTICE }] }] : []),
       {
         type: "input",
         block_id: DECLARE_NAME_BLOCK,
@@ -322,6 +360,8 @@ export function declareModalView(): unknown {
         element: {
           type: "plain_text_input",
           action_id: DECLARE_NAME_ACTION,
+          // Slack enforces this in the modal: same limit as every other door (#348).
+          max_length: INCIDENT_NAME_MAX,
           placeholder: {
             type: "plain_text",
             text: "e.g. Checkout returning 500s",
@@ -335,29 +375,20 @@ export function declareModalView(): unknown {
         element: {
           type: "static_select",
           action_id: DECLARE_SEV_ACTION,
-          initial_option: {
-            text: { type: "plain_text", text: SEVERITY_LABEL.sev2 },
-            value: "sev2",
-          },
-          options: INCIDENT_SEVERITIES.map((s) => ({
-            text: { type: "plain_text", text: SEVERITY_LABEL[s] },
-            value: s,
-          })),
+          // initial_option must match an option exactly, description included.
+          initial_option: slackSeverityOption("sev2"),
+          // The scheme's tiers, each marked Engineering or Support (#381),
+          // with the team's short definition under each (#383).
+          options: selectableSeverities().map(slackSeverityOption),
         },
       },
-      {
-        type: "context",
-        elements: [
-          {
-            type: "mrkdwn",
-            text: SEVERITY_CRITERIA.map((c) => `*${c.label}:* ${c.headline}`).join("\n"),
-          },
-        ],
-      },
+      // The full definition of each tier (#383).
+      ...slackDefinitionsContext(),
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,
-        label: { type: "plain_text", text: "Routing path" },
+        label: { type: "plain_text", text: "Response" },
+        hint: { type: "plain_text", text: "Support-led is Support Lead only, nobody paged. SEV1 and SEV2 always get a Full response." },
         element: {
           type: "static_select",
           action_id: DECLARE_PATH_ACTION,
@@ -380,6 +411,19 @@ export function declareModalView(): unknown {
           },
         ],
       },
+      {
+        type: "input",
+        block_id: DECLARE_REGIONS_BLOCK,
+        optional: true,
+        label: { type: "plain_text", text: "Affected regions" },
+        hint: { type: "plain_text", text: "Leave empty if it affects every region." },
+        element: {
+          type: "multi_static_select",
+          action_id: DECLARE_REGIONS_ACTION,
+          placeholder: { type: "plain_text", text: "All regions" },
+          options: activeRegions().map((r) => ({ text: { type: "plain_text", text: r.label }, value: r.id })),
+        },
+      },
     ],
   };
 }
@@ -389,7 +433,7 @@ export async function openDeclareModal(
   env: Env,
   triggerId: string,
 ): Promise<void> {
-  await buildSlack(env).viewsOpen(triggerId, declareModalView());
+  await buildSlack(env).viewsOpen(triggerId, declareModalView(isDrillsOnly(env)));
 }
 
 // Shape of the parts of a view_submission payload we read.
@@ -400,7 +444,10 @@ interface DeclareSubmission {
     state?: {
       values?: Record<
         string,
-        Record<string, { value?: string; selected_option?: { value?: string } }>
+        Record<
+          string,
+          { value?: string; selected_option?: { value?: string }; selected_options?: { value?: string }[] }
+        >
       >;
     };
   };
@@ -418,7 +465,7 @@ export async function submitDeclareModal(
   if (payload.view?.callback_id !== DECLARE_MODAL_CALLBACK) return false;
   const values = payload.view?.state?.values ?? {};
   const name =
-    values[DECLARE_NAME_BLOCK]?.[DECLARE_NAME_ACTION]?.value?.trim() ?? "";
+    visibleText(values[DECLARE_NAME_BLOCK]?.[DECLARE_NAME_ACTION]?.value);
   const sev =
     values[DECLARE_SEV_BLOCK]?.[DECLARE_SEV_ACTION]?.selected_option?.value;
   const severity = (INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")
@@ -427,9 +474,26 @@ export async function submitDeclareModal(
   const pathVal =
     values[DECLARE_PATH_BLOCK]?.[DECLARE_PATH_ACTION]?.selected_option?.value;
   const routingPath: RoutingPath | undefined = isRoutingPath(pathVal) ? pathVal : undefined;
+  const regions = parseRegions(
+    (values[DECLARE_REGIONS_BLOCK]?.[DECLARE_REGIONS_ACTION]?.selected_options ?? []).map((o) => o.value),
+  );
 
   if (name) {
-    await declareIncident(env, name, undefined, severity, routingPath);
+    const { incidentId, duplicate } = await declareIncident(env, name, undefined, severity, routingPath, {
+      declaredBy: payload.user?.id,
+      regions,
+      dedupe: true,
+      // Drills-only mode (#547): the modal starts a drill.
+      ...(isDrillsOnly(env) ? { drill: true } : {}),
+    });
+    // A repeat of a just-declared title joins the declarer to that incident
+    // instead of opening a second one (#147); nothing new to audit.
+    if (!duplicate) await auditSlack(env, payload.user?.id, "incident.declare", { type: "incident", id: incidentId }, {
+      severity: severity ?? null,
+      routing_path: routingPath ?? null,
+      regions,
+      via: "modal",
+    });
   }
 
   // Refresh the submitter's Home tab so the new incident appears.

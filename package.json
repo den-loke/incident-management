@@ -9,18 +9,21 @@
     "dev": "wrangler dev",
     "dev:web": "npm --prefix web run dev",
     "dev:fake-incident": "node scripts/fake-incident.ts",
+    "slack:manifest": "node scripts/slack-manifest.ts",
     "predeploy": "npm run web:build",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.scripts.json",
     "test": "vitest run",
-    "test:timeline": "node scripts/collect-timelines.ts"
+    "test:timeline": "node scripts/collect-timelines.ts",
+    "e2e": "node scripts/e2e/run.ts",
+    "e2e:nightly": "node scripts/e2e/run.ts --purge-before --retry"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.5.0",
-    "@cloudflare/workers-types": "^4.20240909.0",
-    "@types/node": "^22.5.0",
-    "typescript": "^5.6.0",
-    "vitest": "^2.0.0",
-    "wrangler": "^3.78.0"
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
   }
 }

@@ -4,10 +4,11 @@ import { Badge } from "@/components/ui/badge";
 import { Input, Textarea } from "@/components/ui/form";
 import { Separator } from "@/components/ui/separator";
 import * as api from "@/lib/api";
+import { ActionItemMeta } from "@/components/ActionItemMeta";
 import type { Postmortem } from "@/lib/api";
 import type { IncidentUpdate } from "@/types";
 import { fmt } from "@/components/incidentUi";
-import { renderMentions } from "@/lib/utils";
+import { SlackText } from "@/components/SlackText";
 
 // Fixed post-incident sections with static per-section guidance (single-tenant:
 // hard-coded, NOT a section builder). The AI draft populates them; a human edits
@@ -47,7 +48,7 @@ export function PostmortemSection({
       impact: from.impact,
       root_cause: from.root_cause,
       contributing_factors: from.contributing_factors,
-      action_items: from.action_items.map((a) => a.description),
+      action_items: from.action_items.map((a) => ({ id: a.id, description: a.description })),
     });
   }
 
@@ -87,7 +88,7 @@ export function PostmortemSection({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <h4 className="text-base font-semibold tracking-tight">
           Post-mortem
         </h4>
         <Badge variant={published ? "default" : "outline"}>
@@ -117,7 +118,7 @@ export function PostmortemSection({
                   <li key={u.id} className="text-xs">
                     <time className="text-muted-foreground">{fmt(u.created_at)}</time>{" "}
                     <span className="text-muted-foreground">· {u.status}</span>
-                    <div className="text-foreground">{renderMentions(u.body)}</div>
+                    <div className="text-foreground"><SlackText text={u.body} /></div>
                   </li>
                 ))}
               </ol>
@@ -143,7 +144,7 @@ export function PostmortemSection({
         ) : (
           <ul className="space-y-1">
             {pm.action_items.map((a) => (
-              <li key={a.id} className="flex items-center gap-2 text-sm">
+              <li key={a.id} className="flex items-start gap-2 text-sm">
                 <input
                   type="checkbox"
                   checked={a.done}
@@ -155,14 +156,20 @@ export function PostmortemSection({
                     })
                   }
                 />
-                <span className={a.done ? "line-through text-muted-foreground" : ""}>
-                  {a.description}
-                </span>
-                {a.jira_key && (
-                  <span className="rounded border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    {a.jira_key}
+                <div className="min-w-0">
+                  <span className={a.done ? "line-through text-muted-foreground" : ""}>
+                    {a.description}
                   </span>
-                )}
+                  {a.jira_key && (
+                    <span className="ml-2 rounded border px-1.5 py-0.5 text-[10px] leading-5 font-medium text-muted-foreground">
+                      {a.jira_key}
+                    </span>
+                  )}
+                  <ActionItemMeta
+                    item={a}
+                    onSaved={() => run(async () => setPm(await api.getPostmortem(incidentId)))}
+                  />
+                </div>
               </li>
             ))}
           </ul>
@@ -229,18 +236,18 @@ function ActionItemEditor({
   items,
   onChange,
 }: {
-  items: string[];
-  onChange: (items: string[]) => void;
+  items: api.PostmortemEdit["action_items"];
+  onChange: (items: api.PostmortemEdit["action_items"]) => void;
 }) {
   return (
     <div className="space-y-2">
       {items.map((it, i) => (
         <div key={i} className="flex gap-2">
           <Input
-            value={it}
+            value={it.description}
             onChange={(e) => {
               const next = [...items];
-              next[i] = e.target.value;
+              next[i] = { ...it, description: e.target.value };
               onChange(next);
             }}
           />
@@ -253,7 +260,7 @@ function ActionItemEditor({
           </Button>
         </div>
       ))}
-      <Button variant="outline" size="sm" onClick={() => onChange([...items, ""])}>
+      <Button variant="outline" size="sm" onClick={() => onChange([...items, { description: "" }])}>
         Add action item
       </Button>
     </div>

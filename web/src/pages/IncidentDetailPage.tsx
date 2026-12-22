@@ -2,30 +2,41 @@ import {
   fmt,
   deriveDurations,
   gapLabel,
+  realIdentifiedAt,
 } from "@/components/incidentUi";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { IncidentBadge } from "@/components/StatusBadge";
-import { IncidentActions } from "@/components/IncidentActions";
+import { IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
+import { IncidentActions, PendingResolveBanner } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
-import { uname, renderMentions } from "@/lib/utils";
+import { RegionPicker, regionsLabel } from "@/components/Regions";
+import { activeRegions } from "@/types";
+import { ComponentPicker, componentsLabel, pickableIds, type PickableComponent } from "@/components/ComponentPicker";
+import type { IncidentMaintenance, RegionId } from "@/types";
+import { uname } from "@/lib/utils";
+import { actorLabel } from "@/components/AuditSection";
+import { SlackText } from "@/components/SlackText";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import * as api from "@/lib/api";
+import { UpdatedAgo } from "@/lib/live";
 import { useState, type ReactNode } from "react";
 import {
   ROLE_LABEL,
-  SEVERITY_LABEL,
-  ROUTING_PATH_LABEL,
+
+  RESPONSE_MEANING,
+  responseFor,
+  responseLabel,
+  rolesFor,
   type Incident,
+  type IncidentMessage,
   type IncidentRole,
+  type IncidentUpdate,
   type StatusResponse,
 } from "@/types";
-
-const ROLE_ORDER: IncidentRole[] = ["engineering_lead", "customer_support_lead"];
 
 /** A labelled value row in the Properties rail. */
 function Prop({ label, children }: { label: string; children: ReactNode }) {
@@ -90,6 +101,10 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
       ) : (
         <p className="text-xs text-muted-foreground">No Jira issue linked.</p>
       )}
+      {incident.is_drill ? (
+        // The server refuses Jira for drills (#317); don't offer buttons that can't work (#344).
+        <p className="text-xs text-muted-foreground">Drills are not filed to Jira.</p>
+      ) : (
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api.createIncidentJira(incident.id))}>
           {busy ? "…" : "Create Jira issue"}
@@ -98,7 +113,8 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
           Link existing
         </Button>
       </div>
-      {showLink ? (
+      )}
+      {showLink && !incident.is_drill ? (
         <div className="flex items-center gap-2 pt-1">
           <Input value={key} placeholder="INC-42" onChange={(e) => setKey(e.target.value)} />
           <Button size="sm" disabled={busy || !key.trim()} onClick={() => run(() => api.linkIncidentJira(incident.id, key))}>
@@ -111,56 +127,38 @@ function JiraLinks({ incident, onChange }: { incident: Incident; onChange: () =>
   );
 }
 
-function ConversationBlock({
-  incident,
-  names,
-}: {
-  incident: Incident;
-  names?: Record<string, string>;
-}) {
-  const messages = incident.messages ?? [];
-  if (messages.length === 0) return null;
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">Conversation ({messages.length})</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <ol className="space-y-2">
-          {messages.map((m) => (
-            <li key={m.id} className="text-sm">
-              <span className="text-xs text-muted-foreground">{fmt(m.ts)}</span>{" "}
-              {m.kind === "bot" ? (
-                <span className="text-xs font-medium text-muted-foreground">bot</span>
-              ) : (
-                <span className="text-xs font-medium">
-                  {m.slack_user_id ? uname(m.slack_user_id, names).replace(/^@/, "") : "someone"}
-                </span>
-              )}
-              <div className={m.kind === "bot" ? "text-muted-foreground" : ""}>
-                {renderMentions(m.text, names)}
-              </div>
-            </li>
-          ))}
-        </ol>
-      </CardContent>
-    </Card>
-  );
-}
-
 function PropertiesRail({
   incident,
   names,
   onChange,
+  allComponents,
+  viewerId,
 }: {
   incident: Incident;
   names?: Record<string, string>;
   onChange: () => void;
+  allComponents: PickableComponent[];
+  viewerId: string;
 }) {
+  const [claiming, setClaiming] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const claim = async (role: IncidentRole) => {
+    setClaiming(role);
+    setClaimError(null);
+    try {
+      await api.claimRole(incident.id, role);
+      onChange();
+    } catch (e) {
+      setClaimError((e as Error).message);
+    } finally {
+      setClaiming(null);
+    }
+  };
   const d = deriveDurations(incident);
+  const identifiedAt = realIdentifiedAt(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
   const slackUrl = incident.channel
-    ? `https://slack.com/app_redirect?channel=${incident.channel}`
+    ? (incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)
     : null;
 
   return (
@@ -169,12 +167,14 @@ function PropertiesRail({
         <CardTitle className="text-sm">Properties</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        <RegionsProp incident={incident} onChange={onChange} />
+        <ComponentsProp incident={incident} all={allComponents} onChange={onChange} />
+        <Separator />
         {/* Timestamps & durations */}
         <div>
           <Prop label="Declared">{fmt(incident.created_at)}</Prop>
-          {incident.identified_at ? (
-            <Prop label="Identified">{fmt(incident.identified_at)}</Prop>
-          ) : null}
+          {incident.declared_by ? <Prop label="Declared by">{actorLabel(incident.declared_by, names)}</Prop> : null}
+          {identifiedAt ? <Prop label="Identified">{fmt(identifiedAt)}</Prop> : null}
           {incident.resolved_at ? (
             <Prop label="Resolved">{fmt(incident.resolved_at)}</Prop>
           ) : null}
@@ -193,22 +193,37 @@ function PropertiesRail({
         <Separator />
         {/* Roles */}
         <div className="space-y-1">
-          {ROLE_ORDER.map((role) => {
+          {rolesFor(incident.routing_path, incident.severity).map((role) => {
             const uid = byRole.get(role);
+            const mine = uid === viewerId;
             return (
               <div key={role} className="flex items-center justify-between gap-4 py-1 text-sm">
                 <span className="text-muted-foreground">{ROLE_LABEL[role]}</span>
-                {uid ? (
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <Initials name={uname(uid, names)} />
-                    {uname(uid, names)}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">unassigned</span>
-                )}
+                <span className="flex items-center gap-2">
+                  {uid ? (
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <Initials name={uname(uid, names)} />
+                      {mine ? "You" : uname(uid, names)}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">unassigned</span>
+                  )}
+                  {!mine && incident.status !== "resolved" ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      disabled={claiming !== null}
+                      onClick={() => claim(role)}
+                    >
+                      {uid ? "Take over" : "Claim"}
+                    </Button>
+                  ) : null}
+                </span>
               </div>
             );
           })}
+          {claimError ? <p className="text-xs text-destructive">Couldn't update the role ({claimError}).</p> : null}
         </div>
         {/* Links */}
         {slackUrl ? (
@@ -233,52 +248,331 @@ function PropertiesRail({
   );
 }
 
-function ActivityTimeline({
+/** Affected regions, with an inline editor (works on resolved incidents too, to correct the record). */
+function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState<RegionId[]>(incident.regions ?? []);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setIncidentRegions(incident.id, value);
+      setEditing(false);
+      onChange();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="flex items-baseline justify-between gap-4 text-sm">
+        <span className="text-muted-foreground">Regions</span>
+        <span className="flex items-baseline gap-2 text-right">
+          <span className="font-medium">{regionsLabel(incident.regions)}</span>
+          <button
+            type="button"
+            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            onClick={() => {
+              // An archived region can't be picked again, so editing starts without it (#465).
+              setValue((incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id)));
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2 text-sm">
+      <span className="text-muted-foreground">Regions affected</span>
+      <RegionPicker value={value} onChange={setValue} disabled={busy} />
+      {err && <p className="text-xs text-bad">Couldn’t save: {err}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={busy} onClick={save}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Affected status-page components; editable while the incident is open (#231). */
+function ComponentsProp({
   incident,
-  names,
+  all,
+  onChange,
 }: {
   incident: Incident;
-  names?: Record<string, string>;
+  all: PickableComponent[];
+  onChange: () => void;
 }) {
-  // Newest-first, as the API returns them.
+  const open = incident.status !== "resolved";
+  const current = incident.components ?? [];
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState<string[]>(current);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.setIncidentComponents(incident.id, value);
+      setEditing(false);
+      onChange();
+    } catch (e) {
+      setErr(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="mt-3 flex items-baseline justify-between gap-4 text-sm">
+        <span className="shrink-0 text-muted-foreground">Components</span>
+        <span className="flex items-baseline gap-2 text-right">
+          <span className="font-medium">{componentsLabel(current, all)}</span>
+          {open ? (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              onClick={() => {
+                setValue(pickableIds(current, all));
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+          ) : null}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 space-y-2 text-sm">
+      <span className="text-muted-foreground">Components affected</span>
+      <p className="text-xs text-muted-foreground">Ticked components show as degraded on the Status page while this is open.</p>
+      <ComponentPicker all={all} value={value} onChange={setValue} disabled={busy} />
+      {err && <p className="text-xs text-bad">Couldn’t save: {err}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={busy} onClick={save}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const TIMELINE_VIEW_KEY = "incident-timeline-view";
+type TimelineView = "updates" | "everything";
+
+function readView(): TimelineView {
+  try {
+    return localStorage.getItem(TIMELINE_VIEW_KEY) === "everything" ? "everything" : "updates";
+  } catch {
+    return "updates";
+  }
+}
+
+/**
+ * True when a channel message just repeats an update that is already in the
+ * timeline (the bot echoes every update into the channel, and `update:` commands
+ * arrive as a message too), so "Everything" never shows the same text twice.
+ */
+function isUpdateEcho(m: IncidentMessage, updates: IncidentUpdate[]): boolean {
+  const text = m.text;
+  const t = text.trim();
+  return updates.some((u) => {
+    const body = u.body.trim();
+    if (!body) return false;
+    // The bot wraps updates in its own words ("Status set to X: <body>"), so a bot
+    // post containing even a short body is an echo; a person must match more closely.
+    const minLen = m.kind === "bot" ? 4 : 12;
+    return body.length >= minLen ? t.includes(body) : t === body || t.replace(/^update:\s*/i, "") === body;
+  });
+}
+
+/** A Monitoring soak: when the team will check back before resolving. */
+function SoakHint({ status, until }: { status: string; until?: string | null }) {
+  if (status !== "monitoring" || !until) return null;
+  const ended = Date.parse(until) <= Date.now();
+  return (
+    <p className="rounded-md bg-muted px-3 py-2 text-sm" aria-label="Monitoring soak">
+      <span className="font-medium">{ended ? "Soak ended" : "Monitoring until"}</span> {fmt(until)}
+      <span className="text-muted-foreground">
+        {ended ? ". Resolve, or extend it from Slack." : ". Update reminders are paused until then."}
+      </span>
+    </p>
+  );
+}
+
+/** One line per planned maintenance window that overlaps the incident, linking to the maintenance page. */
+function MaintenanceHint({ windows }: { windows?: IncidentMaintenance[] }) {
+  if (!windows?.length) return null;
+  return (
+    <ul className="space-y-1 rounded-md bg-muted px-3 py-2 text-sm" aria-label="Planned maintenance">
+      {windows.map((w) => (
+        <li key={w.id}>
+          <span className="font-medium">{w.in_progress ? "Maintenance in progress:" : "Recent maintenance:"}</span>{" "}
+          <Link to="/maintenance" className="underline underline-offset-2">
+            {w.title}
+          </Link>{" "}
+          <span className="text-muted-foreground">
+            ({w.in_progress ? `started ${fmt(w.starts_at)}` : `ended ${fmt(w.ends_at)}`})
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type TimelineItem =
+  | { kind: "update"; at: string; update: IncidentUpdate }
+  | { kind: "message"; at: string; message: IncidentMessage };
+
+/** One timeline, newest first: updates by default, plus the channel conversation on request (#220). */
+function IncidentTimeline({ incident, names }: { incident: Incident; names?: Record<string, string> }) {
+  const [view, setView] = useState<TimelineView>(readView);
+  const choose = (v: TimelineView) => {
+    setView(v);
+    try {
+      localStorage.setItem(TIMELINE_VIEW_KEY, v);
+    } catch {
+      /* remembering the choice is a convenience only */
+    }
+  };
   const updates = incident.updates;
+  const items: TimelineItem[] = updates.map((u) => ({ kind: "update", at: u.created_at, update: u }));
+  let chatCount = 0;
+  for (const m of incident.messages ?? []) {
+    if (isUpdateEcho(m, updates)) continue;
+    chatCount++;
+    if (view === "everything") items.push({ kind: "message", at: m.created_at, message: m });
+  }
+  items.sort((a, b) => b.at.localeCompare(a.at));
+
   return (
     <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">Activity</CardTitle>
+      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0 pb-2">
+        <CardTitle className="text-sm">Timeline</CardTitle>
+        {chatCount > 0 ? (
+          <div className="flex rounded-md bg-muted p-0.5" role="group" aria-label="Timeline view">
+            {(["updates", "everything"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => choose(v)}
+                aria-pressed={view === v}
+                className={`rounded px-2.5 py-1 text-xs font-medium ${
+                  view === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {v === "updates" ? "Updates" : `Everything (${updates.length + chatCount})`}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </CardHeader>
       <CardContent>
-        {updates.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No updates yet.</p>
-        ) : (
-          <ol className="space-y-4">
-            {updates.map((u, i) => {
-              // updates[i-1] is NEWER (list is newest-first); a large gap between
-              // this update and the newer one gets a "N later…" marker above the
-              // newer one — so render the marker before the newer sibling.
-              const newer = updates[i - 1];
-              const gap = newer ? gapLabel(newer.created_at, u.created_at) : null;
+        <ol className="space-y-4">
+            {items.map((item, i) => {
+              if (item.kind === "message") {
+                const m = item.message;
+                return (
+                  <li key={`m-${m.id}`} className="space-y-0.5 text-sm">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground">
+                        {m.kind === "bot" ? "bot" : m.slack_user_id ? uname(m.slack_user_id, names).replace(/^@/, "") : "someone"}
+                      </span>
+                      <time>{fmt(m.created_at)}</time>
+                    </div>
+                    <div className={m.kind === "bot" ? "text-muted-foreground" : ""}>
+                      <SlackText text={m.text} names={names} />
+                    </div>
+                  </li>
+                );
+              }
+              const u = item.update;
+              // A long silence before the next-newer update gets a marker (Updates view only).
+              const newer = view === "updates" ? items[i - 1] : undefined;
+              const gap = newer && newer.kind === "update" ? gapLabel(newer.at, u.created_at) : null;
               return (
-                <li key={u.id} className="space-y-1">
-                  {gap ? (
-                    <p className="pb-1 text-xs italic text-muted-foreground">
-                      ⏱ {gap}
-                    </p>
-                  ) : null}
+                <li key={`u-${u.id}`} className="space-y-1">
+                  {gap ? <p className="pb-1 text-xs italic text-muted-foreground">⏱ {gap}</p> : null}
                   <div className="flex items-center gap-2">
                     <IncidentBadge status={u.status} />
-                    <time className="text-xs text-muted-foreground">
-                      {fmt(u.created_at)}
-                    </time>
+                    <time className="text-xs text-muted-foreground">{fmt(u.created_at)}</time>
                   </div>
-                  <p className="text-sm">{renderMentions(u.body, names)}</p>
+                  <p className="text-sm"><SlackText text={u.body} names={names} /></p>
                 </li>
               );
             })}
-          </ol>
-        )}
+            <li className="space-y-1" data-testid="timeline-declared">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">Declared</Badge>
+                <time className="text-xs text-muted-foreground">{fmt(incident.created_at)}</time>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
+                {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
+                {incident.declared_severity ? ` as ${incident.declared_severity.toUpperCase()}` : ""}.
+                {items.length === 0 ? " No updates posted yet." : ""}
+              </p>
+            </li>
+        </ol>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Shown on every drill: says it is practice, and offers the drill page (#317).
+ */
+function DrillBanner({ incidentId, open }: { incidentId: string; open: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function page() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.pageDrillOnCall(incidentId);
+      setMsg("Paging the drill on-call now. Watch the drill’s Slack channel.");
+    } catch (e) {
+      setMsg(String((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div role="status" className="rounded-lg bg-muted/60 p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong>This is a drill.</strong> Only the drill teams are invited or paged, and nothing goes to Statuspage
+          or Jira.
+        </span>
+        {open ? (
+          <Button size="sm" variant="outline" onClick={page} disabled={busy}>
+            {busy ? "Paging…" : "Page the drill on-call"}
+          </Button>
+        ) : null}
+      </div>
+      {msg ? <p className="mt-2 text-muted-foreground">{msg}</p> : null}
+    </div>
   );
 }
 
@@ -292,11 +586,22 @@ export function IncidentDetailPage({
   onChange: () => void;
 }) {
   const incident = data.incidents.find((i) => i.id === id);
+  const open = incident ? incident.status !== "resolved" : false;
+  const pending = incident?.pending_resolution
+    ? { requested_by: incident.pending_resolution.requested_by, note: incident.pending_resolution.note }
+    : null;
   return (
-    <div className="space-y-4">
-      <Link to="/incidents" className="text-sm text-muted-foreground hover:text-foreground">
-        ← All incidents
-      </Link>
+    // Extra bottom padding on phones so the pinned action bar never covers content (#211).
+    <div className={`space-y-4 ${open ? "max-sm:pb-20" : ""}`}>
+      {incident && open && pending ? (
+        <PendingResolveBanner incidentId={incident.id} pending={pending} onDone={onChange} names={data.user_names} />
+      ) : null}
+      <div className="flex items-center justify-between gap-3">
+        <Link to="/incidents" className="text-sm text-muted-foreground hover:text-foreground">
+          ← All incidents
+        </Link>
+        <UpdatedAgo />
+      </div>
       {!incident ? (
         <p className="text-sm text-muted-foreground">
           Incident not found. It may have been removed, or the link is stale.
@@ -307,45 +612,43 @@ export function IncidentDetailPage({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h1 className="text-xl font-semibold">{incident.name}</h1>
             <div className="flex items-center gap-2">
-              <Badge variant="outline">{SEVERITY_LABEL[incident.severity]}</Badge>
-              <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+              <SeverityBadge severity={incident.severity} />
+              <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
+                {responseLabel(incident.routing_path, incident.severity)}
+              </Badge>
               <IncidentBadge status={incident.status} />
             </div>
           </div>
 
+          {incident.is_drill ? <DrillBanner incidentId={incident.id} open={open} /> : null}
+          <SoakHint status={incident.status} until={incident.monitoring_until} />
+          <MaintenanceHint windows={incident.maintenance} />
+
+          {open ? (
+            <IncidentActions
+              incidentId={incident.id}
+              severity={incident.severity}
+              routingPath={incident.routing_path}
+              pending={pending}
+              onDone={onChange}
+              pinOnPhone
+            />
+          ) : null}
+
           {/* Two-column: timeline (main) + properties rail (side). */}
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-4">
-              <ActivityTimeline incident={incident} names={data.user_names} />
-              <ConversationBlock incident={incident} names={data.user_names} />
-              {incident.status !== "resolved" ? (
-                <Card>
-                  <CardContent className="pt-6">
-                    <IncidentActions
-                      incidentId={incident.id}
-                      severity={incident.severity}
-                      pending={
-                        incident.pending_resolution
-                          ? {
-                              requested_by: incident.pending_resolution.requested_by,
-                              note: incident.pending_resolution.note,
-                            }
-                          : null
-                      }
-                      onDone={onChange}
-                    />
-                  </CardContent>
-                </Card>
-              ) : (
+              <IncidentTimeline incident={incident} names={data.user_names} />
+              {incident.status === "resolved" ? (
                 <Card>
                   <CardContent className="pt-6">
                     <PostIncidentFlowSection incidentId={incident.id} />
                     <PostmortemSection incidentId={incident.id} timeline={incident.updates} />
                   </CardContent>
                 </Card>
-              )}
+              ) : null}
             </div>
-            <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} />
+            <PropertiesRail incident={incident} names={data.user_names} onChange={onChange} allComponents={data.components} viewerId={data.viewer.user_id} />
           </div>
         </>
       )}

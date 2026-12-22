@@ -52,7 +52,9 @@ describe("on-call alert ingestion (service)", () => {
 
     const open = (await listOpenAlerts(env as any)).filter((a) => a.dedup_key === KEY);
     expect(open.length).toBe(1);
-    expect(open[0].body ?? "").toContain("re-fired");
+    // A copy seconds later is a duplicate delivery: nothing recorded (#187).
+    expect(open[0].body ?? "").not.toContain("re-fired");
+    expect(open[0].refire_count).toBe(0);
   });
 
   it("auto-resolves matching open alerts on recovery", async () => {
@@ -134,5 +136,18 @@ describe("POST /api/alerts (endpoint)", () => {
       body,
     });
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a firing alert whose title is only zero-width characters (#517)", async () => {
+    for (const title of ["\u200B\u200B\u2060", " \uFEFF\u200D "]) {
+      const body = JSON.stringify({ title, dedup_key: KEY, severity: "sev4" });
+      const res = await SELF.fetch("https://x/api/alerts", {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-Signature": await sign(body) },
+        body,
+      });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("title_required");
+    }
   });
 });

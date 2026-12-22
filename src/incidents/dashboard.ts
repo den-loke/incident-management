@@ -12,21 +12,33 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
+import { readRegions, refreshRegions, regionsMrkdwn, type RegionId } from "./regions";
+import { readComponentIds } from "./incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
-import { rolesForPath } from "../roles/service";
+import { rolesFor } from "../roles/service";
 import { CLAIM_ACTION_PREFIX } from "../roles/service";
+import { ROUTE_ACTION_PREFIX } from "./routing";
+
+/** The dashboard card's overflow menu; each option's value is an existing control/route action id. */
+export const DASH_MORE_ACTION = "inc_dash_more";
 import {
+  RESPONSE_LABEL,
+  RESPONSE_MEANING,
+  needsFullResponse,
+  responseFor,
+  responseLabel,
   SEVERITY_LABEL,
   type IncidentSeverity,
   type IncidentStatus,
   type RoutingPath,
 } from "../status/types";
+import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { loadIncidentMaintenance, type IncidentMaintenance } from "../maintenance/overlap";
+import { soakLine } from "./soak";
 import {
   CONTROL_UPDATE_ACTION,
   CONTROL_STATUS_ACTION,
@@ -34,16 +46,14 @@ import {
   CONTROL_SEVERITY_ACTION,
   CONTROL_RESOLVE_ACTION,
 } from "./controls";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test/bypass seam mirroring the other services.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setDashboardSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("dashboard", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("dashboard", env);
 }
 
 const STATUS_LABEL: Record<IncidentStatus, string> = {
@@ -68,14 +78,94 @@ export interface DashboardState {
   routingPath: RoutingPath;
   holders: Partial<Record<IncidentRole, string>>;
   appBaseUrl?: string;
+  /** Affected regions; [] or omitted = all regions. */
+  regions?: RegionId[];
+  /** Names of affected status-page components; [] or omitted = none marked. */
+  components?: string[];
+  /** The latest human-written update (#224): text, author mrkdwn, ISO time. */
+  latestUpdate?: { text: string; by?: string; at?: string };
+  /** The latest auto-generated summary of the channel: text, ISO time. */
+  currentSummary?: { text: string; at?: string };
+  /** Planned maintenance overlapping this incident, or just before it (#286). */
+  maintenance?: Pick<IncidentMaintenance, "title" | "starts_at" | "ends_at" | "in_progress">[];
+  /** Check-back time of a Monitoring soak, ISO (#280). */
+  monitoringUntil?: string;
+}
+
+/** How many maintenance lines the card shows before "and n more". */
+const MAINTENANCE_LINES_MAX = 3;
+
+/**
+ * One line per planned maintenance window that overlaps the incident (#286),
+ * so "was this the maintenance?" is answered on the card. Linked to the web
+ * maintenance page when the app URL is known.
+ */
+export function maintenanceLines(
+  windows: DashboardState["maintenance"],
+  appBaseUrl?: string,
+): string[] {
+  if (!windows?.length) return [];
+  const url = appBaseUrl ? `${appBaseUrl.replace(/\/$/, "")}/maintenance` : undefined;
+  const lines = windows.slice(0, MAINTENANCE_LINES_MAX).map((w) => {
+    const title = escapeMrkdwn(w.title).slice(0, 200);
+    const name = url ? `<${url}|${title.replace(/\|/g, "/")}>` : title;
+    return w.in_progress
+      ? `:construction: *Maintenance in progress:* ${name} (started ${slackDate(w.starts_at)})`
+      : `:construction: *Recent maintenance:* ${name} (ended ${slackDate(w.ends_at)})`;
+  });
+  const more = windows.length - MAINTENANCE_LINES_MAX;
+  if (more > 0) lines.push(`and ${more} more maintenance window${more === 1 ? "" : "s"}`);
+  return lines;
+}
+
+/** Card text limit for the latest update (a section allows 3000 chars). */
+const LATEST_UPDATE_MAX = 1500;
+
+/** "<!date^…>" so each reader sees the time in their own time zone. */
+function slackDate(iso: string): string {
+  const secs = Math.floor(Date.parse(iso) / 1000);
+  if (!Number.isFinite(secs)) return iso;
+  return `<!date^${secs}^{date_short_pretty} at {time}|${iso}>`;
+}
+
+function latestUpdateBlocks(u: DashboardState["latestUpdate"]): unknown[] {
+  if (!u?.text) return [];
+  const text = u.text.length > LATEST_UPDATE_MAX ? `${u.text.slice(0, LATEST_UPDATE_MAX - 1)}…` : u.text;
+  const meta = [u.by, u.at ? slackDate(u.at) : undefined].filter(Boolean).join(" · ");
+  const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: `*Latest update*\n${text}` } }];
+  if (meta) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: meta }] });
+  return blocks;
+}
+
+/**
+ * The auto-generated summary, as a small grey context block headed
+ * "📝 Current summary": visibly secondary to people's own updates. Shared by
+ * the pinned card and the channel post the auto-summary makes.
+ */
+export function currentSummaryBlock(text: string, at?: string): unknown {
+  const body = text.length > LATEST_UPDATE_MAX ? `${text.slice(0, LATEST_UPDATE_MAX - 1)}…` : text;
+  const when = at ? ` · ${slackDate(at)}` : "";
+  return {
+    type: "context",
+    elements: [{ type: "mrkdwn", text: `:memo: *Current summary* _(auto-generated${when})_\n${body}` }],
+  };
+}
+
+/** The board's "Change response" choice, if any (#366). Exported for tests. */
+export function changeResponseOptions(s: Pick<DashboardState, "routingPath" | "severity">): unknown[] {
+  if (s.routingPath === "internal") {
+    if (needsFullResponse(s.severity)) return [];
+    return [{ text: { type: "plain_text", text: `Switch to ${RESPONSE_LABEL.support_led}` }, value: `${ROUTE_ACTION_PREFIX}support` }];
+  }
+  return [{ text: { type: "plain_text", text: `Switch to ${RESPONSE_LABEL.full}` }, value: `${ROUTE_ACTION_PREFIX}internal` }];
 }
 
 /** Plain-text fallback (notifications, no-blocks clients). */
 export function dashboardText(s: DashboardState): string {
-  const roles = rolesForPath(s.routingPath)
+  const roles = rolesFor(s.routingPath, s.severity)
     .map((r) => `${ROLE_LABEL[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`)
     .join(" · ");
-  return `${s.incidentId} — ${s.name} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${roles}`;
+  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsMrkdwn(s.regions ?? [])} · ${roles}`;
 }
 
 /** Render the unified dashboard card. Buttons reuse existing action_ids so the
@@ -83,7 +173,9 @@ export function dashboardText(s: DashboardState): string {
  * action buttons (the incident is closed). */
 export function dashboardBlocks(s: DashboardState): unknown[] {
   const resolved = s.status === "resolved";
-  const roles = rolesForPath(s.routingPath);
+  const soak = soakLine({ status: s.status, monitoring_until: s.monitoringUntil });
+  const roles = rolesFor(s.routingPath, s.severity);
+  const response = responseFor(s.routingPath, s.severity);
   const roleLines = roles
     .map((r) => `*${ROLE_LABEL[r]}:* ${s.holders[r] ? `<@${s.holders[r]}>` : "_unassigned_"}`)
     .join("\n");
@@ -93,13 +185,29 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       type: "header",
       text: { type: "plain_text", text: `${s.incidentId} · ${s.name}`.slice(0, 150) },
     },
+    // The response and what it means, right under the title (#366).
+    {
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `${RESPONSE_LABEL[response]}: ${RESPONSE_MEANING[response]}` }],
+    },
     {
       type: "section",
       fields: [
         { type: "mrkdwn", text: `*Status*\n${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}` },
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
+        { type: "mrkdwn", text: `*Response*\n${responseLabel(s.routingPath, s.severity)}` },
+        { type: "mrkdwn", text: `*Regions*\n${regionsMrkdwn(s.regions ?? [])}` },
+        ...(s.components?.length
+          ? [{ type: "mrkdwn", text: `*Affected components*\n${escapeMrkdwn(s.components.join(", "))}` }]
+          : []),
       ],
     },
+    ...(soak ? [{ type: "context", elements: [{ type: "mrkdwn", text: soak }] }] : []),
+    ...(s.maintenance?.length
+      ? [{ type: "context", elements: [{ type: "mrkdwn", text: maintenanceLines(s.maintenance, s.appBaseUrl).join("\n") }] }]
+      : []),
+    ...latestUpdateBlocks(s.latestUpdate),
+    ...(s.currentSummary?.text ? [currentSummaryBlock(s.currentSummary.text, s.currentSummary.at)] : []),
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
   ];
 
@@ -128,15 +236,28 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       elements: [
         btn("Post update", CONTROL_UPDATE_ACTION),
         btn("Change status", CONTROL_STATUS_ACTION),
-        btn("Escalate", CONTROL_ESCALATE_ACTION),
-        btn("Change severity", CONTROL_SEVERITY_ACTION),
-        btn("Request resolve", CONTROL_RESOLVE_ACTION, "danger"),
+        // A routine, cancellable two-person step: primary, not the red danger style (#219).
+        btn("Request resolve", CONTROL_RESOLVE_ACTION, "primary"),
+        // The rarer controls live in an overflow menu so the card stays short on
+        // mobile (#219). Choosing one is mapped back to its original action id
+        // by the interactivity handler (see DASH_MORE_ACTION).
+        {
+          type: "overflow",
+          action_id: DASH_MORE_ACTION,
+          options: [
+            { text: { type: "plain_text", text: "Escalate" }, value: CONTROL_ESCALATE_ACTION },
+            { text: { type: "plain_text", text: "Change severity" }, value: CONTROL_SEVERITY_ACTION },
+            // Change response (#202, #366): Support-led is only offered at
+            // SEV3; SEV1/SEV2 are always a Full response.
+            ...changeResponseOptions(s),
+          ],
+        },
       ],
     });
   }
 
   if (s.appBaseUrl) {
-    const url = `${s.appBaseUrl.replace(/\/$/, "")}/?incident=${s.incidentId}`;
+    const url = `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}`;
     blocks.push({
       type: "context",
       elements: [{ type: "mrkdwn", text: `<${url}|View this incident in the dashboard ↗>` }],
@@ -145,16 +266,97 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
   return blocks;
 }
 
+/** Slack's limit on a channel topic. */
+export const TOPIC_MAX = 250;
+
+/** Short role names for the one-line topic. */
+const TOPIC_ROLE: Record<IncidentRole, string> = {
+  engineering_lead: "Eng",
+  customer_support_lead: "Support",
+};
+
+/** Cut mrkdwn to `max` chars without leaving half a `<@U…>` mention or link. */
+function cutMrkdwn(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let cut = text.slice(0, Math.max(0, max - 1));
+  const open = cut.lastIndexOf("<");
+  if (open > cut.lastIndexOf(">")) cut = cut.slice(0, open);
+  const amp = cut.lastIndexOf("&");
+  if (amp > cut.lastIndexOf(";")) cut = cut.slice(0, amp);
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * The channel topic: one line of live status in the channel header, so anyone
+ * glancing at the channel sees where the incident stands without opening the
+ * pinned card. Built only from things that change on real events (status,
+ * severity, leads, regions, the latest human update), never the auto-summary,
+ * because every topic change also posts a "set the channel topic" line.
+ */
+export function topicText(s: DashboardState): string {
+  const status = `${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}`;
+  const sev = s.severity.toUpperCase();
+  if (s.status === "resolved") {
+    const url = s.appBaseUrl ? `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}` : undefined;
+    return cutMrkdwn([status, sev, ...(url ? [`Details and post-mortem: ${url}`] : [])].join(" · "), TOPIC_MAX);
+  }
+  const roles = rolesFor(s.routingPath, s.severity).map(
+    (r) => `${TOPIC_ROLE[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`,
+  );
+  const head = [status, sev, ...roles, regionsMrkdwn(s.regions ?? [])].join(" · ");
+  const latest = s.latestUpdate?.text ? neutralizeBroadcasts(s.latestUpdate.text).replace(/\s+/g, " ").trim() : "";
+  if (!latest) return cutMrkdwn(head, TOPIC_MAX);
+  const prefix = `${head} · Latest: `;
+  // Too little room left for a readable update: leave it to the card.
+  if (TOPIC_MAX - prefix.length < 20) return cutMrkdwn(head, TOPIC_MAX);
+  return prefix + cutMrkdwn(latest, TOPIC_MAX - prefix.length);
+}
+
+/** Slack hands a topic back with &, < and > escaped; compare unescaped. */
+function sameTopic(a: string, b: string): boolean {
+  const un = (t: string) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
+  return un(a) === un(b);
+}
+
+/**
+ * Set the channel topic to the incident's live status, only when it changed
+ * (each change posts a line in the channel). Best-effort: never throws.
+ */
+async function syncTopic(slack: SlackClient, channel: string, state: DashboardState): Promise<void> {
+  if (!slack.setTopic) return;
+  try {
+    const want = topicText(state);
+    const have = slack.channelTopic ? await slack.channelTopic(channel).catch(() => undefined) : undefined;
+    if (have !== undefined && sameTopic(have, want)) return;
+    await slack.setTopic(channel, want);
+  } catch (e) {
+    console.error("channel topic update failed", state.incidentId, e instanceof Error ? e.message : e);
+  }
+}
+
 /** Read the full dashboard state for an incident from D1 + role store. */
 async function readState(env: Env, incidentId: string): Promise<DashboardState | undefined> {
   const db = new D1Db(env.DB);
+  // The card is also refreshed from the incident's Durable Object, which never
+  // passes the Worker's entry point, so load the team's region names here (#465).
+  await refreshRegions(env);
   const inc = await db.get<{
     name: string;
     status: IncidentStatus;
     severity: IncidentSeverity;
     routing_path: RoutingPath;
+    regions: string | null;
+    components: string | null;
+    created_at: string;
+    resolved_at: string | null;
+    latest_update: string | null;
+    latest_update_by: string | null;
+    latest_update_at: string | null;
+    current_summary: string | null;
+    current_summary_at: string | null;
+    monitoring_until: string | null;
   }>(
-    "SELECT name, status, severity, routing_path FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at, monitoring_until FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -163,6 +365,10 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
   const holders: Partial<Record<IncidentRole, string>> = {};
   for (const r of rows) holders[r.role] = r.slack_user_id;
 
+  const compIds = readComponentIds(inc.components);
+  const compNames = compIds.length
+    ? await db.all<{ id: string; name: string }>("SELECT id, name FROM components")
+    : [];
   return {
     incidentId,
     name: inc.name,
@@ -171,6 +377,16 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     routingPath: inc.routing_path ?? "internal",
     holders,
     appBaseUrl: env.APP_BASE_URL,
+    regions: readRegions(inc.regions),
+    components: compIds.map((id) => compNames.find((c) => c.id === id)?.name ?? id),
+    latestUpdate: inc.latest_update
+      ? { text: inc.latest_update, by: inc.latest_update_by ?? undefined, at: inc.latest_update_at ?? undefined }
+      : undefined,
+    currentSummary: inc.current_summary
+      ? { text: inc.current_summary, at: inc.current_summary_at ?? undefined }
+      : undefined,
+    maintenance: await loadIncidentMaintenance(env, inc),
+    monitoringUntil: inc.monitoring_until ?? undefined,
   };
 }
 
@@ -209,6 +425,7 @@ export async function ensureDashboard(
     [ts, incidentId],
   );
   await slack.pin(channelId, ts);
+  await syncTopic(slack, channelId, state);
 }
 
 /**
@@ -231,10 +448,26 @@ export async function refreshDashboard(env: Env, incidentId: string): Promise<vo
         dashboardText(state),
         dashboardBlocks(state),
       );
+      await syncTopic(slack, loc.channel, state);
     } else {
       await ensureDashboard(env, incidentId, loc.channel);
     }
   } catch {
     /* non-fatal: the card is a mirror; the source of truth already changed */
+  }
+}
+
+/**
+ * Post a one-line notice in the incident's channel (e.g. a severity change), so
+ * people reading the channel see the change and not only the pinned card.
+ * Best-effort, like refreshDashboard.
+ */
+export async function announceInChannel(env: Env, incidentId: string, text: string): Promise<void> {
+  try {
+    const loc = await channelAndTs(env, incidentId);
+    if (!loc) return;
+    await buildSlack(env).postMessage(loc.channel, text);
+  } catch {
+    /* non-fatal */
   }
 }

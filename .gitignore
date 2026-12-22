@@ -13,3 +13,8 @@ web/storybook-static/
 web/screenshots/
 .kiro/
 .worktrees/
+_site/
+
+# Generated Slack app manifests (npm run slack:manifest); the template is committed
+/slack/manifest.*.json
+!/slack/manifest.template.json

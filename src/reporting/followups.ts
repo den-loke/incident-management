@@ -6,12 +6,17 @@
 // postmortem_action_items + incidents); pure over the Db port.
 
 import type { Db } from "../status/sink";
-import type { IncidentSeverity, IncidentStatus, RoutingPath } from "../status/types";
+import { readComponentIds } from "../incidents/incidentComponents";
+import { readRegions, regionsLabel, type RegionId } from "../incidents/regions";
+import { responseFields, type IncidentResponse, type IncidentSeverity, type IncidentStatus, type RoutingPath } from "../status/types";
 
 export interface FollowUp {
   id: string;
   description: string;
   owner: string | null;
+  owner_slack_id: string | null;
+  due_at: string | null;
+  overdue: boolean;
   done: boolean;
   jira_key: string | null;
   incident_id: string;
@@ -26,16 +31,28 @@ export interface HistoryIncident {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  /** The response in force: the routing path, raised to Full at SEV1/SEV2 (#376). */
+  response: IncidentResponse;
+  response_label: string;
+  /** Affected regions as ids; [] = all regions (#519). */
+  regions: RegionId[];
+  regions_label: string;
+  /** Affected status-page components, by name (#519). */
+  components: string[];
   created_at: string;
   resolved_at: string | null;
   has_postmortem: boolean;
   open_action_items: number;
+  /** Present only when the caller asked for drills (include_drills, #511). */
+  is_drill?: boolean;
 }
 
 interface FollowUpRow {
   id: string;
   description: string;
   owner: string | null;
+  owner_slack_id: string | null;
+  due_at: string | null;
   done: number;
   jira_key: string | null;
   incident_id: string;
@@ -51,19 +68,22 @@ interface FollowUpRow {
  */
 export async function listFollowUps(db: Db, onlyOpen = true): Promise<FollowUp[]> {
   const rows = await db.all<FollowUpRow>(
-    `SELECT ai.id, ai.description, ai.owner, ai.done, ai.jira_key,
+    `SELECT ai.id, ai.description, ai.owner, ai.owner_slack_id, ai.due_at, ai.done, ai.jira_key,
             i.id AS incident_id, i.name AS incident_name,
             pm.status AS postmortem_status, ai.created_at
        FROM postmortem_action_items ai
        JOIN postmortems pm ON pm.id = ai.postmortem_id
        JOIN incidents i    ON i.id = pm.incident_id
-      ${onlyOpen ? "WHERE ai.done = 0" : ""}
+      WHERE i.is_drill = 0${onlyOpen ? " AND ai.done = 0" : ""}
       ORDER BY ai.done ASC, i.created_at DESC, ai.created_at ASC`,
   );
   return rows.map((r) => ({
     id: r.id,
     description: r.description,
     owner: r.owner,
+    owner_slack_id: r.owner_slack_id,
+    due_at: r.due_at,
+    overdue: r.done !== 1 && !!r.due_at && Date.parse(r.due_at) < Date.now(),
     done: r.done === 1,
     jira_key: r.jira_key,
     incident_id: r.incident_id,
@@ -79,22 +99,32 @@ interface HistoryRow {
   status: IncidentStatus;
   severity: IncidentSeverity;
   routing_path: RoutingPath;
+  regions: string | null;
+  components: string | null;
   created_at: string;
   resolved_at: string | null;
   has_postmortem: number;
   open_action_items: number;
+  is_drill: number;
 }
 
 /**
  * Browsable incident history, newest first. Each row carries whether it has a
  * post-mortem and how many of its action items are still open. Optional filters:
  * severity, routing_path (both exact-match when provided).
+ *
+ * Each row also carries its affected regions and components (#519), so "which
+ * open incidents affect X?" can be answered from one list call.
+ *
+ * Drills are left out unless include_drills is set (#511): then they are listed
+ * too, and every row carries is_drill so callers can tell them apart. Reports
+ * and analytics never set it.
  */
 export async function listIncidentHistory(
   db: Db,
-  opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number } = {},
+  opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number; include_drills?: boolean } = {},
 ): Promise<HistoryIncident[]> {
-  const where: string[] = [];
+  const where: string[] = opts.include_drills ? [] : ["i.is_drill = 0"];
   const params: unknown[] = [];
   if (opts.severity) {
     where.push("i.severity = ?");
@@ -108,7 +138,7 @@ export async function listIncidentHistory(
   params.push(opts.limit ?? 100);
 
   const rows = await db.all<HistoryRow>(
-    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.created_at, i.resolved_at,
+    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.regions, i.components, i.created_at, i.resolved_at, i.is_drill,
             (SELECT COUNT(*) FROM postmortems pm WHERE pm.incident_id = i.id) AS has_postmortem,
             (SELECT COUNT(*) FROM postmortem_action_items ai
                JOIN postmortems pm2 ON pm2.id = ai.postmortem_id
@@ -119,15 +149,23 @@ export async function listIncidentHistory(
       LIMIT ?`,
     params,
   );
+  const compNames = rows.some((r) => readComponentIds(r.components).length)
+    ? new Map((await db.all<{ id: string; name: string }>("SELECT id, name FROM components")).map((c) => [c.id, c.name]))
+    : new Map<string, string>();
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
     status: r.status,
     severity: r.severity,
     routing_path: r.routing_path,
+    ...responseFields(r.routing_path, r.severity),
+    regions: readRegions(r.regions),
+    regions_label: regionsLabel(readRegions(r.regions)),
+    components: readComponentIds(r.components).map((id) => compNames.get(id) ?? id),
     created_at: r.created_at,
     resolved_at: r.resolved_at,
     has_postmortem: r.has_postmortem > 0,
     open_action_items: r.open_action_items,
+    ...(opts.include_drills ? { is_drill: r.is_drill === 1 } : {}),
   }));
 }

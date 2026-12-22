@@ -5,12 +5,16 @@ import {
   declareIncident,
   postIncidentUpdate,
   resolveIncident,
+  latestUpdateParts,
+  statusChangeNotice,
 } from "../src/incidents/commands";
 import { setSeverity } from "../src/incidents/severity";
 import { claimRole } from "../src/roles/service";
 import {
   __setDashboardSlackClient,
   dashboardBlocks,
+  topicText,
+  TOPIC_MAX,
   type DashboardState,
 } from "../src/incidents/dashboard";
 import {
@@ -151,6 +155,54 @@ describe("sticky incident dashboard", () => {
     expect(edit!.text).toContain("<@U_ENG>");
   });
 
+  it("taking a role someone holds says so in the channel and on the timeline (#145)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Queue backlog");
+    const first = await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_SUPPORT");
+    expect(first).toEqual({ kind: "claimed" });
+    // A first claim stays quiet in the channel (the card shows it).
+    expect(fake.posted.some((p) => p.text.includes("took over"))).toBe(false);
+
+    const second = await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_ENG");
+    expect(second).toEqual({ kind: "takeover", previous: "U_SUPPORT" });
+    const line = fake.posted.find((p) => p.channel === channelId && p.text.includes("took over"));
+    expect(line?.text).toContain("<@U_ENG> took over *Engineering Lead* from <@U_SUPPORT>");
+
+    const updates = await env.DB.prepare(
+      "SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE '%handed over%'",
+    ).bind(incidentId).all<{ body: string }>();
+    expect(updates.results).toHaveLength(1);
+    expect(updates.results[0].body).toBe("Engineering Lead handed over from <@U_SUPPORT> to <@U_ENG>.");
+
+    const holder = await env.DB.prepare(
+      "SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'",
+    ).bind(incidentId).first<{ slack_user_id: string }>();
+    expect(holder?.slack_user_id).toBe("U_ENG");
+  });
+
+  it("re-claiming a role you already hold is a no-op (no edit, no line)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Slow search");
+    await claimRole(env as any, incidentId, channelId, "customer_support_lead", "U_SUP");
+    fake.updated.length = 0;
+    const postedBefore = fake.posted.length;
+
+    const again = await claimRole(env as any, incidentId, channelId, "customer_support_lead", "U_SUP");
+    expect(again).toEqual({ kind: "unchanged" });
+    expect(fake.updated).toHaveLength(0);
+    expect(fake.posted.length).toBe(postedBefore);
+  });
+
+  it("two simultaneous takeovers each name the holder they replaced", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Login loop");
+    await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_A");
+    const [b, c] = await Promise.all([
+      claimRole(env as any, incidentId, channelId, "engineering_lead", "U_B"),
+      claimRole(env as any, incidentId, channelId, "engineering_lead", "U_C"),
+    ]);
+    const prevs = [b, c].map((o) => (o.kind === "takeover" ? o.previous : o.kind)).sort();
+    // One replaced U_A; the other replaced whoever won first — never both "from U_A".
+    expect(prevs.filter((p) => p === "U_A")).toHaveLength(1);
+  });
+
   it("resolve edits the card to Resolved and drops the action buttons", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "Cache miss storm");
     fake.updated.length = 0;
@@ -166,12 +218,26 @@ describe("sticky incident dashboard", () => {
     expect(hasActions).toBe(false);
   });
 
+  it("shows affected components on the card only when some are set, and refreshes when they change (#281)", async () => {
+    const base: DashboardState = { incidentId: "INC-1", name: "T", status: "investigating", severity: "sev2", routingPath: "internal", holders: {} };
+    const fieldsOf = (st: DashboardState) => ((dashboardBlocks(st) as any[]).find((b) => b.type === "section" && b.fields).fields as any[]).map((f) => f.text);
+    expect(fieldsOf(base).join("|")).not.toContain("Affected components");
+    expect(fieldsOf({ ...base, components: ["Ordering", "Loyalty"] }).join("|")).toContain("*Affected components*\nOrdering, Loyalty");
+
+    const { incidentId } = await declareIncident(env as any, "Comp card");
+    fake.updated.length = 0;
+    const { setIncidentComponents } = await import("../src/incidents/incidentComponents");
+    await setIncidentComponents(env as any, incidentId, ["cmp_ordering"]);
+    const edit = fake.updated.at(-1);
+    expect(JSON.stringify(edit?.blocks)).toContain("Affected components");
+  });
+
   it("dashboardBlocks renders roles + control buttons for an active incident", () => {
     const state: DashboardState = {
       incidentId: "INC-1",
       name: "Test",
       status: "investigating",
-      severity: "sev2",
+      severity: "sev3",
       routingPath: "internal",
       holders: { engineering_lead: "U_A" },
     };
@@ -182,7 +248,11 @@ describe("sticky incident dashboard", () => {
     const rolesBlock = actionBlocks.find((b) => b.block_id === "inc_dash_roles");
     const controlsBlock = actionBlocks.find((b) => b.block_id === "inc_dash_controls");
     expect(rolesBlock.elements.length).toBe(2); // two roles internally
-    expect(controlsBlock.elements.length).toBe(5); // five controls
+    // Three buttons plus an overflow menu with Escalate, Change severity and the route switch (#219).
+    expect(controlsBlock.elements.map((e: any) => e.type)).toEqual(["button", "button", "button", "overflow"]);
+    expect(controlsBlock.elements.find((e: any) => e.text?.text === "Request resolve").style).toBe("primary");
+    const more = controlsBlock.elements.find((e: any) => e.type === "overflow");
+    expect(more.options.map((o: any) => o.value)).toEqual(["inc_ctl_escalate", "inc_ctl_severity", "inc_route:support"]);
   });
 
   it("external routing shows only the Customer Support Lead role", () => {
@@ -190,7 +260,7 @@ describe("sticky incident dashboard", () => {
       incidentId: "INC-2",
       name: "Partner outage",
       status: "investigating",
-      severity: "sev2",
+      severity: "sev3",
       routingPath: "external",
       holders: {},
     }) as any[];
@@ -198,5 +268,155 @@ describe("sticky incident dashboard", () => {
       .filter((b) => b.type === "actions")
       .find((b) => b.block_id === "inc_dash_roles");
     expect(rolesBlock.elements.length).toBe(1);
+  });
+});
+
+describe("channel topic: live status in the channel header", () => {
+  let fake: FakeSlackClient;
+  beforeEach(() => {
+    fake = new FakeSlackClient(false);
+    wire(fake);
+  });
+  afterEach(async () => {
+    unwire();
+    // Only this block's incidents (all titled "Topic: …").
+    const ids = "SELECT id FROM incidents WHERE name LIKE 'Topic: %'";
+    for (const t of ["incident_resolution_requests", "incident_updates", "incident_roles", "incident_channels"]) {
+      await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id IN (${ids})`).run();
+    }
+    await env.DB.prepare(`DELETE FROM incidents WHERE id IN (${ids})`).run();
+  });
+
+  it("is set on declare and follows status, severity, a lead and the latest update", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: points expiry early");
+    expect(fake.topics.get(channelId)).toMatch(/^:mag: Investigating · SEV\d · Eng: unassigned · Support: unassigned/);
+
+    await claimRole(env as any, incidentId, channelId, "engineering_lead", "U_TOPIC_ENG");
+    expect(fake.topics.get(channelId)).toContain("Eng: <@U_TOPIC_ENG>");
+
+    await setSeverity(env as any, incidentId, "sev1");
+    await postIncidentUpdate(env as any, incidentId, "Rolled back the expiry cron", "identified");
+    const topic = fake.topics.get(channelId)!;
+    expect(topic).toMatch(/^:wrench: Identified · SEV1 · /);
+    expect(topic).toContain("Latest: Rolled back the expiry cron");
+    expect(topic.length).toBeLessThanOrEqual(TOPIC_MAX);
+
+    await resolveIncident(env as any, incidentId, "All good");
+    expect(fake.topics.get(channelId)).toMatch(/^:white_check_mark: Resolved · SEV1/);
+  });
+
+  it("is not set again when nothing in it changed (each change posts a line in the channel)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: unchanged");
+    const before = fake.topicSets.filter((t) => t.channel === channelId).length;
+    // Components don't appear in the topic: the card refreshes, the topic stays.
+    const { refreshDashboard } = await import("../src/incidents/dashboard");
+    await refreshDashboard(env as any, incidentId);
+    await refreshDashboard(env as any, incidentId);
+    expect(fake.topicSets.filter((t) => t.channel === channelId).length).toBe(before);
+  });
+
+  it("a topic failure never breaks the card", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: failing");
+    fake.setTopic = async () => {
+      throw new Error("slack conversations.setTopic failed: missing_scope");
+    };
+    fake.updated.length = 0;
+    await setSeverity(env as any, incidentId, "sev1");
+    const ts = await dashTs(incidentId);
+    expect(fake.updated.find((u) => u.channel === channelId && u.ts === ts)?.text).toContain("SEV1");
+  });
+});
+
+describe("topicText", () => {
+  const base: DashboardState = {
+    incidentId: "INC-7",
+    name: "Points missing",
+    status: "identified",
+    severity: "sev2",
+    routingPath: "internal",
+    holders: { engineering_lead: "U1" },
+    regions: [],
+  };
+  it("fits Slack's 250-character limit and never cuts a mention in half", () => {
+    const text = `${"word ".repeat(40)}<@U_LONG_MENTION> and more ${"x".repeat(100)}`;
+    for (let n = 0; n < 60; n++) {
+      const t = topicText({ ...base, latestUpdate: { text: "a".repeat(n) + " " + text } });
+      expect(t.length).toBeLessThanOrEqual(TOPIC_MAX);
+      expect(t).not.toMatch(/<[^>]*$/);
+    }
+  });
+  it("puts a multi-line update on one line and defuses @channel", () => {
+    const t = topicText({ ...base, latestUpdate: { text: "Line one\n\nLine two <!channel>" } });
+    expect(t).toContain("Latest: Line one Line two");
+    expect(t).not.toContain("<!channel>");
+  });
+  it("support-only incidents show only the Support lead", () => {
+    const t = topicText({ ...base, severity: "sev3", routingPath: "external", holders: {} });
+    expect(t).not.toContain("Eng:");
+    expect(t).toContain("Support: unassigned");
+  });
+  it("resolved links to the incident page when the app URL is known", () => {
+    const t = topicText({ ...base, status: "resolved", appBaseUrl: "https://example.test/" });
+    expect(t).toBe(":white_check_mark: Resolved · SEV2 · Details and post-mortem: https://example.test/incidents/INC-7");
+  });
+});
+
+describe("pinned card latest update (#224)", () => {
+  const base: DashboardState = {
+    incidentId: "INC-1",
+    name: "Points missing",
+    status: "monitoring",
+    severity: "sev1",
+    routingPath: "internal",
+    holders: {},
+  };
+  it("shows no latest-update block when there is none", () => {
+    expect(JSON.stringify(dashboardBlocks(base))).not.toContain("Latest update");
+  });
+  it("shows the text, author and a localised time", () => {
+    const json = JSON.stringify(
+      dashboardBlocks({ ...base, latestUpdate: { text: "4.17 is live", by: "<@U1>", at: "2026-12-04T06:20:00.000Z" } }),
+    );
+    expect(json).toContain("*Latest update*\\n4.17 is live");
+    expect(json).toContain("<@U1> · <!date^1796365200^");
+  });
+  it("truncates a very long update", () => {
+    const json = JSON.stringify(dashboardBlocks({ ...base, latestUpdate: { text: "x".repeat(5000) } }));
+    expect(json).toContain("…");
+    expect(json).not.toContain("x".repeat(1600));
+  });
+  it("shows the current summary as a small labelled note under the latest update", () => {
+    const blocks = dashboardBlocks({
+      ...base,
+      latestUpdate: { text: "4.17 is live" },
+      currentSummary: { text: "Members on app orders missed points.", at: "2026-12-04T06:20:00.000Z" },
+    }) as { type: string; elements?: { text: string }[]; text?: { text: string } }[];
+    const latest = blocks.findIndex((b) => b.text?.text?.includes("Latest update"));
+    const summary = blocks.findIndex((b) => b.type === "context" && b.elements?.[0].text.includes("*Current summary*"));
+    expect(summary).toBeGreaterThan(latest);
+    expect(blocks[summary].elements![0].text).toContain("Members on app orders missed points.");
+    expect(blocks[summary].elements![0].text).toContain("<!date^1796365200^");
+    expect(JSON.stringify(dashboardBlocks(base))).not.toContain("Current summary");
+  });
+});
+
+describe("latestUpdateParts / statusChangeNotice (#224)", () => {
+  it("splits a '<@U>: body' update into author and text", () => {
+    expect(latestUpdateParts("<@U1>: rolling back")).toEqual({ text: "rolling back", by: "<@U1>" });
+  });
+  it("a status change with no note has no text", () => {
+    expect(latestUpdateParts("Status set to *monitoring* by <@U1>.", "<@U1>")).toEqual({ by: "<@U1>" });
+    expect(latestUpdateParts("Status set to *monitoring* by _bot (agent)_.")).toEqual({ by: "_bot (agent)_" });
+  });
+  it("a plain note keeps the given author", () => {
+    expect(latestUpdateParts("4.17 is live", "<@U1>")).toEqual({ text: "4.17 is live", by: "<@U1>" });
+  });
+  it("announces the change, who made it and the note", () => {
+    const n = statusChangeNotice("identified", "monitoring", "<@U1>", "4.17 is live");
+    expect(n).toContain("Status changed from Identified to *Monitoring* by <@U1>: 4.17 is live");
+    expect(n).toContain("Pinned incident summary updated");
+  });
+  it("no previous status or no note still reads well", () => {
+    expect(statusChangeNotice(undefined, "identified", undefined, undefined)).toMatch(/^:wrench: Status set to \*Identified\*\.\n/);
   });
 });

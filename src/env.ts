@@ -13,18 +13,33 @@ export interface Env {
   ASSETS?: Fetcher;
 
   // --- Secrets / vars (per-deployment) ---
+  DEPLOYMENT_ENV?: string; // explicit Wrangler environment; only "test" permits scaling or practice API
+  TIME_SCALE?: string; // response-timer divisor >= 1; ignored outside test, default 1
   SLACK_TEAM_ID: string; // the one workspace this install serves
   SLACK_BOT_TOKEN: string; // outbound Web API
   SLACK_SIGNING_SECRET: string; // verify inbound Events API signatures
   SLACK_CLIENT_ID: string; // Sign in with Slack (OIDC)
   SLACK_CLIENT_SECRET: string;
   OPENAI_API_KEY: string;
-  // Non-secret var: which OpenAI model to use for summaries + post-mortem drafts.
-  // Optional — falls back to a known-good default in the client when unset.
+  // Non-secret vars choosing OpenAI models (src/ai/models.ts). FAST: classifier,
+  // in-channel answers, web Ask. SMART: auto-summaries, post-mortem drafts.
+  // Both fall back to the legacy OPENAI_MODEL, then gpt-4o-mini.
+  OPENAI_MODEL_FAST?: string;
+  OPENAI_MODEL_SMART?: string;
   OPENAI_MODEL?: string;
 
-  STATUSPAGE_API_KEY?: string; // optional: enables the Statuspage mirror sink
+  STATUSPAGE_API_KEY?: string; // optional: enables the 👍-gated Statuspage mirror
   STATUSPAGE_PAGE_ID?: string;
+  STATUSPAGE_MIN_SEVERITY?: string; // sev1 | sev2 | sev3: lowest severity proposed to Statuspage (default sev2)
+  /** Drills-only mode (#547): "true" refuses real incidents and alerts, offers /drill. Default off. */
+  DRILLS_ONLY?: string;
+  SEVERITY_SCHEME?: string; // sev (SEV1–3, default) | p0 (P0–P3) | p1 (P1–P4): how severities are shown and picked (#381)
+  /** Per-user MCP sign-in through Claude (#382): the pinned Claude assertion
+   * issuer, https://identity.anthropic.com/issuers/<id>. Set outside the repo. */
+  MCP_EMA_ISSUER?: string;
+  /** Per-user MCP sign-in: the one email domain allowed. Set outside the repo. */
+  MCP_ALLOWED_EMAIL_DOMAIN?: string;
+  STATUSPAGE_API_BASE?: string; // override the Statuspage API URL (tests / a fake)
   RECALLAI_API_KEY?: string; // optional: call transcription (later)
 
   // --- Optional: enables Jira action-item export on post-mortem publish ---
@@ -35,6 +50,9 @@ export interface Env {
   JIRA_ISSUE_TYPE?: string; // defaults to "Task"
 
   AUTH_MODE?: string; // "bypass" for E2E; unset/"slack" in prod
+  // Fake Slack/OpenAI clients (src/clients/deps.ts). Unset: follows AUTH_MODE=bypass.
+  // "1"/"true" or "0"/"false" forces it. Ignored when DEPLOYMENT_ENV=production.
+  FAKE_INTEGRATIONS?: string;
 
   // Public base URL of the deployed dashboard (e.g. https://incident-management-test.<sub>.workers.dev).
   // When set, Slack messages include a "View in dashboard" deep link back to the web UI.
@@ -63,9 +81,9 @@ export interface Env {
   // to every new incident channel (in addition to the Home-tab opt-in list).
   TEAM_STAKEHOLDERS_USERGROUP?: string;
 
-  // --- MCP connector (see ROADMAP "MCP connector"). Read-only analytics over
-  // MCP-over-HTTP at POST /mcp. Bearer token; unset = connector disabled. ---
-  MCP_TOKEN?: string;
+  // --- Practice API (test env only; see src/practice/api.ts). Fails closed
+  // unless DEPLOYMENT_ENV is exactly "test" AND PRACTICE_API_TOKEN is set. ---
+  PRACTICE_API_TOKEN?: string;
 
   // --- Partner status-page monitor (see ROADMAP "Alert routing" killer case). ---
   // JSON array of watched partners: [{"id","name","url"}] where url is a

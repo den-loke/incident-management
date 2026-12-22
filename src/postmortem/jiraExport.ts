@@ -37,6 +37,9 @@ export async function exportActionItemsToJira(
   if (!tracker) return { configured: false, exported: 0 };
 
   const db = new D1Db(env.DB);
+  // A drill's action items are practice: they never become Jira issues (#317).
+  const { incidentKind, mayReach } = await import("../incidents/drillPolicy");
+  if (!mayReach(env, await incidentKind(env, incidentId), "jira")) return { configured: true, exported: 0 };
   const store = new PostmortemStore(db);
   const pm = await store.get(incidentId);
   if (!pm) return { configured: true, exported: 0 };

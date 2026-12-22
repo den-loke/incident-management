@@ -5,17 +5,22 @@ import { IncidentBadge } from "@/components/StatusBadge";
 import { IncidentActions } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
-import type { Component, Incident } from "@/types";
-import { ROLE_LABEL, SEVERITY_LABEL, ROUTING_PATH_LABEL, type IncidentRole, type RoleAssignment } from "@/types";
-import { uname, renderMentions } from "@/lib/utils";
+import type { Component, Incident, IncidentSeverity } from "@/types";
+import { fmt, realIdentifiedAt } from "@/lib/format";
+import {
+  ROLE_LABEL,
+  SEVERITY_LABEL,
+  RESPONSE_MEANING,
+  responseFor,
+  responseLabel,
+  rolesFor,
+  type RoleAssignment,
+  type RoutingPath,
+} from "@/types";
+import { uname } from "@/lib/utils";
+import { SlackText } from "@/components/SlackText";
 
-const ROLE_ORDER: IncidentRole[] = ["engineering_lead", "customer_support_lead"];
-
-export function fmt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
+export { fmt, realIdentifiedAt };
 
 /** Human duration between two ISO instants, e.g. "1h 45m", "3d 2h", "45s". */
 export function fmtDuration(fromIso: string, toIso: string): string {
@@ -45,11 +50,10 @@ export interface IncidentDurations {
 /** Derive the durations block from an incident's lifecycle timestamps. */
 export function deriveDurations(incident: Incident): IncidentDurations {
   const end = incident.resolved_at ?? new Date().toISOString();
+  const identifiedAt = realIdentifiedAt(incident);
   return {
     total: fmtDuration(incident.created_at, end),
-    timeToIdentify: incident.identified_at
-      ? fmtDuration(incident.created_at, incident.identified_at)
-      : null,
+    timeToIdentify: identifiedAt ? fmtDuration(incident.created_at, identifiedAt) : null,
     timeToResolve: incident.resolved_at
       ? fmtDuration(incident.created_at, incident.resolved_at)
       : null,
@@ -73,6 +77,17 @@ const SEVERITY_RANK: Record<Component["status"], number> = {
   major_outage: 4,
 };
 
+/** Active-incident order: highest severity first (sev1 < sev2 < sev3), then the one open longest. */
+export function sortBySeverity<T extends Pick<Incident, "severity" | "created_at">>(incidents: T[]): T[] {
+  return [...incidents].sort(
+    (a, b) => a.severity.localeCompare(b.severity) || a.created_at.localeCompare(b.created_at),
+  );
+}
+
+export function worstIncident<T extends Pick<Incident, "severity" | "created_at">>(incidents: T[]): T | undefined {
+  return sortBySeverity(incidents)[0];
+}
+
 export function overallLine(components: Component[], hasActive: boolean): string {
   if (hasActive) return "Active incident in progress";
   const worst = components.reduce<Component["status"]>(
@@ -82,11 +97,21 @@ export function overallLine(components: Component[], hasActive: boolean): string
   return worst === "operational" ? "All systems operational" : "Degraded service";
 }
 
-export function RolesLine({ roles, names }: { roles: RoleAssignment[]; names?: Record<string, string> }) {
+export function RolesLine({
+  roles,
+  names,
+  path = "internal",
+  severity,
+}: {
+  roles: RoleAssignment[];
+  names?: Record<string, string>;
+  path?: RoutingPath;
+  severity?: IncidentSeverity;
+}) {
   const byRole = new Map(roles.map((r) => [r.role, r.slack_user_id]));
   return (
     <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {ROLE_ORDER.map((role) => (
+      {rolesFor(path, severity).map((role) => (
         <span key={role}>
           {ROLE_LABEL[role]}:{" "}
           <span className="text-foreground">
@@ -126,7 +151,7 @@ export function IncidentCard({
           </p>
           {incident.channel ? (
             <a
-              href={`https://slack.com/app_redirect?channel=${incident.channel}`}
+              href={(incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)}
               target="_blank"
               rel="noreferrer"
               className="text-xs underline underline-offset-2 hover:no-underline"
@@ -137,13 +162,15 @@ export function IncidentCard({
         </div>
         <div className="flex items-center gap-2">
           <Badge variant="outline">{SEVERITY_LABEL[incident.severity]}</Badge>
-          <Badge variant="outline">{ROUTING_PATH_LABEL[incident.routing_path]}</Badge>
+          <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
+            {responseLabel(incident.routing_path, incident.severity)}
+          </Badge>
           <IncidentBadge status={incident.status} />
         </div>
       </CardHeader>
       {!compact && (
         <CardContent>
-          <RolesLine roles={incident.roles} names={names} />
+          <RolesLine roles={incident.roles} names={names} path={incident.routing_path} severity={incident.severity} />
           {incident.updates.length === 0 ? (
             <p className="text-sm text-muted-foreground">No updates yet.</p>
           ) : (
@@ -154,7 +181,7 @@ export function IncidentCard({
                     <IncidentBadge status={u.status} />
                     <time className="text-xs text-muted-foreground">{fmt(u.created_at)}</time>
                   </div>
-                  <p className="text-sm">{renderMentions(u.body, names)}</p>
+                  <p className="text-sm"><SlackText text={u.body} names={names} /></p>
                 </li>
               ))}
             </ol>
@@ -164,12 +191,14 @@ export function IncidentCard({
               <IncidentActions
                 incidentId={incident.id}
                 severity={incident.severity}
+                routingPath={incident.routing_path}
                 pending={
                   incident.pending_resolution
                     ? { requested_by: incident.pending_resolution.requested_by, note: incident.pending_resolution.note }
                     : null
                 }
                 onDone={onChange}
+                names={names ?? {}}
               />
             </div>
           )}

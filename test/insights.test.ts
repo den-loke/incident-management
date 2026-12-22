@@ -53,7 +53,7 @@ describe("insights", () => {
     expect(ins.by_severity.find((b) => b.key === "sev2")?.mttr_seconds).toBeNull();
 
     const path = Object.fromEntries(ins.by_routing_path.map((b) => [b.key, b.count]));
-    expect(path).toEqual({ internal: 3, external: 1 });
+    expect(path).toEqual({ internal: 3, external: 1, support: 0 });
 
     // Monthly trend: Aug (1 opened resolved that month, 2 opened) + Sep.
     const aug = ins.by_month.find((m) => m.month === "2026-08");
@@ -95,5 +95,24 @@ describe("insights", () => {
     const body = (await res.json()) as { by_severity: unknown[]; by_month: unknown[] };
     expect(Array.isArray(body.by_severity)).toBe(true);
     expect(Array.isArray(body.by_month)).toBe(true);
+  });
+  it("MTTA ignores an identified_at stamped only by resolving (#521)", async () => {
+    const from = "2026-08-01T00:00:00.000Z";
+    const to = "2026-10-01T00:00:00.000Z";
+    // sev1 resolved straight from investigating at +3m (identified_at == resolved_at),
+    // with a first follow-up update at +1m.
+    await inc("S", "sev1", "internal", "2026-08-05T00:00:00.000Z", "2026-08-05T00:03:00.000Z", "2026-08-05T00:03:00.000Z");
+    for (const [id, at] of [["S0", "00:00"], ["S1", "00:01"], ["S2", "00:03"]]) {
+      await env.DB.prepare(
+        "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, 'S', 'x', 'investigating', ?)",
+      ).bind(id, `2026-08-05T${at}:00.000Z`).run();
+    }
+    // sev1 skipped to resolved with no follow-up at all: no acknowledgement to count.
+    await inc("N", "sev1", "internal", "2026-08-06T00:00:00.000Z", "2026-08-06T00:10:00.000Z", "2026-08-06T00:10:00.000Z");
+
+    const ins = await buildInsights(new D1Db(env.DB), from, to);
+    expect(ins.overall_mttr_seconds).toBe((180 + 600) / 2);
+    expect(ins.overall_mtta_seconds).toBe(60);
+    expect(ins.by_severity.find((b) => b.key === "sev1")?.mtta_seconds).toBe(60);
   });
 });

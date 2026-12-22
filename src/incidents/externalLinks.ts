@@ -8,6 +8,7 @@
 // Distinct from postmortem/jiraExport.ts, which exports ACTION ITEMS on publish.
 // This links the INCIDENT itself. Both share the JIRA_* config via buildIssueTracker.
 
+import { mayReach } from "./drillPolicy";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildIssueTracker, jiraBrowseUrl } from "../clients/jira";
@@ -41,6 +42,7 @@ export function isJiraKey(s: string): boolean {
 export type CreateOutcome =
   | { result: "created"; link: ExternalLink }
   | { result: "unconfigured" }
+  | { result: "drill" }
   | { result: "not_found" };
 
 /**
@@ -55,6 +57,8 @@ export async function createJiraForIncident(
   const db = new D1Db(env.DB);
   const incident = await db.get<Incident>("SELECT * FROM incidents WHERE id = ?", [incidentId]);
   if (!incident) return { result: "not_found" };
+  // Drills never create Jira issues (#317).
+  if (!mayReach(env, (incident as { is_drill?: number | null }).is_drill === 1 ? "drill" : "real", "jira")) return { result: "drill" };
 
   const tracker = buildIssueTracker(env);
   if (!tracker) return { result: "unconfigured" };

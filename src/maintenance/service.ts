@@ -8,7 +8,9 @@
 // live timer and survives restarts. Single-tenant, opinionated: one fixed
 // window shape, no recurrence builder.
 
+import { parseRegions, readRegions, type RegionId } from "../incidents/regions";
 import type { Env } from "../env";
+import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
 
@@ -19,6 +21,8 @@ export interface MaintenanceWindow {
   title: string;
   body: string | null;
   components: string[]; // component ids
+  /** Affected regions; [] = all regions. */
+  regions: RegionId[];
   starts_at: string;
   ends_at: string;
   status: MaintenanceStatus;
@@ -30,6 +34,7 @@ interface MaintenanceRow {
   title: string;
   body: string | null;
   components: string; // JSON
+  regions?: string; // JSON
   starts_at: string;
   ends_at: string;
   status: MaintenanceStatus;
@@ -51,13 +56,14 @@ function hydrate(row: MaintenanceRow): MaintenanceWindow {
   } catch {
     /* leave empty */
   }
-  return { ...row, components };
+  return { ...row, components, regions: readRegions(row.regions) };
 }
 
 export interface ScheduleMaintenanceInput {
   title: string;
   body?: string;
   components?: string[];
+  regions?: RegionId[];
   starts_at: string; // ISO
   ends_at: string; // ISO
 }
@@ -69,18 +75,24 @@ export async function scheduleMaintenance(
 ): Promise<MaintenanceWindow> {
   const id = uid();
   const components = JSON.stringify(input.components ?? []);
+  const regions = parseRegions(input.regions);
+  // Stored times are compared as text against toISOString() everywhere, so an
+  // offset or loose date format must become the same UTC form first (#297).
+  const startsAt = new Date(input.starts_at).toISOString();
+  const endsAt = new Date(input.ends_at).toISOString();
   await new D1Db(env.DB).run(
-    `INSERT INTO maintenance_windows (id, title, body, components, starts_at, ends_at, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'scheduled')`,
-    [id, input.title, input.body ?? null, components, input.starts_at, input.ends_at],
+    `INSERT INTO maintenance_windows (id, title, body, components, regions, starts_at, ends_at, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
+    [id, input.title, input.body ?? null, components, JSON.stringify(regions), startsAt, endsAt],
   );
   return {
     id,
     title: input.title,
     body: input.body ?? null,
     components: input.components ?? [],
-    starts_at: input.starts_at,
-    ends_at: input.ends_at,
+    regions,
+    starts_at: startsAt,
+    ends_at: endsAt,
     status: "scheduled",
     created_at: nowIso(),
   };
@@ -121,7 +133,14 @@ async function activateComponents(env: Env, w: MaintenanceWindow): Promise<void>
 async function restoreComponents(env: Env, w: MaintenanceWindow): Promise<void> {
   // On completion, restore to operational. (Single-tenant: we don't snapshot the
   // prior per-component status; operational is the correct post-maintenance state.)
-  await setComponents(env, w.components, "operational");
+  // A component another still-active window covers stays under maintenance until
+  // that window ends too.
+  const others = await new D1Db(env.DB).all<MaintenanceRow>(
+    "SELECT * FROM maintenance_windows WHERE status = 'active' AND id != ?",
+    [w.id],
+  );
+  const stillCovered = new Set(others.flatMap((o) => hydrate(o).components));
+  await setComponents(env, w.components.filter((c) => !stillCovered.has(c)), "operational");
 }
 
 /**
@@ -147,6 +166,7 @@ export async function reconcileMaintenance(
     const w = hydrate(row);
     await activateComponents(env, w);
     await db.run("UPDATE maintenance_windows SET status = 'active' WHERE id = ?", [w.id]);
+    await auditSystem(env, "maintenance", "maintenance.activate", { type: "maintenance", id: w.id });
     activated++;
   }
 
@@ -160,6 +180,7 @@ export async function reconcileMaintenance(
     // If it activated components (or would have), restore them now.
     await restoreComponents(env, w);
     await db.run("UPDATE maintenance_windows SET status = 'completed' WHERE id = ?", [w.id]);
+    await auditSystem(env, "maintenance", "maintenance.complete", { type: "maintenance", id: w.id });
     completed++;
   }
 

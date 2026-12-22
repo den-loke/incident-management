@@ -102,6 +102,10 @@ acked_by   TEXT
   `INSERT OR IGNORE` discipline the tests rely on).
 - **Override**: `setOverride(responder, starts_at, ends_at)` inserts an
   `is_override = 1` row. `whoIsOnCall(at)` prefers an override covering `at`.
+  The window must end in the future and last at most 90 days (like maintenance).
+  `cancelOverride(id)` (`POST /api/oncall/overrides/:id/cancel`, the Cancel / End
+  now button on the On-call page) ends one early without deleting it: a started
+  override ends now, a future one ends at its own start (#477).
 - **No holiday feed** in v1 (ROADMAP lists it optional/later). Overrides cover the
   "I'm out" case by hand.
 
@@ -192,7 +196,31 @@ source is uniform, only the entry point differs.
   `dedup_key` (auto-resolve on recovery).
 - **Dedup / grouping**: incoming `firing` with a `dedup_key` that already has an open
   alert is folded into it (bump a count / append to body) instead of re-paging — simple
-  time+key grouping, no fancy correlation.
+  time+key grouping, no fancy correlation. The insert is conditional on "no open alert
+  with this key" in one statement, so duplicate deliveries arriving together (webhook
+  retries) open one alert and page once.
+- **After promotion**: while the incident an alert was promoted to is open, a re-fire
+  of the same `dedup_key` posts a line in the incident channel (whether the alert is
+  still open or had recovered) instead of paging again, and a recovery posts a
+  "recovered" line there too.
+- **After that incident is resolved** (#535): an alert still open but linked to a
+  resolved incident is handled by nobody. A genuine re-fire of its `dedup_key` closes
+  it (the link stays as history) and opens a fresh alert that pages on-call; Add to
+  open incident and Create incident unlink it first, so it can move to another open
+  incident or open a new one; the web On-call list shows it unlinked.
+- **Recovery in Slack**: every Slack message carrying an alert's buttons is recorded
+  (`oncall_alert_messages`) and rewritten to "Recovered at …" with the buttons removed
+  on recovery; a promoted alert's page says "Handled in #inc-n (INC-n)" instead of
+  prompting a new declare. An ack rewrites the page to "Acked by @x" (Ack button gone),
+  and a promotion rewrites it to link the incident (Create incident gone). A late Create incident click on a recovered, unpromoted alert gets an
+  ephemeral "already recovered" hint instead of an incident.
+- **Attaching to an open incident** (#227): **Add to open incident** on the page lists
+  the open incidents; picking one links the alert to it (`incident_id` + `attached_by`),
+  acks it so the ladder stops, and posts a line in the incident channel and timeline.
+  From then on it behaves like a promoted alert (re-fires and recovery noted in the
+  incident, page says "Handled in"), worded "An alert attached to this incident".
+  An alert that was acked and recovered without any incident says "Acked by @x"
+  instead of "Declare an incident".
 - **Optional AI attribute extraction** (deferred, behind the existing `Summarizer`
   abstraction): later, derive a cleaner title/severity from a noisy payload. Not v1.
 
@@ -246,7 +274,7 @@ for `durable_objects`/`assets`/`migrations`).
 
 ---
 
-## 8. Testing (vitest-pool-workers, shared D1)
+## 8. Testing (@cloudflare/vitest-plugin, shared D1 per file)
 Per the established discipline: **unique per-file ids**, `INSERT OR IGNORE`, scoped
 `DELETE ... WHERE id=` cleanup (no blanket deletes). Drive cron/sweep logic **in-isolate**
 via the service functions (waitUntil D1 writes under `SELF` aren't reliably visible).

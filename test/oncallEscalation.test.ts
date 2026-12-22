@@ -1,9 +1,10 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ingestAlert } from "../src/oncall/alerts";
-import { escalateNew, sweepEscalations, ackAlert } from "../src/oncall/escalation";
+import { escalateNew, sweepEscalations, ackAlert, ackAlertBySlackMessage } from "../src/oncall/escalation";
 import { __setNotifierSlackClient } from "../src/oncall/notifier";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import type { Env } from "../src/env";
 
 const KEY = "test_esc_disk";
 const RESP = ["U_esc_a", "U_esc_b", "U_esc_c"];
@@ -76,6 +77,27 @@ describe("on-call escalation ladder", () => {
     await clean();
   });
 
+  it.each([
+    ["test", undefined, 10_000],
+    ["test", "10", 10_000],
+    ["test", "2", 2_000],
+    ["production", "10", 600_000],
+    [undefined, "10", 600_000],
+  ] as const)("uses the exact ack-timeout boundary in %s with timeout %s", async (deployment, timeout, duration) => {
+    const timerEnv = {
+      ...env, DEPLOYMENT_ENV: deployment, TIME_SCALE: "60", ONCALL_ACK_TIMEOUT_MIN: timeout,
+    } as Env;
+    const alert = await newAlert();
+    await escalateNew(timerEnv, alert);
+    const row = await env.DB.prepare("SELECT fired_at FROM oncall_escalations WHERE alert_id = ?")
+      .bind(alert.id).first<{ fired_at: string }>();
+    const firedAt = new Date(row!.fired_at).getTime();
+    expect((await sweepEscalations(timerEnv, new Date(firedAt + duration - 1))).escalated).toBe(0);
+    expect(await levels(alert.id)).toEqual([0]);
+    expect((await sweepEscalations(timerEnv, new Date(firedAt + duration))).escalated).toBe(1);
+    expect(await levels(alert.id)).toEqual([0, 1]);
+  });
+
   it("escalateNew fires level 0 to the primary on-call", async () => {
     const alert = await newAlert();
     await escalateNew(env as any, alert);
@@ -144,6 +166,23 @@ describe("on-call escalation ladder", () => {
 
     const a = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?")
       .bind(alert.id).first<{ status: string }>();
+    expect(a?.status).toBe("ack");
+  });
+
+  it("a ✅ reaction on the Slack page acks its alert (page ts is the row's provider_sid)", async () => {
+    const fake = new FakeSlackClient(false);
+    __setNotifierSlackClient(() => fake);
+    const alert = await newAlert();
+    await escalateNew(env as any, alert);
+    const pageTs = fake.postedBlocks.at(-1)!.ts;
+    const row = await env.DB.prepare("SELECT provider_sid FROM oncall_escalations WHERE alert_id = ?")
+      .bind(alert.id).first<{ provider_sid: string }>();
+    expect(row?.provider_sid).toBe(pageTs);
+
+    expect(await ackAlertBySlackMessage(env as any, "1.000", "U_x")).toEqual({ result: "ignored", reason: "no_open_escalation" });
+    const out = await ackAlertBySlackMessage(env as any, pageTs, "U_reactor");
+    expect(out.result).toBe("acked");
+    const a = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?").bind(alert.id).first<{ status: string }>();
     expect(a?.status).toBe("ack");
   });
 
