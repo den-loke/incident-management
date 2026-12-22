@@ -6,7 +6,7 @@ import { declareIncident } from "../src/incidents/commands";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
-import { sweepEscalationNudges } from "../src/incidents/escalate";
+import { escalateToUser, sweepEscalationNudges } from "../src/incidents/escalate";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 
@@ -87,6 +87,30 @@ describe("unanswered escalations (#279)", () => {
     // No escalation recorded for a refused one.
     const logged = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id = ? AND action = 'incident.escalate'").bind(incidentId).first<{ n: number }>();
     expect(logged!.n).toBe(0);
+  });
+
+  it("a broadcast in the escalation message pings nobody, in the channel or the DM (#539)", async () => {
+    slack.posted.length = 0;
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_ALICE> <!here> db is on fire"), env as any);
+    // The slash command and the modal share this function.
+    for (const via of ["slash", "modal"]) {
+      await escalateToUser(env as any, slack, {
+        incidentId,
+        channelId,
+        from: "U_DEN",
+        target: "U_ALICE",
+        reason: ": “<!channel> <!subteam^S0123|@eng> ask <@U_BOB>”",
+        via,
+      });
+    }
+    const channelPosts = slack.posted.filter((p) => p.channel === channelId && p.text.includes("escalated to"));
+    const dms = slack.posted.filter((p) => p.channel === "U_ALICE");
+    expect(channelPosts).toHaveLength(3);
+    expect(dms).toHaveLength(3);
+    for (const p of [...channelPosts, ...dms]) expect(p.text).not.toContain("<!");
+    expect(channelPosts[0].text).toContain("db is on fire");
+    // A person named in the message is still a mention.
+    expect(channelPosts[1].text).toContain("ask <@U_BOB>");
   });
 
   it("names the responder after the one who is not answering", async () => {

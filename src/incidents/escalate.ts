@@ -14,6 +14,7 @@ import type { SlackClient } from "../clients/slack";
 import { D1Db } from "../status/d1";
 import { auditSlack, auditSystem } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
+import { neutralizeBroadcasts } from "../slack/escape";
 import { elapsedLabel } from "./reminders";
 import { onCallFor } from "./drillPolicy";
 import { isDrillIncident } from "./drills";
@@ -60,12 +61,15 @@ export function parseEscalateTargets(arg: string): { targets: string[]; note: st
 
 /** DM the target and announce in the channel. Returns whether the DM landed. */
 export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateArgs): Promise<boolean> {
+  // The message is free text: a typed @channel, @here or user group must not ping
+  // everyone when one person is asked for help (#539). `<@U…>` mentions stay.
+  const reason = neutralizeBroadcasts(a.reason);
   const delivered = await slack
     .postMessage(
       a.target,
       (await isDrillIncident(env, a.incidentId))
-        ? `:test_tube: *Drill, not a real incident.* <@${a.from}> is pulling you into <#${a.channelId}>${a.reason}`
-        : `:rotating_light: <@${a.from}> is pulling you into <#${a.channelId}>${a.reason}`,
+        ? `:test_tube: *Drill, not a real incident.* <@${a.from}> is pulling you into <#${a.channelId}>${reason}`
+        : `:rotating_light: <@${a.from}> is pulling you into <#${a.channelId}>${reason}`,
     )
     .then(() => true)
     .catch(() => false);
@@ -74,7 +78,7 @@ export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateAr
   // lookup counts as not present: the join/post acknowledgement still applies.
   const present = delivered && slack.isMember ? await slack.isMember(a.channelId, a.target).catch(() => false) : false;
   const text = delivered
-    ? `<@${a.from}> escalated to <@${a.target}> for more hands${a.reason}` +
+    ? `<@${a.from}> escalated to <@${a.target}> for more hands${reason}` +
       (present ? `\n:white_check_mark: <@${a.target}> is already here.` : "")
     : `:warning: <@${a.from}> tried to escalate to <@${a.target}> but the direct message could not be delivered. Mention them here or try someone else.`;
   await slack.postMessage(a.channelId, text).catch(() => {});

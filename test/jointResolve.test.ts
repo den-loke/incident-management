@@ -10,6 +10,7 @@ import {
   requestResolve,
   confirmResolve,
   getResolutionRequest,
+  confirmedResolveBlocks,
 } from "../src/incidents/jointResolve";
 import { applyReaction } from "../src/incidents/suggestions";
 import { __setPostmortemSummarizer } from "../src/postmortem/service";
@@ -221,6 +222,12 @@ describe("joint sign-off resolve", () => {
     expect(blocks).toContain("confirmed by <@U0SUPPORT>");
     expect(blocks).toContain("Requested by <@U0ENGINEER>");
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("a broadcast in the resolve note stays inert on the confirmed card (#539)", () => {
+    const card = JSON.stringify(confirmedResolveBlocks("U0ENGINEER", "U0SUPPORT", "<!channel> rolled back"));
+    expect(card).not.toContain("<!channel>");
+    expect(card).toContain("rolled back");
   });
 
   async function statusOf(id: string): Promise<string | undefined> {

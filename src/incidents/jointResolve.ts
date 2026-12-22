@@ -317,7 +317,7 @@ export function confirmedResolveBlocks(
   confirmedBy: string,
   note?: string | null,
 ): unknown[] {
-  const detail = note ? `\n> ${note}` : "";
+  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
   return [
     {
       type: "section",
