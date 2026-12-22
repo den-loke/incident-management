@@ -14,7 +14,7 @@ import {
   type IncidentAnswerer,
   type IncidentContext,
 } from "../src/incidents/answerer";
-import type { SlackClient } from "../src/clients/slack";
+import { toSlackMessage, type SlackClient } from "../src/clients/slack";
 import type { Env } from "../src/env";
 
 // The @mention answerer sees recent channel chat (#554).
@@ -66,6 +66,18 @@ describe("recent channel chat for the answerer (#554)", () => {
     expect(chat.lines[0].at).toMatch(/^\d{4}-\d\d-\d\dT/);
     // The bot's own posts (the declare banner etc.) are never chat.
     expect(chat.lines.some((l) => l.text.includes(":rotating_light:"))).toBe(false);
+  });
+
+  it("tells bot posts from people's posts the way Slack's history marks them", () => {
+    // Our bot (bot token): the author is the bot profile's own user.
+    expect(toSlackMessage({ user: "U0BOT", ts: "1", text: "x", bot_id: "B1", bot_profile: { user_id: "U0BOT" } }).bot).toBe(true);
+    // A person posting through an app with their own user token: still a person.
+    expect(toSlackMessage({ user: "U0PERSON", ts: "2", text: "y", bot_id: "B2", bot_profile: {} }).bot).toBeUndefined();
+    // A person typing in Slack, a legacy bot_message, and a userless message.
+    expect(toSlackMessage({ user: "U0PERSON", ts: "3", text: "z" }).bot).toBeUndefined();
+    expect(toSlackMessage({ ts: "4", text: "w", subtype: "bot_message", bot_id: "B3" }).bot).toBe(true);
+    expect(toSlackMessage({ ts: "5", text: "v" }).bot).toBe(true);
+    expect(toSlackMessage({ user: "U0PERSON", ts: "6", text: "j", subtype: "channel_join" }).subtype).toBe("channel_join");
   });
 
   it("finds the channel itself, keeps the last 30, caps each message, and defuses broadcasts", async () => {
