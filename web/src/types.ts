@@ -216,6 +216,11 @@ export interface Incident {
   components?: string[];
   /** 1 for E2E/practice drills: listed apart from real incidents, never on the status overview. */
   is_drill?: number;
+  /** Set when one person force closed it (#557): left out of metrics, no post-mortem. */
+  force_closed_at?: string | null;
+  force_closed_by?: string | null;
+  force_close_reason?: string | null;
+  force_close_note?: string | null;
   created_at: string;
   resolved_at: string | null;
   identified_at: string | null;
@@ -495,3 +500,11 @@ export const APP_MODE = { drillsOnly: false };
 export function applyAppMode(view: { drills_only?: unknown } | null | undefined): void {
   APP_MODE.drillsOnly = view?.drills_only === true;
 }
+
+/** Force-close reasons (#557), as the server takes them. */
+export const FORCE_CLOSE_REASONS: { key: string; label: string }[] = [
+  { key: "accidental", label: "Accidental trigger" },
+  { key: "not_real", label: "Not a real incident" },
+  { key: "duplicate", label: "Duplicate" },
+  { key: "other", label: "Other" },
+];

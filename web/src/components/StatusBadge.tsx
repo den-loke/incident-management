@@ -39,7 +39,16 @@ export function ComponentBadge({ status }: { status: ComponentStatus }) {
   );
 }
 
-export function IncidentBadge({ status }: { status: IncidentStatus }) {
+export function IncidentBadge({ status, forceClosed }: { status: IncidentStatus; forceClosed?: boolean }) {
+  // Force closed (#557): resolved without a second person; says so instead of "Resolved".
+  if (forceClosed) {
+    return (
+      <Badge variant="outline" className="gap-1.5 text-muted-foreground">
+        <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
+        Force closed
+      </Badge>
+    );
+  }
   return (
     <Badge variant={isQuiet(status) ? "outline" : "default"} className="gap-1.5">
       <span

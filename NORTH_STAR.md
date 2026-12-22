@@ -35,7 +35,9 @@ durability beat features.
    Support Lead only; SEV1 and SEV2 are always a **Full response** with both roles.
 5. **Resolve is joint sign-off**: Eng requests → a *different* person confirms.
    Two-person flows enforce only confirmer≠requester — never hard-require an
-   unclaimed role (deadlock).
+   unclaimed role (deadlock). The one exception is **force close** (#557), for
+   accidental triggers: one person, a required reason, lowest severity only,
+   logged as force closed, left out of metrics, no post-mortem, no undo.
 6. **Internal AI summaries stay automatic.** The only human 👍 gate is the
    outbound-to-customers (Statuspage) hop.
 7. **UI is vanilla black/white ShadCN, borderless — no side borders, ever.**

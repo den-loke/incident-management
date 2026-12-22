@@ -10,6 +10,7 @@
 // commands, and the web UI all drive one path. One fixed button set — not a
 // configurable action builder.
 
+import { FORCE_CLOSE_METRICS_WARNING, FORCE_CLOSE_REASONS, forceCloseIncident, forceClosePrecheck } from "./forceClose";
 import { selectableSeverities } from "../status/severityScheme";
 import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
 import type { Env } from "../env";
@@ -41,8 +42,11 @@ export const CONTROL_STATUS_ACTION = "inc_ctl_status";
 export const CONTROL_ESCALATE_ACTION = "inc_ctl_escalate";
 export const CONTROL_RESOLVE_ACTION = "inc_ctl_resolve";
 export const CONTROL_SEVERITY_ACTION = "inc_ctl_severity";
+/** Force close (#557): one person closes an accidental incident. Lives in the card's More menu. */
+export const CONTROL_FORCE_CLOSE_ACTION = "inc_ctl_force_close";
 
 export const CONTROL_ACTION_IDS = [
+  CONTROL_FORCE_CLOSE_ACTION,
   CONTROL_UPDATE_ACTION,
   CONTROL_STATUS_ACTION,
   CONTROL_ESCALATE_ACTION,
@@ -55,12 +59,14 @@ export const UPDATE_MODAL_CALLBACK = "inc_update_modal";
 export const STATUS_MODAL_CALLBACK = "inc_status_modal";
 export const ESCALATE_MODAL_CALLBACK = "inc_escalate_modal";
 export const SEVERITY_MODAL_CALLBACK = "inc_severity_modal";
+export const FORCE_CLOSE_MODAL_CALLBACK = "inc_force_close_modal";
 
 export const CONTROL_MODAL_CALLBACKS = [
   UPDATE_MODAL_CALLBACK,
   STATUS_MODAL_CALLBACK,
   ESCALATE_MODAL_CALLBACK,
   SEVERITY_MODAL_CALLBACK,
+  FORCE_CLOSE_MODAL_CALLBACK,
 ];
 
 // Settable lifecycle statuses (resolved is intentionally EXCLUDED — that's the
@@ -209,6 +215,39 @@ export function severityModalView(incidentId: string): unknown {
   ]);
 }
 
+const FC_REASON_BLOCK = "fc_reason_b";
+const FC_REASON_ACTION = "fc_reason_a";
+const FC_NOTE_BLOCK = "fc_note_b";
+const FC_NOTE_ACTION = "fc_note_a";
+
+/** The force-close modal (#557): a reason, optional details, and what it means. */
+export function forceCloseModalView(incidentId: string, drill: boolean): unknown {
+  return modal(FORCE_CLOSE_MODAL_CALLBACK, "Force close", "Force close", incidentId, [
+    {
+      type: "input",
+      block_id: FC_REASON_BLOCK,
+      label: { type: "plain_text", text: "Reason" },
+      element: {
+        type: "static_select",
+        action_id: FC_REASON_ACTION,
+        options: FORCE_CLOSE_REASONS.map((r) => ({ text: { type: "plain_text", text: r.label }, value: r.key })),
+      },
+    },
+    {
+      ...textInput(FC_NOTE_BLOCK, FC_NOTE_ACTION, "Details", "Duplicate of INC-12 / what happened", false),
+      optional: true,
+      hint: { type: "plain_text", text: "Needed for Other, and for Duplicate (which INC-n it repeats)." },
+    },
+    {
+      type: "context",
+      elements: [{
+        type: "mrkdwn",
+        text: `${drill ? "" : `:warning: ${FORCE_CLOSE_METRICS_WARNING} `}No second person confirms it, there's no post-mortem, and it can't be undone: if it turns out to be real, declare a new incident.`,
+      }],
+    },
+  ]);
+}
+
 // --- block_actions dispatch: open the right modal (or act for resolve). ---
 
 /**
@@ -239,6 +278,18 @@ export async function handleControlAction(
     case CONTROL_SEVERITY_ACTION:
       await slack.viewsOpen(triggerId, severityModalView(incidentId));
       return true;
+    case CONTROL_FORCE_CLOSE_ACTION: {
+      // Check what can be checked before the modal: resolved, or above the
+      // lowest severity (lower it first, #557). The reason comes from the modal.
+      const pre = await forceClosePrecheck(env, incidentId, "accidental");
+      if (!pre.ok) {
+        if (pre.outcome.result === "resolved") await tellResolved(env, incidentId, userId);
+        else if (pre.outcome.result === "not_lowest") await slack.postEphemeral(channelId, userId, pre.outcome.message).catch(() => {});
+        return true;
+      }
+      await slack.viewsOpen(triggerId, forceCloseModalView(incidentId, pre.drill));
+      return true;
+    }
     case CONTROL_RESOLVE_ACTION:
       // Request resolution directly (joint sign-off: a different person confirms).
       if (!(await requestResolve(env, incidentId, channelId, userId, undefined))) {
@@ -336,6 +387,18 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
           if (why) await slack.postEphemeral(chan.channel, userId, why).catch(() => {});
           else await escalateToUser(env, slack, { incidentId, channelId: chan.channel, from: userId, target, reason, via: "modal" });
         }
+      }
+      return true;
+    }
+    case FORCE_CLOSE_MODAL_CALLBACK: {
+      const reason = val(sub, FC_REASON_BLOCK, FC_REASON_ACTION)?.selected_option?.value;
+      const note = val(sub, FC_NOTE_BLOCK, FC_NOTE_ACTION)?.value ?? "";
+      const out = await forceCloseIncident(env, incidentId, { actor: `slack:${userId}`, source: "slack" }, reason, note);
+      if (out.result === "resolved") {
+        await tellResolved(env, incidentId, userId);
+      } else if (out.result === "invalid" || out.result === "not_lowest") {
+        const chan = await new D1Db(env.DB).get<{ channel: string }>("SELECT channel FROM incident_channels WHERE incident_id = ?", [incidentId]);
+        if (chan?.channel) await buildSlack(env).postEphemeral(chan.channel, userId, `Not force closed. ${out.message}`).catch(() => {});
       }
       return true;
     }

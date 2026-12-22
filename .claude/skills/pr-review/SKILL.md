@@ -42,7 +42,8 @@ From `NORTH_STAR.md`. Flag these as **blocking**:
   always on.
 - **Roles and resolve.** Only Engineering Lead and Customer Support Lead. Joint
   resolve enforces confirmer ≠ requester, and no flow may hard-require an
-  unclaimed role (that deadlocks).
+  unclaimed role (that deadlocks). Force close (#557) is the only one-person
+  close: it needs a reason, the lowest severity, and stays out of metrics.
 - **Only the outbound-to-customers hop has a human gate.** Internal AI summaries
   stay automatic.
 - **Named wrangler envs don't inherit.** A new binding, var, cron, DO or

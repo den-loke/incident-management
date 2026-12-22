@@ -131,7 +131,7 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
                     to={`/incidents/${inc.id}`}
                     title={inc.name}
                     meta={<>{regionsLabel(inc.regions)} · open {fmtDuration(inc.created_at, new Date().toISOString())}</>}
-                    aside={<><SeverityBadge severity={inc.severity} /><IncidentBadge status={inc.status} /></>}
+                    aside={<><SeverityBadge severity={inc.severity} /><IncidentBadge status={inc.status} forceClosed={!!inc.force_closed_at} /></>}
                   />
                 </div>
               ))}

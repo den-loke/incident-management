@@ -252,7 +252,7 @@ describe("sticky incident dashboard", () => {
     expect(controlsBlock.elements.map((e: any) => e.type)).toEqual(["button", "button", "button", "overflow"]);
     expect(controlsBlock.elements.find((e: any) => e.text?.text === "Request resolve").style).toBe("primary");
     const more = controlsBlock.elements.find((e: any) => e.type === "overflow");
-    expect(more.options.map((o: any) => o.value)).toEqual(["inc_ctl_escalate", "inc_ctl_severity", "inc_route:support"]);
+    expect(more.options.map((o: any) => o.value)).toEqual(["inc_ctl_escalate", "inc_ctl_severity", "inc_route:support", "inc_ctl_force_close"]);
   });
 
   it("external routing shows only the Customer Support Lead role", () => {

@@ -87,16 +87,16 @@ function bucketBy(
 /** Build insights for [from, to). */
 export async function buildInsights(db: Db, from: string, to: string): Promise<Insights> {
   const opened = await db.all<IncidentRow>(
-    "SELECT id, severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ? AND is_drill = 0",
+    "SELECT id, severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE created_at >= ? AND created_at < ? AND is_drill = 0 AND force_closed_at IS NULL",
     [from, to],
   );
   const resolvedInWindow = await db.all<IncidentRow>(
-    "SELECT id, severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ? AND is_drill = 0",
+    "SELECT id, severity, routing_path, created_at, resolved_at, identified_at FROM incidents WHERE resolved_at >= ? AND resolved_at < ? AND is_drill = 0 AND force_closed_at IS NULL",
     [from, to],
   );
   for (const r of opened) r.ack_seconds = await acknowledgeSeconds(db, r);
   const backlogRow = await db.get<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM postmortem_action_items ai JOIN postmortems pm ON pm.id = ai.postmortem_id JOIN incidents i ON i.id = pm.incident_id WHERE ai.done = 0 AND i.is_drill = 0",
+    "SELECT COUNT(*) AS n FROM postmortem_action_items ai JOIN postmortems pm ON pm.id = ai.postmortem_id JOIN incidents i ON i.id = pm.incident_id WHERE ai.done = 0 AND i.is_drill = 0 AND i.force_closed_at IS NULL",
   );
 
   // Monthly trend: opened per month (from `opened`) + resolved per month.

@@ -159,6 +159,23 @@ export async function markIncidentDrill(env: Env, incidentId: string): Promise<v
   await env.DB.prepare("UPDATE incidents SET is_drill = 1 WHERE id = ?").bind(incidentId).run();
 }
 
+/**
+ * Mark an open incident force closed (#557): who, why, when. Of two force
+ * closes (or one and a resolve) racing, only the first gets 1 back.
+ */
+export async function claimForceClose(
+  env: Env,
+  incidentId: string,
+  f: { at: string; by: string; reason: string; note: string | null },
+): Promise<number> {
+  return changes(
+    env.DB.prepare(
+      "UPDATE incidents SET force_closed_at = ?, force_closed_by = ?, force_close_reason = ?, force_close_note = ? " +
+        "WHERE id = ? AND status != 'resolved' AND force_closed_at IS NULL",
+    ).bind(f.at, f.by, f.reason, f.note, incidentId),
+  );
+}
+
 /** Keep a drill until `until`. Returns rows changed (0 for a real incident). */
 export async function keepDrillUntil(env: Env, incidentId: string, until: string): Promise<number> {
   return changes(env.DB.prepare("UPDATE incidents SET keep_until = ? WHERE id = ? AND is_drill = 1").bind(until, incidentId));

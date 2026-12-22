@@ -2,7 +2,7 @@ import { Siren } from "lucide-react";
 import { Field } from "@/components/ui/page";
 import { RegionPicker } from "@/components/Regions";
 import { ComponentPicker, type PickableComponent } from "@/components/ComponentPicker";
-import { APP_MODE, type RegionId } from "@/types";
+import { APP_MODE, FORCE_CLOSE_REASONS, type RegionId } from "@/types";
 import { useEffect, useState } from "react";
 import { Link } from "@/lib/router";
 import { Button } from "@/components/ui/button";
@@ -255,6 +255,7 @@ export function IncidentActions({
   incidentId,
   severity,
   routingPath,
+  drill,
   pending,
   onDone,
   names,
@@ -269,9 +270,12 @@ export function IncidentActions({
   pinOnPhone?: boolean;
   /** A pending resolve hides "Request resolve"; the banner owns Confirm. */
   pending: { requested_by: string; note: string | null } | null;
+  /** A drill: force close skips the metrics warning, since drills are out of metrics already. */
+  drill?: boolean;
   onDone: () => void;
 }) {
-  const [mode, setMode] = useState<null | "update" | "resolve">(null);
+  const [mode, setMode] = useState<null | "update" | "resolve" | "force">(null);
+  const [reason, setReason] = useState("accidental");
   const [body, setBody] = useState("");
   const [status, setStatus] = useState<IncidentStatus>("monitoring");
   const [busy, setBusy] = useState(false);
@@ -319,6 +323,7 @@ export function IncidentActions({
     try {
       let warning: string | undefined;
       if (mode === "update") warning = await api.postUpdate(incidentId, body.trim(), status);
+      else if (mode === "force") await api.forceClose(incidentId, reason, body.trim() || undefined);
       else await api.requestResolve(incidentId, body.trim() || undefined);
       if (warning) setNotice(warning);
       close();
@@ -388,6 +393,10 @@ export function IncidentActions({
               Request resolve
             </Button>
           )}
+          {/* One person closes an accidental incident (#557). */}
+          <Button variant="ghost" size="sm" className={pinOnPhone ? "max-sm:hidden" : undefined} onClick={() => setMode("force")}>
+            Force close
+          </Button>
         </div>
       </div>
       {err && <p className="mt-2 text-sm text-muted-foreground">Error: {err}</p>}
@@ -424,6 +433,38 @@ export function IncidentActions({
             </Button>
             <Button size="sm" onClick={submit} disabled={busy || !body.trim()}>
               {busy ? "Posting…" : "Post update"}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog open={mode === "force"} onClose={close} title="Force close">
+        <ErrorLine msg={err} />
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">
+            Close this incident now, without a second person: for an accidental trigger, not a real incident.
+            {drill ? "" : " This incident will be left out of metrics and reports."} There's no post-mortem, and it
+            can't be undone: if it turns out to be real, declare a new incident. Only at the lowest severity.
+          </p>
+          <Select aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)}>
+            {FORCE_CLOSE_REASONS.map((r) => (
+              <option key={r.key} value={r.key}>
+                {r.label}
+              </option>
+            ))}
+          </Select>
+          <Textarea
+            placeholder={reason === "duplicate" ? "Which incident it duplicates, e.g. INC-12" : reason === "other" ? "Why (required)" : "Details (optional)"}
+            maxLength={500}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={close} disabled={busy}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={submit} disabled={busy || ((reason === "other" || reason === "duplicate") && !body.trim())}>
+              {busy ? "Closing…" : "Force close"}
             </Button>
           </div>
         </div>

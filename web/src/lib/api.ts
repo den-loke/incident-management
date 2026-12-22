@@ -159,6 +159,11 @@ export function requestResolve(incidentId: string, body?: string): Promise<void>
   });
 }
 
+/** Force close an accidental incident without a second person (#557). */
+export function forceClose(incidentId: string, reason: string, note?: string): Promise<void> {
+  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/force-close`, { reason, note });
+}
+
 export function confirmResolve(incidentId: string): Promise<void> {
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/resolve/confirm`, {});
 }

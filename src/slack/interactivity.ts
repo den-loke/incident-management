@@ -4,6 +4,7 @@
 // same way as Events API requests. We handle `block_actions` for role claims.
 // See ROADMAP.md and docs/ARCHITECTURE.md §4.
 
+import { FORCE_CLOSE_CONFIRM_ACTION, forceCloseIncident } from "../incidents/forceClose";
 import { DrillsOnlyError } from "../incidents/drillsOnly";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -297,6 +298,28 @@ async function applyBlockActions(
     const { acknowledgeEscalation } = await import("../incidents/escalate");
     const { buildRouterSlack } = await import("./eventRouter");
     await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, channelId, userId).catch(() => false);
+    return;
+  }
+
+  // Force close confirmed (#557): the prompt showed the warning; this click acts.
+  if (action.action_id === FORCE_CLOSE_CONFIRM_ACTION) {
+    let req: { incident?: string; reason?: string; note?: string } = {};
+    try {
+      req = JSON.parse(action.value ?? "{}");
+    } catch {
+      /* malformed: treated as no reason below */
+    }
+    await closePrompt(payload.response_url);
+    // The prompt belongs to this channel's incident; a stale one for another is ignored.
+    if (req.incident && req.incident !== row.incident_id) return;
+    const out = await forceCloseIncident(env, row.incident_id, { actor: `slack:${userId}`, source: "slack" }, req.reason, req.note);
+    if (out.result !== "closed") {
+      const { resolvedNotice } = await import("../incidents/openGuard");
+      const msg = out.result === "resolved" || out.result === "not_found"
+        ? resolvedNotice(row.incident_id)
+        : `Not force closed. ${out.message}`;
+      await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, msg)).catch(() => {});
+    }
     return;
   }
 

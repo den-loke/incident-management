@@ -23,6 +23,8 @@
 // entry points share one modal and one view_submission handler on
 // /slack/interactivity. See docs/ARCHITECTURE.md §4.
 
+import { FORCE_CLOSE_CONFIRM_ACTION, forceClosePrecheck, forceCloseQuestion } from "../incidents/forceClose";
+import { DISMISS_TRIGGER_ACTION } from "./confirmTriggers";
 import { isIncidentResolved, resolvedBeforeSavedNotice, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
@@ -90,6 +92,7 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident route <full|partner|minor>` — Full response, or Support-led (partner outage / minor; SEV3 only)",
   "• `/incident drill <title>` — start a drill: a practice incident that only involves the drill teams",
   "• `/incident drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
+  "• `/incident force-close <accidental|not-real|duplicate|other> [details]` — close an accidental incident without a second person (lowest severity only; left out of metrics)",
   "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
 
@@ -103,11 +106,71 @@ const DRILL_USAGE = [
   "• `/drill resolve [note]` — request resolution (a different person confirms)",
   "• `/drill escalate <@user> [<@user>…] [message]` — pull people into this drill",
   "• `/drill route <full|partner|minor>` — Full response, or Support-led (SEV3 only)",
+  "• `/drill force-close <accidental|not-real|duplicate|other> [details]` — close this drill without a second person (lowest severity only)",
   "• `/drill request <idea>` — suggest a feature or improvement (works in any channel)",
 ].join("\n");
 
 /** `/drill` subcommands that act on the drill whose channel they're typed in. */
-const DRILL_CHANNEL_SUBS = new Set(["update", "status", "resolve", "escalate", "route"]);
+const DRILL_CHANNEL_SUBS = new Set(["update", "status", "resolve", "escalate", "route", "force-close"]);
+
+/** The subcommand words for force close (#557). */
+const FORCE_CLOSE_SUBS = new Set(["force-close", "forceclose", "force_close"]);
+
+const FORCE_CLOSE_USAGE =
+  "Usage: `/incident force-close <accidental|not-real|duplicate|other> [details]`. It closes this incident without a second person, " +
+  "for an accidental trigger. Duplicate needs the INC-n it repeats; Other needs a reason. Only at the lowest severity. " +
+  "It's left out of metrics, has no post-mortem, and can't be undone.";
+
+/**
+ * `/incident force-close <reason> [details]` (#557). Checks everything first,
+ * then asks the person to confirm with a button (the warning sits above it);
+ * nothing changes until they click.
+ */
+async function handleForceClose(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
+  const here = await incidentForChannel(env, payload.channel_id);
+  if (!here) return ephemeral(NOT_INCIDENT_CHANNEL);
+  const words = arg.split(/\s+/).filter(Boolean);
+  if (!words.length) return ephemeral(FORCE_CLOSE_USAGE);
+  // "not real" may come as two words.
+  let reason = words[0];
+  let rest = words.slice(1);
+  if (reason.toLowerCase() === "not" && rest[0]?.toLowerCase() === "real") {
+    reason = "not_real";
+    rest = rest.slice(1);
+  }
+  const note = visibleText(unescapeSlackText(rest.join(" ")));
+  const pre = await forceClosePrecheck(env, here, reason, note);
+  if (!pre.ok) {
+    const o = pre.outcome;
+    if (o.result === "resolved") return ephemeral(resolvedNotice(here));
+    if (o.result === "not_found") return ephemeral(NOT_INCIDENT_CHANNEL);
+    return ephemeral(o.result === "invalid" ? `${o.message}\n${FORCE_CLOSE_USAGE}` : o.message);
+  }
+  const question = forceCloseQuestion(here, pre.reason, pre.note, pre.drill);
+  return new Response(
+    JSON.stringify({
+      response_type: "ephemeral",
+      text: `Force close ${here}?`,
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text: question } },
+        {
+          type: "actions",
+          elements: [
+            {
+              type: "button",
+              style: "danger",
+              action_id: FORCE_CLOSE_CONFIRM_ACTION,
+              text: { type: "plain_text", text: "Force close" },
+              value: JSON.stringify({ incident: here, reason: pre.reason, note: pre.note }).slice(0, 1900),
+            },
+            { type: "button", action_id: DISMISS_TRIGGER_ACTION, text: { type: "plain_text", text: "Cancel" }, value: "dismiss" },
+          ],
+        },
+      ],
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}
 
 /** Look up the incident that owns a Slack channel (null if the channel is unmapped). */
 async function incidentForChannel(
@@ -195,6 +258,10 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
       return handleDrill(payload, visibleText(arg), env, ctx);
     case "route":
       return handleRoute(payload, arg, env);
+    case "force-close":
+    case "forceclose":
+    case "force_close":
+      return handleForceClose(payload, arg, env);
     case "request":
     case "suggest":
       // Zero-width characters alone are not an idea (#537).
@@ -215,7 +282,7 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
 async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
   const trimmed = payload.text.trim();
   const [subRaw, ...rest] = trimmed.split(/\s+/);
-  const sub = (subRaw ?? "").toLowerCase();
+  let sub = (subRaw ?? "").toLowerCase();
   const arg = rest.join(" ").trim();
   if (sub === "" || sub === "help") {
     return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${DRILL_USAGE}` : DRILL_USAGE);
@@ -225,6 +292,7 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
   if (sub === "request" || sub === "suggest") {
     return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
   }
+  if (FORCE_CLOSE_SUBS.has(sub)) sub = "force-close";
   if (DRILL_CHANNEL_SUBS.has(sub)) {
     // Only on a drill: `/drill resolve` must never touch a real incident.
     const here = await incidentForChannel(env, payload.channel_id);
@@ -244,6 +312,8 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
         return handleResolve(payload, arg, env, ctx);
       case "escalate":
         return handleEscalate(payload, arg, env, ctx);
+      case "force-close":
+        return handleForceClose(payload, arg, env);
       default:
         return handleRoute(payload, arg, env);
     }

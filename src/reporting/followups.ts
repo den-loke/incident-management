@@ -74,7 +74,7 @@ export async function listFollowUps(db: Db, onlyOpen = true): Promise<FollowUp[]
        FROM postmortem_action_items ai
        JOIN postmortems pm ON pm.id = ai.postmortem_id
        JOIN incidents i    ON i.id = pm.incident_id
-      WHERE i.is_drill = 0${onlyOpen ? " AND ai.done = 0" : ""}
+      WHERE i.is_drill = 0 AND i.force_closed_at IS NULL${onlyOpen ? " AND ai.done = 0" : ""}
       ORDER BY ai.done ASC, i.created_at DESC, ai.created_at ASC`,
   );
   return rows.map((r) => ({
@@ -124,7 +124,8 @@ export async function listIncidentHistory(
   db: Db,
   opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number; include_drills?: boolean } = {},
 ): Promise<HistoryIncident[]> {
-  const where: string[] = opts.include_drills ? [] : ["i.is_drill = 0"];
+  // Drills and force-closed incidents (#557) are left out of history, as of every metric.
+  const where: string[] = opts.include_drills ? [] : ["i.is_drill = 0", "i.force_closed_at IS NULL"];
   const params: unknown[] = [];
   if (opts.severity) {
     where.push("i.severity = ?");
