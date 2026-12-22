@@ -1,0 +1,142 @@
+// Two commands in one @mention (#543). A mention does one thing: the classifier
+// returns a single action. The rest used to be dropped without a word, so a team
+// could believe "set severity to sev1 and post an update: …" had raised the
+// severity. This reads the explicit commands from the text as typed, so the bot
+// can say which ones it did not do. It never carries anything out.
+//
+// Deliberately narrow: only a complete, imperative command at the start of a
+// clause counts ("…, and set severity to sev1"), not talk about one ("we set
+// severity to sev1", "if it gets worse, page @A").
+
+import { parseSeverity, severityCode } from "../status/severityScheme";
+
+type CommandKind = "update" | "status" | "severity" | "escalate" | "resolve" | "route";
+
+interface TypedCommand {
+  kind: CommandKind;
+  /** What to tell the asker was not done. */
+  undone: string;
+  /** How to send it on its own. */
+  send: string;
+  /** For update: the text after the colon, as typed. */
+  body?: string;
+  /** Where the command starts and ends in the text. */
+  start: number;
+  end: number;
+}
+
+const IT = String.raw`(?:(?:it|this|the\s+incident)\s+)?`;
+const CHANGE = "(?:set|change|move|switch|update|raise|lower|bump|drop|upgrade|downgrade|make)";
+const LEVEL = String.raw`(sev(?:erity)?[\s-]?\d|p\d)\b`;
+const STATUS = String.raw`(investigating|identified|monitoring)\b`;
+
+/** The start of a clause: the start of the text, or after punctuation or a joining word. */
+const CLAUSE = String.raw`(?:^|[,;:.!?]\s+|\n\s*|&\s*|\b(?:and|then|also|plus)\s+)(?:(?:and|then|also|plus|please|pls|can\s+you|could\s+you)[\s,]+)*`;
+
+const COMMANDS: [CommandKind, string][] = [
+  ["severity", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?(?:severity|sev)\s*(?:to|as|:|=)?\s*${LEVEL}`],
+  ["severity", String.raw`${CHANGE}\s+(?:it|this|the\s+incident)\s+(?:to\s+|a\s+)?${LEVEL}`],
+  ["severity", String.raw`(?:this|it)(?:\s+is|['’]s)\s+(?:an?\s+)?${LEVEL}`],
+  ["status", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?status\s*(?:to|as|:|=)?\s*${STATUS}`],
+  ["status", String.raw`(?:mark|set|move)\s+${IT}(?:as|to)\s+${STATUS}`],
+  ["resolve", String.raw`(?:resolve\s+(?:it|this|the\s+incident)|request\s+(?:a\s+)?resolve|(?:mark|set)\s+${IT}(?:as|to)\s+(?:resolved|closed)|${CHANGE}\s+(?:the\s+)?status\s+(?:to\s+)?(?:resolved|closed))\b`],
+  ["route", String.raw`(?:make|set|switch|change)\s+(?:it|this|the\s+incident|the\s+route)\s+(?:to\s+)?(?:support[\s-]only|full\s+response)\b`],
+  ["escalate", String.raw`(?:escalate\s+(?:this\s+|it\s+)?to|page|pull\s+in)\s+<(?:@|!subteam\^)`],
+  ["update", String.raw`(?:(?:post|send|add|give)\s+(?:an?\s+|the\s+)?(?:(?:status|incident)\s+)?update\b|(?:incident\s+)?update(?=\s*:))(?:\s*:\s*([\s\S]*\S))?`],
+];
+
+/** A clause about later, or about what someone else will do, is not a command to the bot. */
+const LATER = /\b(?:if|when|once|unless|after|will|should|going\s+to)\b|['’]ll\b/i;
+
+/**
+ * Longer than this is pasted output, not two commands. The patterns take
+ * quadratic time on long runs of whitespace or joining words, and a Slack
+ * message can be 40,000 characters.
+ */
+const MAX_LENGTH = 3000;
+
+/** The explicit commands in a message, with the bot mention already stripped, in the order typed. */
+function typedCommands(text: string): TypedCommand[] {
+  const found: TypedCommand[] = [];
+  if (text.length > MAX_LENGTH) return found;
+  for (const [kind, pattern] of COMMANDS) {
+    for (const m of text.matchAll(new RegExp(`(${CLAUSE})${pattern}`, "gi"))) {
+      const sentence = text.slice(0, m.index).split(/[.!?;\n]\s*/).pop() ?? "";
+      if (LATER.test(sentence)) continue;
+      // "this is sev1" is a command at the start of a message, and only talk later on.
+      if (m.index > 0 && /^(?:this|it)\b/i.test(m[0].slice(m[1].length))) continue;
+      const value = m[2];
+      const at = { kind, start: m.index + m[1].length, end: m.index + m[0].length };
+      switch (kind) {
+        case "severity": {
+          const sev = parseSeverity(value.toLowerCase().replace(/^sev(?:erity)?[\s-]?/, "sev"));
+          if (!sev) break;
+          const code = severityCode(sev);
+          found.push({ ...at, undone: `the severity was not set to ${code}`, send: `set severity to ${code}` });
+          break;
+        }
+        case "status":
+          found.push({ ...at, undone: `the status was not set to ${value.toLowerCase()}`, send: `set status to ${value.toLowerCase()}` });
+          break;
+        case "escalate":
+          // Never name them: a mention in the reply would notify them.
+          found.push({ ...at, undone: "nobody was paged", send: "escalate to @name" });
+          break;
+        case "resolve":
+          found.push({ ...at, undone: "resolve was not requested", send: "resolve" });
+          break;
+        case "route":
+          found.push({ ...at, undone: "the response type was not changed", send: /support/i.test(m[0].slice(m[1].length)) ? "support only" : "needs engineering" });
+          break;
+        case "update":
+          found.push({ ...at, undone: "the update was not posted", send: "update: your text", body: value });
+          break;
+      }
+    }
+  }
+  return found.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * The note for a status change sent with an update ("set status to identified
+ * and update: found it"): the change posts its note as the update, so the
+ * update's own text is the note. A note of its own is kept as it is.
+ */
+export function statusNote(text: string, note: string | undefined): string | undefined {
+  const bare = !note?.trim() || /^(?:(?:and|then|also|plus|please)\s+)*(?:(?:post|send|add|give)\s+)?(?:an?\s+|the\s+)?(?:(?:status|incident)\s+)?update\s*:/i.test(note.trim());
+  const body = bare ? typedCommands(text).find((c) => c.kind === "update" && c.body)?.body : undefined;
+  return body ?? note;
+}
+
+/** Did the posted note carry this update? Compared loosely: a model may trim it or change its punctuation. */
+function carries(note: string, body: string): boolean {
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const [n, b] = [plain(note), plain(body)];
+  return n !== "" && (n.includes(b) || b.includes(n));
+}
+
+/** Is this text nothing but a command to the bot ("and set status to identified")? Then it is no message to a person. */
+export function isOnlyCommand(text: string): boolean {
+  const t = text.trim().replace(/[\s.!]+$/, "");
+  return typedCommands(t).some((c) => c.kind !== "update" && c.end === t.length && /^(?:(?:and|then|also|plus|please|pls)[\s,]*)*$/i.test(t.slice(0, c.start)));
+}
+
+/**
+ * What to tell the asker when their message held more commands than the one that
+ * was handled, or undefined when nothing was left out. `handled` is the action
+ * the bot dealt with (done, or refused with its own reply); `postedNote` is the
+ * note a status change posted.
+ */
+export function leftOutNotice(text: string, handled: string, postedNote = ""): string | undefined {
+  const left = typedCommands(text).filter(
+    (c, i, all) =>
+      c.kind !== handled &&
+      // A status change posts its note as an update, so that one is done too.
+      !(c.kind === "update" && handled === "status" && (!c.body || carries(postedNote, c.body))) &&
+      all.findIndex((o) => o.kind === c.kind) === i,
+  );
+  if (left.length === 0) return undefined;
+  const undone = left.map((c) => c.undone);
+  const list = undone.length === 1 ? undone[0] : `${undone.slice(0, -1).join(", ")} and ${undone[undone.length - 1]}`;
+  return `I do one thing per message, so ${list}. Send ${left.length === 1 ? "that" : "each"} separately: ${left.map((c) => `\`${c.send}\``).join(", ")}.`;
+}

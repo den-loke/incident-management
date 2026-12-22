@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, mentionEscalateTargets, OpenAiIntentClassifier, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { isOnlyCommand, leftOutNotice, statusNote } from "../src/incidents/otherCommands";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
@@ -101,6 +102,49 @@ describe("intent — ruleClassify", () => {
     expect(explicitUpdateBody("<@U_BOT> update please")).toBeUndefined();
     expect(explicitUpdateBody("<@U_BOT> update:")).toBeUndefined();
     expect(explicitUpdateBody("<@U_BOT> set status to identified: update: x")).toBeUndefined();
+  });
+  it.each([
+    ["set severity to sev1 and post an update: db failover started", "update", ["severity was not set to SEV1", "`set severity to SEV1`"]],
+    ["change severity to sev3 and update: only one store affected", "update", ["severity was not set to SEV3"]],
+    ["change severity to sev3 and update: only one store affected", "severity", ["the update was not posted"]],
+    ["set status to identified and escalate to <@UA>", "escalate", ["status was not set to identified"]],
+    ["update: failover started, and set severity to sev1", "update", ["severity was not set to SEV1"]],
+    ["this is sev1 and page <@UA>", "escalate", ["severity was not set to SEV1"]],
+    ["mark this as monitoring, then page <@UA>", "status", ["nobody was paged"]],
+    ["resolve this and page <@UA>\nset severity to sev2", "resolve", ["nobody was paged and the severity was not set to SEV2", "each separately"]],
+  ])("left out: %s, %s done (#543)", (text, handled, says) => {
+    for (const s of says) expect(leftOutNotice(text, handled)).toContain(s);
+    // A mention in the notice would notify them.
+    expect(leftOutNotice(text, handled)).not.toContain("<@");
+  });
+  it.each([
+    ["set severity to sev1", "severity"],
+    ["update: we set severity to sev1 and paged <@UA>", "update"],
+    ["update: if it gets worse, set severity to sev1", "update"],
+    ["update: Sam will restart it and set status to monitoring", "update"],
+    ["update: status page is down, severity unclear", "update"],
+    ["update: vendor says it's bad, this is sev1 for them", "update"],
+    [`set severity to sev1 and page <@UA> ${"\n ".repeat(20000)}`, "severity"], // pasted output is not scanned
+    ["escalate to <@UA>, please resolve the dns issue", "escalate"],
+    ["set status to monitoring until 24h: fix deployed", "status"],
+    ["page <@UA> and <@UB>", "escalate"],
+    ["set severity to sev1, no wait, set severity to sev2", "severity"],
+  ])("nothing left out: %s (#543)", (text, handled) => {
+    expect(leftOutNotice(text, handled)).toBeUndefined();
+  });
+  it("a status change carries the update sent with it, unless it was refused or has its own note (#543)", () => {
+    const text = "set status to identified and update: found it";
+    expect(statusNote(text, undefined)).toBe("found it");
+    expect(statusNote(text, "and update: found it")).toBe("found it");
+    expect(statusNote("set status to identified: vendor confirmed", "vendor confirmed")).toBe("vendor confirmed");
+    expect(leftOutNotice(text, "status", "Found it.")).toBeUndefined();
+    expect(leftOutNotice(text, "status", "")).toContain("the update was not posted");
+  });
+  it("a command to the bot is not a message to the person paged (#543)", () => {
+    expect(isOnlyCommand("and set status to identified.")).toBe(true);
+    expect(isOnlyCommand("db is down, set status to identified")).toBe(false);
+    expect(mentionEscalateTargets("page <@UA> and set severity to sev1")?.note).toBe("");
+    expect(mentionEscalateTargets("escalate to <@UA>: db is down")?.note).toBe("db is down");
   });
   it("gibberish → unknown", () => {
     expect(ruleClassify("<@U_BOT> asdfghjkl").action).toBe("unknown");
@@ -312,6 +356,43 @@ describe("conversational control — router dispatch", () => {
     expect(slack.posted.some((p) => p.channel === "U_ALICE")).toBe(true);
     expect(slack.posted.some((p) => p.channel === "U_BOB")).toBe(false);
     expect(slack.ephemeral.some((e) => e.text.includes("Not paged: <@U_BOB>"))).toBe(true);
+  });
+
+  it("@bot with two commands does one and says what it left out (#543)", async () => {
+    // As the model classifies them: one action, the other command dropped.
+    const cases = [
+      ["set severity to sev1 and post an update: db failover started", { action: "update", text: "db failover started" }, "the severity was not set to SEV1"],
+      ["set status to identified and escalate to <@U_ALICE>", null, "the status was not set to identified"],
+    ] as const;
+    for (const [i, [text, intent, left]] of cases.entries()) {
+      const { incidentId, channelId } = await declareInChannel(`CV two commands ${i}`);
+      if (intent) __setIntentClassifier(() => ({ classify: async () => ({ ...intent }) }));
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(channelId, `<@U_BOT> ${text}`), env as any);
+      __setIntentClassifier(() => new FakeIntentClassifier());
+      expect(res.action).toBe("mention-actioned");
+      const notices = slack.posted.filter((p) => p.channel === channelId && p.text.includes("one thing per message"));
+      expect(notices).toHaveLength(1);
+      expect(notices[0].text).toContain(left);
+      const dm = slack.posted.filter((p) => p.channel === "U_ALICE");
+      expect(dm).toHaveLength(intent ? 0 : 1);
+      // The person paged is not sent the other command as if it were the reason.
+      for (const p of dm) expect(p.text).not.toContain("set status");
+      const inc = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+      expect(inc?.status).toBe("investigating");
+    }
+  });
+
+  it("@bot with a status and an update does both, and says nothing extra (#543)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV status and update");
+    slack.posted.length = 0;
+    await routeSlackEvent(mention(channelId, "<@U_BOT> set status to identified and update: bad deploy found"), env as any);
+    expect(slack.posted.some((p) => p.text.includes("one thing per message"))).toBe(false);
+    const row = await new D1Db(env.DB).get<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'identified'",
+      [incidentId],
+    );
+    expect(row?.body).toBe("bad deploy found");
   });
 
   it("@bot escalate says so when the DM could not be delivered (#279)", async () => {
