@@ -112,7 +112,7 @@
         // Drills only for now (#547, #100): production is temporary on this
         // account, and nothing real is processed until this is removed.
         "DRILLS_ONLY": "true",
-        "SEVERITY_SCHEME": "sev",
+        "SEVERITY_SCHEME": "p0",
         "OPENAI_MODEL_FAST": "gpt-6-luna",
         "OPENAI_MODEL_SMART": "gpt-6.2-sol",
         "ONCALL_TZ": "Australia/Melbourne",
