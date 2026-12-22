@@ -540,7 +540,7 @@ async function handleEscalate(
   // ids are alphanumeric, a strict subset.)
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
-  const { parseEscalateTargets, escalateRefusal, escalateToUser, ESCALATE_MAX_TARGETS } = await import("../incidents/escalate");
+  const { parseEscalateTargets, checkEscalateTargets, escalateToUser } = await import("../incidents/escalate");
   const parsed = parseEscalateTargets(arg);
   if (!parsed) {
     return ephemeral("Usage: `/incident escalate <@user> [message]` — mention who to page.");
@@ -554,15 +554,7 @@ async function handleEscalate(
   // Everyone mentioned up front is paged (#335), not only the first; yourself
   // and the incident app are refused with a reason instead of "paged".
   const slack = buildSlack(env);
-  const lines: string[] = [];
-  const targets: string[] = [];
-  // Checked in parallel: Slack needs the reply within 3 seconds.
-  const checked = parsed.targets.slice(0, ESCALATE_MAX_TARGETS);
-  const refusals = await Promise.all(checked.map((t) => escalateRefusal(slack, payload.user_id, t)));
-  checked.forEach((t, i) => (refusals[i] ? lines.push(refusals[i]!) : targets.push(t)));
-  for (const t of parsed.targets.slice(ESCALATE_MAX_TARGETS)) {
-    lines.push(`Not paged <@${t}>: at most ${ESCALATE_MAX_TARGETS} people per escalate.`);
-  }
+  const { page: targets, refused: lines } = await checkEscalateTargets(slack, payload.user_id, parsed.targets);
   if (targets.length === 0) return ephemeral(lines.join("\n"));
 
   ctx.waitUntil(
