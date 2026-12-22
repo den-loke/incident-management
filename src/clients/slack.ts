@@ -6,6 +6,10 @@ export interface SlackMessage {
   user: string;
   text: string;
   ts: string;
+  /** Posted by a bot or app (ours or another), not a person. Set by history(). */
+  bot?: boolean;
+  /** Slack's message subtype, e.g. "channel_join" or "bot_message", when it has one. */
+  subtype?: string;
 }
 
 export interface SlackClient {
@@ -138,13 +142,19 @@ export class WebApiSlackClient implements SlackClient {
 
   async history(channel: string, limit = 50): Promise<SlackMessage[]> {
     const data = await this.call<{
-      messages: { user?: string; text?: string; ts: string }[];
+      messages: { user?: string; text?: string; ts: string; bot_id?: string; app_id?: string; subtype?: string }[];
     }>("conversations.history", { channel, limit });
     // Slack returns newest-first; reverse to chronological.
     return data.messages
       .slice()
       .reverse()
-      .map((m) => ({ user: m.user ?? "unknown", text: m.text ?? "", ts: m.ts }));
+      .map((m) => ({
+        user: m.user ?? "unknown",
+        text: m.text ?? "",
+        ts: m.ts,
+        ...(m.bot_id || m.app_id || m.subtype === "bot_message" ? { bot: true } : {}),
+        ...(m.subtype ? { subtype: m.subtype } : {}),
+      }));
   }
 
   async addReaction(channel: string, ts: string, emoji: string): Promise<void> {
