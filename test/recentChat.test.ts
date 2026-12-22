@@ -82,6 +82,36 @@ describe("recent channel chat for the answerer (#554)", () => {
     expect(toSlackMessage({ user: "U0PERSON", ts: "6", text: "j", subtype: "channel_join" }).subtype).toBe("channel_join");
   });
 
+  it("includes replies in recent threads and in the question's thread, labelled, without duplicates (#561)", async () => {
+    const { incidentId, channelId } = await declare("recent chat threads");
+    // Someone asked the bot earlier; the answer and a person's reply went in that thread.
+    slack.seedMessage(channelId, ASKER, "<@UBOT> whats the latest?");
+    const firstQ = slack.channels.get(channelId)!.at(-1)!.ts;
+    await slack.postMessage(channelId, "Status is investigating.", firstQ);
+    slack.seedReply(channelId, firstQ, PERSON, "the restart didnt fix it, checkout still failing");
+    // The same reply also arrived as an event and was stored: it must appear once.
+    await env.DB.prepare("INSERT INTO incident_messages (id, incident_id, kind, slack_user_id, text, ts) VALUES (?, ?, 'human', ?, ?, ?)")
+      .bind(`im_${incidentId}_dup`, incidentId, PERSON, "the restart didnt fix it, checkout still failing", new Date().toISOString()).run();
+    // The new question is top-level; its stored copy must not count as chat either.
+    slack.seedMessage(channelId, ASKER, "<@UBOT> whats the latest now?");
+    const q = slack.channels.get(channelId)!.at(-1)!.ts;
+    await env.DB.prepare("INSERT INTO incident_messages (id, incident_id, kind, slack_user_id, text, ts) VALUES (?, ?, 'human', ?, ?, ?)")
+      .bind(`im_${incidentId}_q`, incidentId, ASKER, "<@UBOT> whats the latest now?", new Date().toISOString()).run();
+
+    const chat = await loadRecentChat(E, incidentId, { channelId, excludeTs: q, excludeText: "<@UBOT> whats the latest now?" });
+    const reply = chat.lines.filter((l) => l.text === "the restart didnt fix it, checkout still failing");
+    expect(reply).toHaveLength(1);
+    expect(reply[0].inThread).toBe(true);
+    expect(chat.lines.some((l) => l.text.includes("whats the latest now"))).toBe(false);
+    expect(chat.lines.some((l) => l.text === "Status is investigating.")).toBe(false); // the bot's answer
+
+    // Asked inside a thread that isn't among the recent ones: that thread is read too.
+    const old = slack.seedReply(channelId, "1600000000.000001", PERSON, "rolled back in the old thread");
+    expect(old).toBeTruthy();
+    const inThread = await loadRecentChat(E, incidentId, { channelId, threadTs: "1600000000.000001" });
+    expect(inThread.lines.find((l) => l.text === "rolled back in the old thread")?.inThread).toBe(true);
+  });
+
   it("finds the channel itself, keeps the last 30, caps each message, and defuses broadcasts", async () => {
     const { incidentId, channelId } = await declare("recent chat caps");
     for (let i = 1; i <= CHAT_LIMIT + 5; i++) slack.seedMessage(channelId, PERSON, `note ${i}`);
