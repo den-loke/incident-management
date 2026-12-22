@@ -12,6 +12,7 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
+import { DRILLS_ONLY_NOTICE, isDrillsOnly } from "../incidents/drillsOnly";
 import { selectableSeverities } from "../status/severityScheme";
 import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
 import { activeRegions, parseRegions, readRegions, regionsMrkdwn } from "../incidents/regions";
@@ -116,6 +117,7 @@ export function homeBlocks(
   isStakeholder: boolean,
   appBaseUrl?: string,
   notice?: string,
+  drillsOnly = false,
 ): unknown[] {
   const blocks: unknown[] = [
     {
@@ -129,46 +131,67 @@ export function homeBlocks(
       elements: [{ type: "mrkdwn", text: notice }],
     });
   }
-  blocks.push(
-    {
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: isStakeholder
-          ? "You're a *stakeholder*. You'll be added to every new incident channel."
-          : "You're *not* a stakeholder. Opt in to be added to every new incident channel.",
-      },
-    },
-    {
-      type: "actions",
-      elements: [
-        {
-          type: "button",
-          text: { type: "plain_text", text: "Declare incident", emoji: true },
-          style: "danger",
-          action_id: DECLARE_ACTION,
-        },
-        {
-          type: "button",
-          text: {
-            type: "plain_text",
-            text: isStakeholder
-              ? "Stop being a stakeholder"
-              : "Include me in future incidents",
-            emoji: true,
+  if (drillsOnly) {
+    // Drills-only mode (#547): say so up front, offer a drill instead of a
+    // declare, and leave out the stakeholder button (it edits a real Slack group).
+    blocks.push(
+      { type: "section", text: { type: "mrkdwn", text: DRILLS_ONLY_NOTICE } },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Start a drill", emoji: true },
+            style: "primary",
+            action_id: DECLARE_ACTION,
           },
-          style: isStakeholder ? undefined : "primary",
-          action_id: STAKEHOLDER_TOGGLE_ACTION,
-          value: isStakeholder ? "off" : "on",
+        ],
+      },
+      { type: "divider" },
+      { type: "header", text: { type: "plain_text", text: "Recent drills", emoji: true } },
+    );
+  } else {
+    blocks.push(
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: isStakeholder
+            ? "You're a *stakeholder*. You'll be added to every new incident channel."
+            : "You're *not* a stakeholder. Opt in to be added to every new incident channel.",
         },
-      ],
-    },
-    { type: "divider" },
-    {
-      type: "header",
-      text: { type: "plain_text", text: "Recent incidents", emoji: true },
-    },
-  );
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "Declare incident", emoji: true },
+            style: "danger",
+            action_id: DECLARE_ACTION,
+          },
+          {
+            type: "button",
+            text: {
+              type: "plain_text",
+              text: isStakeholder
+                ? "Stop being a stakeholder"
+                : "Include me in future incidents",
+              emoji: true,
+            },
+            style: isStakeholder ? undefined : "primary",
+            action_id: STAKEHOLDER_TOGGLE_ACTION,
+            value: isStakeholder ? "off" : "on",
+          },
+        ],
+      },
+      { type: "divider" },
+      {
+        type: "header",
+        text: { type: "plain_text", text: "Recent incidents", emoji: true },
+      },
+    );
+  }
 
   if (incidents.length === 0) {
     blocks.push({
@@ -243,7 +266,7 @@ export async function publishHomeView(env: Env, userId: string, notice?: string)
     recentIncidents(db),
     isStakeholderNow(env, userId),
   ]);
-  const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice);
+  const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice, isDrillsOnly(env));
   await buildSlack(env).viewsPublish(userId, blocks);
 }
 
@@ -259,6 +282,12 @@ export async function toggleStakeholder(
   userId: string,
   turnOn: boolean,
 ): Promise<void> {
+  // Drills-only mode (#547): the button is hidden, and a stale click changes
+  // nothing, so no real Slack group is ever written.
+  if (isDrillsOnly(env)) {
+    await publishHomeView(env, userId).catch(() => {});
+    return;
+  }
   const { setStakeholderMembership, stakeholdersUsergroupId } = await import("../teams/service");
   let notice: string | undefined;
   let handledByGroup = false;
@@ -314,14 +343,16 @@ export async function inviteStakeholdersToChannel(
 }
 
 /** Build the "Declare incident" modal view (name input + severity select). */
-export function declareModalView(): unknown {
+export function declareModalView(drillsOnly = false): unknown {
   return {
     type: "modal",
     callback_id: DECLARE_MODAL_CALLBACK,
-    title: { type: "plain_text", text: "Declare incident" },
-    submit: { type: "plain_text", text: "Declare" },
+    // Drills-only mode (#547): the same form starts a drill.
+    title: { type: "plain_text", text: drillsOnly ? "Start a drill" : "Declare incident" },
+    submit: { type: "plain_text", text: drillsOnly ? "Start drill" : "Declare" },
     close: { type: "plain_text", text: "Cancel" },
     blocks: [
+      ...(drillsOnly ? [{ type: "context", elements: [{ type: "mrkdwn", text: DRILLS_ONLY_NOTICE }] }] : []),
       {
         type: "input",
         block_id: DECLARE_NAME_BLOCK,
@@ -402,7 +433,7 @@ export async function openDeclareModal(
   env: Env,
   triggerId: string,
 ): Promise<void> {
-  await buildSlack(env).viewsOpen(triggerId, declareModalView());
+  await buildSlack(env).viewsOpen(triggerId, declareModalView(isDrillsOnly(env)));
 }
 
 // Shape of the parts of a view_submission payload we read.
@@ -452,6 +483,8 @@ export async function submitDeclareModal(
       declaredBy: payload.user?.id,
       regions,
       dedupe: true,
+      // Drills-only mode (#547): the modal starts a drill.
+      ...(isDrillsOnly(env) ? { drill: true } : {}),
     });
     // A repeat of a just-declared title joins the declarer to that incident
     // instead of opening a second one (#147); nothing new to audit.

@@ -23,7 +23,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { DeclareIncidentButton } from "@/components/IncidentActions";
 import { Link, useRoute } from "@/lib/router";
 import { cn } from "@/lib/utils";
-import type { Viewer } from "@/types";
+import { APP_MODE, type Viewer } from "@/types";
 
 export interface NavItem {
   path: string;
@@ -128,6 +128,12 @@ export function AppShell({
             <DeclareIncidentButton onDone={onDeclare} />
           </div>
         </header>
+        {APP_MODE.drillsOnly && (
+          // Drills-only mode (#547): say so on every page.
+          <p role="status" className="-mt-6 mb-6 rounded-lg bg-muted/60 px-3 py-2 text-sm">
+            <span className="font-medium">Drill mode:</span> nothing here is real. This workspace runs drills only.
+          </p>
+        )}
         <main className="pb-20">{children}</main>
       </div>
     </div>

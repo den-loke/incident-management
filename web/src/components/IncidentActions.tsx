@@ -2,7 +2,7 @@ import { Siren } from "lucide-react";
 import { Field } from "@/components/ui/page";
 import { RegionPicker } from "@/components/Regions";
 import { ComponentPicker, type PickableComponent } from "@/components/ComponentPicker";
-import type { RegionId } from "@/types";
+import { APP_MODE, type RegionId } from "@/types";
 import { useEffect, useState } from "react";
 import { Link } from "@/lib/router";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,8 @@ export function DeclareIncidentDialog({
   const [regions, setRegions] = useState<RegionId[]>([]);
   const [components, setComponents] = useState<string[]>([]);
   const [allComponents, setAllComponents] = useState<PickableComponent[]>([]);
-  const [drill, setDrill] = useState(false);
+  // Drills-only mode (#547): every declare is a drill, and the box can't be unticked.
+  const [drill, setDrill] = useState(APP_MODE.drillsOnly);
   const [page, setPage] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -79,7 +80,7 @@ export function DeclareIncidentDialog({
     setRoutingPath("internal");
     setRegions([]);
     setComponents([]);
-    setDrill(false);
+    setDrill(APP_MODE.drillsOnly);
     setPage(false);
     setErr(null);
   }
@@ -105,11 +106,12 @@ export function DeclareIncidentDialog({
       <div className="space-y-3">
         <div className="rounded-lg bg-muted/60 p-3 text-sm">
           <label className="flex items-start gap-2">
-            <input type="checkbox" className="mt-0.5" checked={drill} disabled={busy} onChange={(e) => setDrill(e.target.checked)} />
+            <input type="checkbox" className="mt-0.5" checked={drill} disabled={busy || APP_MODE.drillsOnly} onChange={(e) => setDrill(e.target.checked)} />
             <span>
               <span className="font-medium">This is a drill</span>
               <span className="block text-xs text-muted-foreground">
                 Practice only. It involves the drill teams, never the real ones, and nothing goes to Statuspage or Jira.
+                {APP_MODE.drillsOnly && " This workspace runs drills only, so every incident here is a drill."}
               </span>
             </span>
           </label>
@@ -192,10 +194,10 @@ export function DeclareIncidentButton({ onDone }: { onDone: () => void }) {
   return (
     <>
       {/* Short label under sm so the phone top bar fits (#199). */}
-      <Button onClick={() => setOpen(true)} aria-label="Declare incident">
+      <Button onClick={() => setOpen(true)} aria-label={APP_MODE.drillsOnly ? "Start a drill" : "Declare incident"}>
         <Siren className="h-4 w-4" aria-hidden />
-        <span className="sm:hidden">Declare</span>
-        <span className="hidden sm:inline">Declare incident</span>
+        <span className="sm:hidden">{APP_MODE.drillsOnly ? "Drill" : "Declare"}</span>
+        <span className="hidden sm:inline">{APP_MODE.drillsOnly ? "Start a drill" : "Declare incident"}</span>
       </Button>
       <DeclareIncidentDialog open={open} onClose={() => setOpen(false)} onDone={onDone} />
     </>

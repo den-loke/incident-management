@@ -16,6 +16,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { toDrillsOnlyManifest } from "./manifestDrillsOnly.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const TEMPLATE = path.join(ROOT, "slack", "manifest.template.json");
@@ -72,8 +73,12 @@ export function baseUrlForEnv(envName: string): string {
   return url;
 }
 
-/** Fill the template's placeholders. Throws on a bad URL or a leftover placeholder. */
-export function renderManifest(template: string, opts: { baseUrl: string; appName: string }): string {
+/**
+ * Fill the template's placeholders. Throws on a bad URL or a leftover placeholder.
+ * `drillsOnly` (#547) registers `/drill` in place of `/incident` and drops the
+ * user-group scopes, for an install running with DRILLS_ONLY=true.
+ */
+export function renderManifest(template: string, opts: { baseUrl: string; appName: string; drillsOnly?: boolean }): string {
   let base: URL;
   try {
     base = new URL(opts.baseUrl);
@@ -92,7 +97,9 @@ export function renderManifest(template: string, opts: { baseUrl: string; appNam
   const filled = template.replaceAll("{{BASE_URL}}", json(baseUrl)).replaceAll("{{APP_NAME}}", json(appName));
   const left = filled.match(/\{\{[A-Z_]+\}\}/);
   if (left) throw new Error(`unfilled placeholder ${left[0]} in the template`);
-  return JSON.stringify(JSON.parse(filled), null, 2) + "\n";
+  const manifest = JSON.parse(filled);
+  if (opts.drillsOnly) toDrillsOnlyManifest(manifest);
+  return JSON.stringify(manifest, null, 2) + "\n";
 }
 
 function main(argv: string[]): void {
@@ -100,8 +107,12 @@ function main(argv: string[]): void {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--help" || a === "-h") {
-      console.log("usage: node scripts/slack-manifest.ts (--env <name> | --base-url <https://…>) [--name <app name>] [--out <file>]");
+      console.log("usage: node scripts/slack-manifest.ts (--env <name> | --base-url <https://…>) [--name <app name>] [--out <file>] [--drills-only]");
       return;
+    }
+    if (a === "--drills-only") {
+      args.set("drills-only", "true");
+      continue;
     }
     if (!a.startsWith("--") || i + 1 >= argv.length) throw new Error(`bad argument: ${a}`);
     args.set(a.slice(2), argv[++i]);
@@ -110,7 +121,7 @@ function main(argv: string[]): void {
   const baseUrl = args.get("base-url") ?? (envName ? baseUrlForEnv(envName) : undefined);
   if (!baseUrl) throw new Error("pass --env <name> or --base-url <https://…>");
   const appName = args.get("name") ?? (envName === "production" ? "Incidents" : `Incidents (${envName ?? "test"})`);
-  const manifest = renderManifest(readFileSync(TEMPLATE, "utf8"), { baseUrl, appName });
+  const manifest = renderManifest(readFileSync(TEMPLATE, "utf8"), { baseUrl, appName, drillsOnly: args.has("drills-only") });
   const out = args.get("out");
   if (out) {
     writeFileSync(out, manifest);

@@ -6,6 +6,7 @@
 //   - ~1 min → sweepEscalations() (added in build slice 3) fires the next level.
 // Dispatch is by the fired cron expression so one Worker serves both cadences.
 
+import { isDrillsOnly } from "../incidents/drillsOnly";
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { generateShifts } from "./rotation";
@@ -52,7 +53,8 @@ export async function runOncallScheduled(
       // Partner status-page monitor: piggyback on the 1-min sweep but poll only
       // every 5th minute (partner feeds are cheap but per-minute is impolite).
       // No new cron trigger needed. No-op when PARTNER_STATUS_FEEDS is unset.
-      if (new Date(event.scheduledTime).getUTCMinutes() % 5 === 0) {
+      // Skipped in drills-only mode (#547): a partner outage must not raise a real alert.
+      if (new Date(event.scheduledTime).getUTCMinutes() % 5 === 0 && !isDrillsOnly(env)) {
         await pollPartnerStatus(env);
       }
       break;

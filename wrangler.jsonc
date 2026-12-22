@@ -106,6 +106,9 @@
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
         "DEPLOYMENT_ENV": "production",
+        // Drills only for now (#547, #100): production is temporary on this
+        // account, and nothing real is processed until this is removed.
+        "DRILLS_ONLY": "true",
         "SEVERITY_SCHEME": "sev",
         "APP_BASE_URL": "https://incident-management.lokeglobal.workers.dev",
         "OPENAI_MODEL_FAST": "gpt-6-luna",
@@ -134,7 +137,7 @@
         {
           "binding": "DB",
           "database_name": "incident-management-prod",
-          "database_id": "PLACEHOLDER_CREATE_WITH_wrangler_d1_create",
+          "database_id": "cd1f0b96-1f47-43c4-8bc4-07ce6246019b",
           "migrations_dir": "migrations"
         }
       ]

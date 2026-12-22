@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 // Reporting, history, follow-ups, the audit log, Ask, and the severity settings.
+import { isDrillsOnly } from "../../incidents/drillsOnly";
 import {
   parseDefinitionEdits,
   saveSeverityDefinitions,
@@ -22,6 +23,9 @@ export const reportingRoutes: Route[] = [
   // The workspace's severity scheme (#381): labels and which tiers can be
   // picked, for the web app to render. Not sensitive, so no session needed.
   open("GET", "/api/severity-scheme", () => json(severitySchemeView())),
+  // Whether this install runs drills only (#547), so the web app can say so
+  // and lock the declare form to drills. Not sensitive: no session needed.
+  open("GET", "/api/app-mode", ({ env }) => json({ drills_only: isDrillsOnly(env) })),
 
   // --- Reporting. GET /api/reports?period=7d|30d|90d|all&format=csv ---
   authed("GET", "/api/reports", async ({ env, url }) => {

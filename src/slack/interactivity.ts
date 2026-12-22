@@ -4,6 +4,7 @@
 // same way as Events API requests. We handle `block_actions` for role claims.
 // See ROADMAP.md and docs/ARCHITECTURE.md §4.
 
+import { DrillsOnlyError } from "../incidents/drillsOnly";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { ROUTE_ACTION_PREFIX, setRoutingPath } from "../incidents/routing";
@@ -207,7 +208,17 @@ async function applyBlockActions(
       await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, { refused: "recovered" });
       return;
     }
-    const promoted = await promoteAlertToIncident(env, alertId, userId);
+    let promoted: Awaited<ReturnType<typeof promoteAlertToIncident>>;
+    try {
+      promoted = await promoteAlertToIncident(env, alertId, userId);
+    } catch (e) {
+      // Drills-only mode (#547): an alert from before the flag can't become a real incident.
+      if (!(e instanceof DrillsOnlyError)) throw e;
+      if (payload.channel?.id) {
+        await buildDeclareSlack(env).then((s) => s.postEphemeral(payload.channel!.id!, userId, e.message)).catch(() => {});
+      }
+      return;
+    }
     await auditSlack(env, userId, "alert.promote", { type: "alert", id: alertId }, {
       incident_id: promoted?.incidentId ?? null,
     });

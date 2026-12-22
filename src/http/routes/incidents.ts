@@ -7,7 +7,8 @@ import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incid
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
 import { agoText, declareIncident, postIncidentUpdateWithResult } from "../../incidents/commands";
 import { visibleText } from "../../incidents/visibleText";
-import { isBareDrillTag } from "../../incidents/drills";
+import { isBareDrillTag, isDrillName } from "../../incidents/drills";
+import { isDrillsOnly } from "../../incidents/drillsOnly";
 import { requestResolve, confirmResolve } from "../../incidents/jointResolve";
 import { setSeverity } from "../../incidents/severity";
 import { createJiraForIncident, linkExistingJira } from "../../incidents/externalLinks";
@@ -61,6 +62,10 @@ export const incidentRoutes: Route[] = [
     const drill = b.boolean("drill", "invalid_drill") === true;
     const page = b.boolean("page", "invalid_page") === true;
     if (page && !drill) refuse("page_needs_drill", { message: "Only a drill can page the drill on-call." });
+    // Drills-only mode (#547): a real declare is refused before anything is opened.
+    if (isDrillsOnly(env) && !drill && !isDrillName(name)) {
+      refuse("drills_only", { message: "This workspace is set up for drills only. Tick \"This is a drill\" to start one." }, 403);
+    }
     const result = await declareIncident(env, name, note, severity, routingPath, {
       declaredBy: session.user_id,
       regions,

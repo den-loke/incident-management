@@ -45,6 +45,8 @@ filled-in manifest for the environment (it reads `APP_BASE_URL` from
 
 ```bash
 npm run slack:manifest -- --env test --out slack/manifest.test.json
+# a drills-only install (DRILLS_ONLY=true, see "Drills-only mode"): /drill only, no user-group scopes
+npm run slack:manifest -- --env production --drills-only --out slack/manifest.production.json
 # or for any host:  npm run slack:manifest -- --base-url https://<host> --name "Incidents"
 ```
 
@@ -352,6 +354,39 @@ An incident is a **drill** when it's declared through the practice API, or when
 its name starts with `[E2E]` or `[DRILL]` (use this prefix for persona runs
 through real Slack). Drills run through the real engine and Slack channel, but
 they're left out of Insights, reports (and the CSV), history and follow-ups.
+
+### Drills-only mode (`DRILLS_ONLY`)
+
+For a workspace where nothing real should be handled yet, set the var
+`DRILLS_ONLY` to `"true"` (production has it on while it shares the test
+account, #100). With it on:
+
+- **Real incidents are refused** wherever they'd be opened: `/incident`, an
+  @mention "declare", the Home-tab button, the web form, MCP `raise_incident` and
+  alert promotion. People are told: "This workspace is set up for drills only.
+  Start a drill with `/drill <title>`." The web form's "This is a drill" box is
+  ticked and locked.
+- **`/drill` replaces `/incident`.** Generate the manifest with `--drills-only`:
+  it registers only `/drill` and drops `usergroups:read` and `usergroups:write`.
+  `/drill <title>` (or `/drill start <title>`) starts a drill, `/drill page` pages
+  the drill on-call, and `/drill update | status | resolve | escalate | route`
+  work in a drill's channel. `/drill request` and `/drill help` work anywhere. A
+  leftover `/incident` answers with the pointer to `/drill`.
+- **No alerts come in:** `POST /api/alerts` and `/api/alerts/zendesk` check the
+  signature, then answer `403 {"error":"drills_only"}` and store nothing. The
+  partner-status poll is skipped. The Twilio webhooks stay on: no real alert can
+  exist, so they can only acknowledge a drill page by text or call.
+- **No real Slack group is touched:** the Home-tab stakeholder button is hidden,
+  and real teams are never invited (drills only invite the drill teams).
+- **Signposting:** "Drill mode: nothing here is real" on the Home tab, the drill
+  modal, the web header and `/drill help`.
+
+`users:read.email` stays in the drills-only manifest: only per-user MCP sign-in
+(#382) uses it, and that is off until `MCP_EMA_ISSUER` and
+`MCP_ALLOWED_EMAIL_DOMAIN` are set. Leave the other integrations unset too:
+`TEAM_*_USERGROUP`, `ONCALL_ALERT_SECRET`, `ZENDESK_WEBHOOK_SECRET`,
+`STATUSPAGE_*`, `JIRA_*`, `PARTNER_STATUS_FEEDS`. Twilio is only needed for
+drill pages by text or call.
 
 ### Drill mode and drill teams
 

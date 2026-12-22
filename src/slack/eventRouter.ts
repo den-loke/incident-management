@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { DRILLS_ONLY_REFUSAL, DrillsOnlyError } from "../incidents/drillsOnly";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -322,11 +323,24 @@ async function routeEvent(
       await (event.user ? slack.postEphemeral(event.channel, event.user, reply) : slack.postMessage(event.channel, reply)).catch(() => {});
       return { action: "ignored" };
     }
-    const { incidentId, channelId, duplicate } = await declareIncident(env, name, undefined, undefined, undefined, {
-      declaredBy: event.user,
-      sourceChannel: event.channel,
-      dedupe: true,
-    });
+    let declared: Awaited<ReturnType<typeof declareIncident>>;
+    try {
+      declared = await declareIncident(env, name, undefined, undefined, undefined, {
+        declaredBy: event.user,
+        sourceChannel: event.channel,
+        dedupe: true,
+      });
+    } catch (e) {
+      // Drills-only mode (#547): a real declare is refused, with the way to start a drill.
+      if (!(e instanceof DrillsOnlyError)) throw e;
+      const slack = buildRouterSlack(env);
+      await (event.user
+        ? slack.postEphemeral(event.channel, event.user, DRILLS_ONLY_REFUSAL)
+        : slack.postMessage(event.channel, DRILLS_ONLY_REFUSAL)
+      ).catch(() => {});
+      return { action: "ignored" };
+    }
+    const { incidentId, channelId, duplicate } = declared;
     // A repeat of a just-declared title opened nothing (#147); the pointer it
     // posted names the existing incident.
     if (duplicate) return { action: "declared", incidentId, channelId, duplicate: true };

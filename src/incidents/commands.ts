@@ -11,6 +11,7 @@ import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { DrillsOnlyError, isDrillsOnly, slashText } from "./drillsOnly";
 import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
 import { visibleText } from "./visibleText";
 import { soakDurationLabel } from "./soakFormat";
@@ -100,6 +101,9 @@ export async function declareIncident(
   // invisible first timeline update, whichever door declared (#505).
   body = visibleText(body) || undefined;
   if (origin.drill) name = drillName(name);
+  // Drills-only mode (#547): every door ends here, so this is where a real
+  // incident is refused. A drill (by flag, name tag or the practice API) passes.
+  if (isDrillsOnly(env) && !isDrillName(name) && origin.practice !== true) throw new DrillsOnlyError();
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.
   // With dedupe it is also where two declares of the same title meet: the
@@ -158,7 +162,7 @@ export async function declareIncident(
   try {
     if (drill) {
       const slack = await buildDeclareSlack(env);
-      if (isDrillModeName(name)) await slack.postMessage(channelId, DRILL_BANNER).catch(() => {});
+      if (isDrillModeName(name)) await slack.postMessage(channelId, slashText(env, DRILL_BANNER)).catch(() => {});
       await inviteDrillStakeholders(slack, env, channelId);
     } else {
       const { inviteStakeholdersToChannel } = await import("../stakeholders/service");
