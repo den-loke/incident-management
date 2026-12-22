@@ -8,6 +8,7 @@ import { routeNewAlert } from "../../oncall/routing";
 import { handleTwilioSms, handleTwilioVoice } from "../../oncall/twilioWebhook";
 import { visibleText } from "../../incidents/visibleText";
 import { json } from "../respond";
+import { isDrillsOnly } from "../../incidents/drillsOnly";
 import { open, type Route } from "../router";
 
 export const webhookRoutes: Route[] = [
@@ -17,6 +18,8 @@ export const webhookRoutes: Route[] = [
     const raw = await request.text();
     const ok = await verifyAlertSignature(request.headers, raw, env.ONCALL_ALERT_SECRET);
     if (!ok) return json({ error: "bad_signature" }, 401);
+    // Drills-only mode (#547): no real alert is taken in, stored or paged.
+    if (isDrillsOnly(env)) return json({ error: "drills_only" }, 403);
     let parsed: Record<string, unknown> | null = null;
     try {
       parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
@@ -51,6 +54,7 @@ export const webhookRoutes: Route[] = [
     const raw = await request.text();
     const ok = await verifyZendeskSignature(request.headers, raw, env.ZENDESK_WEBHOOK_SECRET);
     if (!ok) return json({ error: "bad_signature" }, 401);
+    if (isDrillsOnly(env)) return json({ error: "drills_only" }, 403);
     let parsed: ZendeskWebhookBody | null = null;
     try {
       parsed = raw ? (JSON.parse(raw) as ZendeskWebhookBody) : null;
@@ -68,7 +72,9 @@ export const webhookRoutes: Route[] = [
 
   // --- Inbound Twilio phone-ack webhooks (public, X-Twilio-Signature-verified).
   // See docs/SPEC_ONCALL.md §3a. SMS reply Y/ACK or voice press-1 acks the alert,
-  // resolving to the same oncall_ack path as the Slack button.
+  // resolving to the same oncall_ack path as the Slack button. Left on in
+  // drills-only mode (#547): no real alert can exist there, so these can only
+  // acknowledge a drill page, and refusing them would break phone acks of drills.
   open("POST", "/api/twilio/sms", ({ request, env }) => handleTwilioSms(request, env)),
   open("POST", "/api/twilio/voice", ({ request, env }) => handleTwilioVoice(request, env)),
 ];

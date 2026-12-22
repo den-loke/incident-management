@@ -485,3 +485,13 @@ export function applyRegions(view: { items?: unknown } | null | undefined): void
 export function activeRegions(): Region[] {
   return REGIONS.filter((r) => !r.archived);
 }
+
+/**
+ * Whether this install runs drills only (#547). Read once at startup from
+ * GET /api/app-mode; the web app then says so and locks declares to drills.
+ */
+export const APP_MODE = { drillsOnly: false };
+
+export function applyAppMode(view: { drills_only?: unknown } | null | undefined): void {
+  APP_MODE.drillsOnly = view?.drills_only === true;
+}

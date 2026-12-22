@@ -31,7 +31,8 @@ import { SOAK_UNREADABLE_TEXT, isUnreadableSoak, parseSoakNote } from "../incide
 import { soakDurationLabel } from "../incidents/soakFormat";
 import { declareIncident, postIncidentUpdate } from "../incidents/commands";
 import { visibleText } from "../incidents/visibleText";
-import { INCIDENT_NAME_MAX, drillName, isBareDrillTag, titleTooLongText } from "../incidents/drills";
+import { INCIDENT_NAME_MAX, drillName, isBareDrillTag, isDrillIncident, titleTooLongText } from "../incidents/drills";
+import { DRILLS_ONLY_NOTICE, DRILLS_ONLY_REFUSAL, isDrillsOnly, slashText } from "../incidents/drillsOnly";
 import { requestResolve } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
@@ -92,6 +93,22 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
 
+/** `/drill help` (#547): the drill commands, which work in any install. */
+const DRILL_USAGE = [
+  "*/drill* — practice incidents that only involve the drill teams:",
+  "• `/drill <title>` (or `/drill start <title>`) — start a drill",
+  "• `/drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
+  "• `/drill update <text>` — post an update to this drill",
+  "• `/drill status <investigating|identified|monitoring> [note]` — advance this drill's status",
+  "• `/drill resolve [note]` — request resolution (a different person confirms)",
+  "• `/drill escalate <@user> [<@user>…] [message]` — pull people into this drill",
+  "• `/drill route <full|partner|minor>` — Full response, or Support-led (SEV3 only)",
+  "• `/drill request <idea>` — suggest a feature or improvement (works in any channel)",
+].join("\n");
+
+/** `/drill` subcommands that act on the drill whose channel they're typed in. */
+const DRILL_CHANNEL_SUBS = new Set(["update", "status", "resolve", "escalate", "route"]);
+
 /** Look up the incident that owns a Slack channel (null if the channel is unmapped). */
 async function incidentForChannel(
   env: Env,
@@ -136,6 +153,25 @@ export async function handleSlackCommand(
     trigger_id: params.get("trigger_id") ?? "",
   };
 
+  const res = await dispatchCommand(payload, env, ctx);
+  // Drills-only mode (#547): every hint in a reply names `/drill`, not `/incident`.
+  return isDrillsOnly(env) ? withSlashText(env, res) : res;
+}
+
+/** Rewrite an ephemeral reply's text for drills-only mode. */
+async function withSlashText(env: Env, res: Response): Promise<Response> {
+  if (!(res.headers.get("content-type") ?? "").includes("json")) return res;
+  const body = (await res.json()) as Record<string, unknown>;
+  if (typeof body.text === "string") body.text = slashText(env, body.text);
+  return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
+}
+
+async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
+  // `/drill` (#547): its own subcommands, in any install. In drills-only mode
+  // it is the only command; `/incident` (an older manifest) is refused.
+  if (payload.command === "/drill") return handleDrillCommand(payload, env, ctx);
+  if (isDrillsOnly(env)) return ephemeral(DRILLS_ONLY_REFUSAL);
+
   const trimmed = payload.text.trim();
   const [subRaw, ...rest] = trimmed.split(/\s+/);
   const sub = (subRaw ?? "").toLowerCase();
@@ -168,6 +204,52 @@ export async function handleSlackCommand(
     default:
       return ephemeral(`Unknown subcommand \`${sub}\`.\n\n${USAGE}`);
   }
+}
+
+/**
+ * `/drill …` (#547). `/drill <title>` or `/drill start <title>` starts a drill,
+ * `/drill page` pages the drill on-call, and the in-channel commands work like
+ * their `/incident` versions but only in a drill's channel. A first word that
+ * names a subcommand is the subcommand; `start` lets a title begin with one.
+ */
+async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const trimmed = payload.text.trim();
+  const [subRaw, ...rest] = trimmed.split(/\s+/);
+  const sub = (subRaw ?? "").toLowerCase();
+  const arg = rest.join(" ").trim();
+  if (sub === "" || sub === "help") {
+    return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${DRILL_USAGE}` : DRILL_USAGE);
+  }
+  if (sub === "start") return handleDrill(payload, visibleText(unescapeSlackText(arg)), env, ctx);
+  if (sub === "page") return handleDrill(payload, "page", env, ctx);
+  if (sub === "request" || sub === "suggest") {
+    return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
+  }
+  if (DRILL_CHANNEL_SUBS.has(sub)) {
+    // Only on a drill: `/drill resolve` must never touch a real incident.
+    const here = await incidentForChannel(env, payload.channel_id);
+    if (here && !(await isDrillIncident(env, here))) {
+      return ephemeral(
+        isDrillsOnly(env)
+          ? `\`/drill ${sub}\` works only in a drill's channel, and ${here} isn't a drill.`
+          : `\`/drill ${sub}\` works in a drill's channel. ${here} is a real incident: use \`/incident ${sub}\` here.`,
+      );
+    }
+    switch (sub) {
+      case "update":
+        return handleUpdate(payload, visibleText(arg), env, ctx);
+      case "status":
+        return handleStatus(payload, arg, env, ctx);
+      case "resolve":
+        return handleResolve(payload, arg, env, ctx);
+      case "escalate":
+        return handleEscalate(payload, arg, env, ctx);
+      default:
+        return handleRoute(payload, arg, env);
+    }
+  }
+  // Anything else is a drill title.
+  return handleDrill(payload, visibleText(unescapeSlackText(trimmed)), env, ctx);
 }
 
 /**

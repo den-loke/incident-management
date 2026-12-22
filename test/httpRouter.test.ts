@@ -85,6 +85,7 @@ describe("http router", () => {
         "GET /.well-known/oauth-authorization-server",
         "POST /oauth/token",
         "GET /api/severity-scheme",
+        "GET /api/app-mode",
       ].sort(),
     );
   });

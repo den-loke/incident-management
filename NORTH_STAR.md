@@ -19,7 +19,8 @@ durability beat features.
 1. **Single-tenant, works with no setup.** The tool works fully with no setup. A
    few optional settings may exist, each with a sensible default, and nobody has
    to visit them to use it (today: the severity definitions, #383, and the
-   affected regions and status-page components lists, #465). Fields,
+   affected regions and status-page components lists, #465, and the deploy-time
+   drills-only flag, #547, off by default). Fields,
    severities, roles, workflows, templates and checklists stay hard-coded: no
    builders, no per-tenant tables. Configurability is incident.io SaaS thinking
    that does not apply.

@@ -31,6 +31,8 @@ export interface Env {
   STATUSPAGE_API_KEY?: string; // optional: enables the 👍-gated Statuspage mirror
   STATUSPAGE_PAGE_ID?: string;
   STATUSPAGE_MIN_SEVERITY?: string; // sev1 | sev2 | sev3: lowest severity proposed to Statuspage (default sev2)
+  /** Drills-only mode (#547): "true" refuses real incidents and alerts, offers /drill. Default off. */
+  DRILLS_ONLY?: string;
   SEVERITY_SCHEME?: string; // sev (SEV1–3, default) | p0 (P0–P3) | p1 (P1–P4): how severities are shown and picked (#381)
   /** Per-user MCP sign-in through Claude (#382): the pinned Claude assertion
    * issuer, https://identity.anthropic.com/issuers/<id>. Set outside the repo. */
