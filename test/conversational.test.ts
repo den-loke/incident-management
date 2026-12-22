@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
-import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
+import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, mentionEscalateTargets, OpenAiIntentClassifier, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
@@ -48,7 +48,39 @@ describe("intent — ruleClassify", () => {
   it("escalate to @alice → escalate with target", () => {
     const i = ruleClassify("<@U_BOT> escalate to <@U_ALICE> need help");
     expect(i.action).toBe("escalate");
-    expect(i.target).toBe("U_ALICE");
+    expect(i.targets).toEqual(["U_ALICE"]);
+    expect(i.text).toBe("need help");
+  });
+  it.each([
+    ["escalate to <@UA> and <@UB>, need DB hands", ["UA", "UB"], [], "need DB hands"],
+    ["page <@UA|a> & <@UB>, and also <@UC> please", ["UA", "UB", "UC"], [], ""],
+    ["page <@UA> <@UA>", ["UA"], [], ""],
+    ["db is down, please page <@UA>", ["UA"], [], "db is down"],
+    ["we need to escalate to <@UA>", ["UA"], [], ""],
+    ["pull <@UA> and <@UB> into this", ["UA", "UB"], [], ""],
+    // Named, but not asked for: never paged.
+    ["<@UB> says the db is down, page <@UA>", ["UA"], ["UB"], "<@UB> says the db is down"],
+    ["ask <@UB> to page <@UA>", ["UA"], ["UB"], ""],
+    ["escalate to <@UA>: <@UB> saw it first", ["UA"], ["UB"], "<@UB> saw it first"],
+  ])("escalate targets: %s (#541)", (text, targets, others, note) => {
+    expect(mentionEscalateTargets(text)).toEqual({ targets, others, note });
+  });
+  it("the model naming one person still pages everyone named with them (#541)", async () => {
+    const answer = (intent: unknown) =>
+      vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(intent) } }] })));
+    const model = new OpenAiIntentClassifier("k", "m");
+    try {
+      answer({ action: "escalate", target: "UMGR", text: "<@UMGR> and <@UENG> please" });
+      expect(await model.classify("<@UBOT> page <@UMGR> and <@UENG> please")).toEqual({
+        action: "escalate", targets: ["UMGR", "UENG"], others: [], text: undefined,
+      });
+      answer({ action: "escalate", target: "UENG", text: "we need DB hands" });
+      expect((await model.classify("<@UBOT> we need DB hands so page <@UENG>")).text).toBe("we need DB hands");
+      answer({ action: "escalate", target: "here" });
+      expect((await model.classify("<@UBOT> escalate to <!here>")).targets).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("what's the summary? → summarize", () => {
     expect(ruleClassify("<@U_BOT> what's the summary?").action).toBe("summarize");
@@ -245,6 +277,41 @@ describe("conversational control — router dispatch", () => {
     expect(res.intent).toBe("escalate");
     expect(slack.posted.some((p) => p.channel === "U_ALICE")).toBe(true);
     expect(slack.posted.some((p) => p.channel === channelId && p.text.includes("<@U_ALICE>"))).toBe(true);
+  });
+
+  it("@bot escalate to two people pages both, with the same message (#541)", async () => {
+    for (const [title, text, reason] of [
+      ["CV esc two", "<@U_BOT> escalate to <@U_ALICE> and <@U_BOB>, need DB hands", "need DB hands"],
+      ["CV esc page", "<@U_BOT> page <@U_ALICE|alice>, <@U_BOB> please", null],
+    ] as const) {
+      const { incidentId, channelId } = await declareInChannel(title);
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(channelId, text), env as any);
+      expect(res.intent).toBe("escalate");
+      for (const u of ["U_ALICE", "U_BOB"]) {
+        expect(slack.posted.filter((p) => p.channel === u)).toHaveLength(1);
+        const said = slack.posted.filter((p) => p.channel === channelId && p.text.includes(`escalated to <@${u}>`));
+        expect(said).toHaveLength(1);
+        if (reason) expect(said[0].text).toContain(`“${reason}”`);
+        else expect(said[0].text).not.toContain("“");
+      }
+      const logged = await new D1Db(env.DB).all<{ detail: string }>(
+        "SELECT detail FROM audit_log WHERE target_id = ? AND action = 'incident.escalate'",
+        [incidentId],
+      );
+      const audited = logged.map((l) => JSON.parse(l.detail).target).filter(Boolean);
+      expect(audited.sort()).toEqual(["U_ALICE", "U_BOB"]);
+    }
+  });
+
+  it("@bot escalate leaves out people named only in the message, and tells the asker (#541)", async () => {
+    const { channelId } = await declareInChannel("CV esc others");
+    slack.posted.length = 0;
+    slack.ephemeral.length = 0;
+    await routeSlackEvent(mention(channelId, "<@U_BOT> escalate to <@U_ALICE>: <@U_BOB> saw the errors first"), env as any);
+    expect(slack.posted.some((p) => p.channel === "U_ALICE")).toBe(true);
+    expect(slack.posted.some((p) => p.channel === "U_BOB")).toBe(false);
+    expect(slack.ephemeral.some((e) => e.text.includes("Not paged: <@U_BOB>"))).toBe(true);
   });
 
   it("@bot escalate says so when the DM could not be delivered (#279)", async () => {

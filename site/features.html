@@ -144,7 +144,7 @@
               <tr><th>Update</th><td><code>update: pool raised, monitoring</code> (posted exactly as typed)</td></tr>
               <tr><th>Status</th><td><code>set status to identified: vendor confirmed</code>, <code>mark this as monitoring</code></td></tr>
               <tr><th>Severity</th><td><code>this is sev1</code>, <code>set severity to sev2</code></td></tr>
-              <tr><th>Escalate</th><td><code>escalate to @sam</code>, <code>page @sam</code>, <code>pull in @sam</code></td></tr>
+              <tr><th>Escalate</th><td><code>escalate to @sam</code>, <code>page @sam</code>, <code>pull in @sam and @alex</code></td></tr>
               <tr><th>Response</th><td><code>support only</code>, <code>no engineering</code> (Support-led), <code>needs engineering</code>, <code>full response</code></td></tr>
               <tr><th>Resolve</th><td><code>resolve</code>, <code>close the incident</code></td></tr>
               <tr><th>Summary</th><td><code>summarize</code>, <code>what's the summary</code></td></tr>
@@ -197,7 +197,7 @@
         </div>
         <div class="fbody">
           <ul class="checks">
-            <li><strong>Three ways in:</strong> <code>/incident escalate @a @b</code>, <code>@bot escalate to @a</code>, or the Escalate form on the card. Up to five people at once.</li>
+            <li><strong>Three ways in:</strong> <code>/incident escalate @a @b</code>, <code>@bot escalate to @a and @b</code>, or the Escalate form on the card (one person). Up to five people at once.</li>
             <li><strong>Delivery is real:</strong> the channel says someone was escalated only if the message reached them, and says so plainly when it didn't.</li>
             <li><strong>Arrival is noticed:</strong> joining the channel, speaking in it or claiming a role within an hour counts as acknowledged, and the channel sees it. Someone already in the channel when you escalate is marked as already here.</li>
             <li><strong>Who's next:</strong> if nobody acknowledges within 5 minutes (SEV1), 10 (SEV2) or 15 (SEV3), one note names who is on call next.</li>

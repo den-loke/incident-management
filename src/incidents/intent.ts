@@ -34,8 +34,10 @@ export interface Intent {
   text?: string;
   status?: IncidentStatus;
   severity?: IncidentSeverity;
-  /** For escalate: the Slack user id parsed from a mention. */
-  target?: string;
+  /** For escalate: everyone to page, as Slack user ids (#541). */
+  targets?: string[];
+  /** For escalate: people mentioned who are not being paged; the asker is told. */
+  others?: string[];
   /** For route: the new route. */
   routing_path?: RoutingPath;
 }
@@ -153,10 +155,35 @@ export function severityInText(lower: string): IncidentSeverity | undefined {
   return undefined;
 }
 
-/** Parse the first `<@U…>` user mention in the text (the escalate target). */
-function firstUserMention(text: string): string | undefined {
-  const m = text.match(/<@([A-Z0-9_]+)(?:\|[^>]*)?>/i);
-  return m?.[1];
+/**
+ * Who an @mention asks to page (#541): everyone named together ("@A, @B and
+ * @C"), taken from the first group after the escalate verb, or the group holding
+ * `picked` (the model's choice). People named elsewhere are `others`: they may
+ * only be part of the message ("page @A, @B saw it first"), so they are not
+ * paged. `note` is what follows the group, or a clause before the verb
+ * ("db is down, page @A").
+ */
+export function mentionEscalateTargets(
+  text: string,
+  picked?: string,
+): { targets: string[]; others: string[]; note: string } | null {
+  const mention = "<@[A-Z0-9_]+(?:\\|[^>]*)?>";
+  const joiner = "(?:[\\s,&+/]|\\b(?:and|plus|also)\\b)*";
+  const ids = (s: string) => [...new Set([...s.matchAll(/<@([A-Z0-9_]+)(?:\|[^>]*)?>/gi)].map((m) => m[1]))];
+  const groups = [...text.matchAll(new RegExp(`${mention}(?:${joiner}${mention})*`, "gi"))];
+  if (groups.length === 0) return null;
+  const verb = /\b(?:escalate|page|pull\s+in)\b/i.exec(text);
+  const group =
+    (picked && groups.find((g) => ids(g[0]).includes(picked))) ||
+    (verb && groups.find((g) => g.index > verb.index)) ||
+    groups[0];
+  const targets = ids(group[0]);
+  const after = text.slice(group.index + group[0].length).replace(/^[\s,:;.–—-]+/, "").replace(/^(?:in|into\s+(?:this|the\s+(?:incident|channel)))(?=[\s,:;.–—-]*$|\s*[,:;.–—-])[\s,:;.–—-]*/i, "").trim();
+  const lead = text.slice(0, verb ? Math.min(verb.index, group.index) : group.index);
+  const before = /^([\s\S]*\S)\s*[,:;.!–—-]\s*(?:(?:please|so|and)\s+)*$/i.exec(lead)?.[1].trim() ?? "";
+  const courtesy = /^(?:(?:hey|hi|ok|okay|please|pls|thanks)[\s,]*)*[.!]*$/i;
+  const note = [after, before].find((s) => !courtesy.test(s)) ?? "";
+  return { targets, others: ids(text).filter((id) => !targets.includes(id)), note };
 }
 
 /**
@@ -180,11 +207,8 @@ function keywordIntent(raw: string): Intent {
   // escalate — needs a user mention; the target is NOT the leading bot mention
   // (already stripped), so any remaining <@…> is the person to page.
   if (/\bescalate\b|\bpage\b|\bpull in\b/.test(lower)) {
-    const target = firstUserMention(text);
-    if (target) {
-      const msg = text.replace(/<@[A-Z0-9_]+(?:\|[^>]*)?>/i, "").replace(/\b(escalate|page|pull in)\b/i, "").trim();
-      return { action: "escalate", target, text: msg || undefined };
-    }
+    const named = mentionEscalateTargets(text);
+    if (named) return { action: "escalate", targets: named.targets, others: named.others, text: named.note || undefined };
   }
 
   // route (#202): "support only", "no engineering needed" / "needs engineering"
@@ -334,13 +358,23 @@ export class OpenAiIntentClassifier implements IntentClassifier {
       if ((data as { error?: unknown }).error) return ruleClassify(raw);
       const parsed = JSON.parse(data.choices?.[0]?.message?.content ?? "{}") as Partial<Intent>;
       const action = (parsed.action ?? "unknown") as IntentAction;
-      // A target may come back bare (U123) or the model may miss it; backfill from text.
-      const target = userIdTarget(parsed.target) ?? firstUserMention(text);
+      if (action === "escalate") {
+        // The model names one person at most. Who to page, and the message,
+        // come from the text itself, so a second person is never dropped (#541).
+        // A target may come back bare (U123), or be missing.
+        const picked = userIdTarget((parsed as { target?: unknown }).target);
+        const named = mentionEscalateTargets(text, picked);
+        // The model's wording only fills in for a reason the text rules can't place
+        // ("we need DB hands so page @A").
+        const said = typeof parsed.text === "string" && !parsed.text.includes("<@") ? parsed.text.trim() : "";
+        if (named) return normalizeIntent(raw, { action, targets: named.targets, others: named.others, text: named.note || said || undefined });
+        return normalizeIntent(raw, { action, targets: picked ? [picked] : undefined, text: parsed.text });
+      }
       const routing_path = isRoutingPath((parsed as { routing_path?: unknown }).routing_path)
         ? ((parsed as { routing_path?: RoutingPath }).routing_path)
         : undefined;
       const severity = parseSeverity(parsed.severity) ?? undefined;
-      return normalizeIntent(raw, { action, text: parsed.text, status: parsed.status, severity, target, routing_path });
+      return normalizeIntent(raw, { action, text: parsed.text, status: parsed.status, severity, routing_path });
     } catch {
       return ruleClassify(raw); // network/parse failure → deterministic fallback
     }
@@ -452,18 +486,26 @@ export async function applyIntent(
       // target, so the asker isn't sent off to pick a person first.
       const { isIncidentResolved } = await import("./openGuard");
       if (await isIncidentResolved(env, incidentId)) return refuse();
-      if (!intent.target) return { applied: "unknown" };
+      if (!intent.targets?.length) return { applied: "unknown" };
       const { buildRouterSlack } = await import("../slack/eventRouter");
       const slack = buildRouterSlack(env);
       const reason = intent.text ? `: “${intent.text}”` : ".";
-      const { escalateToUser, escalateRefusal } = await import("./escalate");
+      const { escalateToUser, checkEscalateTargets } = await import("./escalate");
       // Yourself or the incident app: say why, privately, instead of paging (#335).
-      const why = await escalateRefusal(slack, userId, intent.target);
-      if (why) {
-        await slack.postEphemeral(channelId, userId, why).catch(() => {});
-        return { applied: "refused_escalate" };
+      const { page, refused } = await checkEscalateTargets(slack, userId, intent.targets);
+      // Someone named only in the message is not paged; say so, in case they were meant to be (#541).
+      const named = (intent.others ?? []).filter((id) => id !== userId);
+      const bots = await Promise.all(named.map((id) => (slack.isBot ? slack.isBot(id).catch(() => false) : false)));
+      const others = named.filter((_, i) => !bots[i]);
+      const notes = [...refused];
+      if (page.length && others.length) {
+        notes.push(`Not paged: ${others.map((id) => `<@${id}>`).join(", ")}, mentioned in your message. To page them too, say \`escalate to @name\`.`);
       }
-      await escalateToUser(env, slack, { incidentId, channelId, from: userId, target: intent.target, reason, via: "mention" });
+      if (notes.length) await slack.postEphemeral(channelId, userId, notes.join("\n")).catch(() => {});
+      if (page.length === 0) return { applied: "refused_escalate" };
+      for (const target of page) {
+        await escalateToUser(env, slack, { incidentId, channelId, from: userId, target, reason, via: "mention" });
+      }
       return { applied: "escalate" };
     }
     case "summarize": {

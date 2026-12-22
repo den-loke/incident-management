@@ -44,7 +44,7 @@ export async function escalateRefusal(slack: SlackClient, from: string, target: 
   return null;
 }
 
-/** Most people one `/incident escalate` will page at once. */
+/** Most people one escalate (slash command or @mention) will page at once. */
 export const ESCALATE_MAX_TARGETS = 5;
 
 /**
@@ -57,6 +57,27 @@ export function parseEscalateTargets(arg: string): { targets: string[]; note: st
   const targets: string[] = [];
   for (const m of lead[1].matchAll(/<@([A-Z0-9_]+)(?:\|[^>]*)?>/gi)) if (!targets.includes(m[1])) targets.push(m[1]);
   return { targets, note: lead[2].trim() };
+}
+
+/**
+ * Who of `targets` gets paged, and one line per person who doesn't (yourself, an
+ * app, or past the cap), so nobody is dropped without a word (#335, #541).
+ * Checked in parallel: a slash command must be answered within 3 seconds.
+ */
+export async function checkEscalateTargets(
+  slack: SlackClient,
+  from: string,
+  targets: string[],
+): Promise<{ page: string[]; refused: string[] }> {
+  const checked = targets.slice(0, ESCALATE_MAX_TARGETS);
+  const refusals = await Promise.all(checked.map((t) => escalateRefusal(slack, from, t)));
+  return {
+    page: checked.filter((_, i) => !refusals[i]),
+    refused: [
+      ...refusals.filter((r): r is string => r !== null),
+      ...targets.slice(ESCALATE_MAX_TARGETS).map((t) => `Not paged <@${t}>: at most ${ESCALATE_MAX_TARGETS} people per escalate.`),
+    ],
+  };
 }
 
 /** DM the target and announce in the channel. Returns whether the DM landed. */

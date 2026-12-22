@@ -105,17 +105,22 @@
       "name": "incident-management",
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
+        "APP_BASE_URL": "https://incidents.loke.tools",
+        "SLACK_CLIENT_ID": "2340522588.13005619047728",
+        "SLACK_TEAM_ID": "T02A0FCHA",
         "DEPLOYMENT_ENV": "production",
         // Drills only for now (#547, #100): production is temporary on this
         // account, and nothing real is processed until this is removed.
         "DRILLS_ONLY": "true",
-        "SEVERITY_SCHEME": "sev",
-        "APP_BASE_URL": "https://incident-management.lokeglobal.workers.dev",
+        "SEVERITY_SCHEME": "p0",
         "OPENAI_MODEL_FAST": "gpt-6-luna",
         "OPENAI_MODEL_SMART": "gpt-6.2-sol",
         "ONCALL_TZ": "Australia/Melbourne",
         "ONCALL_ROTATION_DAYS": "7",
-        "ONCALL_ACK_TIMEOUT_MIN": "10"
+        "ONCALL_ACK_TIMEOUT_MIN": "10",
+        "TEAM_ENGINEERING_USERGROUP": "S0E3VNXA8",
+        "TEAM_SUPPORT_USERGROUP": "S8RRTL5PX",
+        "TEAM_STAKEHOLDERS_USERGROUP": "S0CUKSZP5RB"
       },
       "durable_objects": {
         "bindings": [
