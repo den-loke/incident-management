@@ -15,6 +15,7 @@
 
 import type { Env } from "../env";
 import { escapeMrkdwn } from "../slack/escape";
+import { visibleText } from "../incidents/visibleText";
 import { INCIDENT_SEVERITIES, isIncidentSeverity, SEVERITY_LABEL, type IncidentSeverity } from "./types";
 import { pickerLabel, selectableSeverities, severityCode, tierMarker } from "./severityScheme";
 
@@ -129,8 +130,9 @@ export function parseDefinitionEdits(body: unknown): { edits: DefinitionEdit[] }
     }
     if (edits.some((e) => e.severity === o.severity)) return { error: "duplicate_severity" };
     if (typeof o.short !== "string" || typeof o.full !== "string") return { error: "short_and_full_required" };
-    const short = o.short.replace(/\s+/g, " ").trim();
-    const full = o.full.replace(/\r\n?/g, "\n").trim();
+    // Zero-width characters alone are not a definition (#513).
+    const short = visibleText(o.short.replace(/\s+/g, " "));
+    const full = visibleText(o.full.replace(/\r\n?/g, "\n"));
     if (!short || !full) return { error: "short_and_full_required" };
     if (short.length > SHORT_MAX) return { error: "short_too_long" };
     if (full.length > FULL_MAX) return { error: "full_too_long" };

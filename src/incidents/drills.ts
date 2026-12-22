@@ -9,9 +9,16 @@
 // (test env only, via the practice API).
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
+import { deleteDrillStatement, keepDrillUntil, markIncidentDrill } from "./store";
+import { unlinkAlertsStatement } from "../oncall/alertStore";
 import type { SlackClient } from "../clients/slack";
+import { visibleText } from "./visibleText";
 
-const DRILL_PREFIX = /^\s*\[(e2e|drill|test)\]/i;
+// Leading whitespace and zero-width characters (U+200B and friends, see
+// visibleText) are ignored, so a title that reads "[E2E] …" is always a drill (#486).
+const LEAD = "^[\\s\\u200B\\u200C\\u200D\\u2060\\u180E\\uFEFF]*";
+const DRILL_PREFIX = new RegExp(`${LEAD}\\[(e2e|drill|test)\\]`, "i");
+const DRILL_MODE_PREFIX = new RegExp(`${LEAD}\\[drill\\]`, "i");
 
 /** True when a declared name marks the incident as a drill. */
 export function isDrillName(name: string): boolean {
@@ -23,9 +30,9 @@ export function isDrillName(name: string): boolean {
  * tag marks a drill, it isn't a title, so it counts as no title at all (#347).
  */
 export function isBareDrillTag(name: string): boolean {
-  let rest = name.trim();
+  let rest = visibleText(name);
   if (!DRILL_PREFIX.test(rest)) return false;
-  while (DRILL_PREFIX.test(rest)) rest = rest.replace(DRILL_PREFIX, "").trim();
+  while (DRILL_PREFIX.test(rest)) rest = visibleText(rest.replace(DRILL_PREFIX, ""));
   return rest === "";
 }
 
@@ -43,12 +50,12 @@ export function titleTooLongText(length: number): string {
 
 /** A drill someone started on purpose ("[DRILL] …"), as opposed to an E2E or practice-API run. */
 export function isDrillModeName(name: string): boolean {
-  return /^\s*\[drill\]/i.test(name);
+  return DRILL_MODE_PREFIX.test(name);
 }
 
 /** The name a drill is declared under: "[DRILL] <title>", unless it already carries a drill tag. */
 export function drillName(title: string): string {
-  return isDrillName(title) ? title.trim() : `[DRILL] ${title.trim()}`;
+  return isDrillName(title) ? visibleText(title) : `[DRILL] ${visibleText(title)}`;
 }
 
 /** True when the incident is a drill. Unknown ids are not drills. */
@@ -74,7 +81,7 @@ export const DRILL_BANNER =
 
 /** Flag an incident as a drill. Idempotent. */
 export async function markDrill(env: Env, incidentId: string): Promise<void> {
-  await new D1Db(env.DB).run("UPDATE incidents SET is_drill = 1 WHERE id = ?", [incidentId]);
+  await markIncidentDrill(env, incidentId);
 }
 
 export interface KeepResult {
@@ -95,9 +102,7 @@ export async function keepDrills(env: Env, ids: string[], days = 7): Promise<Kee
     if (!row) result.unknown_ids.push(id);
     else if (row.is_drill !== 1) result.non_drill_ids.push(id);
     else {
-      const updated = await env.DB.prepare("UPDATE incidents SET keep_until = ? WHERE id = ? AND is_drill = 1")
-        .bind(keep_until, id).run();
-      result.kept += updated.meta.changes;
+      result.kept += await keepDrillUntil(env, id, keep_until);
     }
   }
   return result;
@@ -160,9 +165,9 @@ export async function purgeDrills(env: Env, slack: SlackClient, onlyIds?: string
       env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(id),
       // An alert promoted into a drill (Zendesk, partner, on-call) keeps its own
       // row and history; only the link to the drill goes, or the FK blocks the delete.
-      env.DB.prepare("UPDATE oncall_alerts SET incident_id = NULL, attached_by = NULL WHERE incident_id = ?").bind(id),
+      unlinkAlertsStatement(env, id),
       ...CHILD_TABLES.map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE incident_id = ?`).bind(id)),
-      env.DB.prepare("DELETE FROM incidents WHERE id = ? AND is_drill = 1").bind(id),
+      deleteDrillStatement(env, id),
     ];
     await env.DB.batch(stmts);
     result.incidents++;

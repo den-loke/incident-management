@@ -26,10 +26,11 @@ import { listIncidentMessages, recordIncidentMessage } from "../incidents/messag
 import { confirmResolve, getResolutionRequest, requestResolve } from "../incidents/jointResolve";
 import { recordAudit } from "../audit/log";
 import { isBareDrillTag, keepDrills, markDrill, purgeDrills } from "../incidents/drills";
+import { visibleText } from "../incidents/visibleText";
 import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
+import { setClientOverride, slackClientFor } from "../clients/deps";
+import { pathParam } from "../http/validate";
 
 /** The fixed, documented persona set. Derived from who acts in an incident. */
 export const PRACTICE_PERSONAS = [
@@ -55,15 +56,12 @@ const MAX_TEXT = 10_000;
 // purpose: resolution must go through the two-person request/confirm flow.
 const UPDATE_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 /** Test hook: inject a fake Slack client for practice channel messages. */
 export function __setPracticeSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("practice", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("practice", env);
 }
 
 function json(body: unknown, status = 200): Response {
@@ -114,7 +112,8 @@ async function readBody(request: Request): Promise<Record<string, unknown> | nul
 }
 
 function text(v: unknown): string {
-  return typeof v === "string" ? v.trim() : "";
+  // Zero-width characters at the ends count as nothing, like whitespace (#486).
+  return typeof v === "string" ? visibleText(v) : "";
 }
 
 /** Escape Slack control characters so practice text can't inject mentions. */
@@ -238,6 +237,8 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     const persona = body.persona;
     const name = text(body.name);
     if (!name || name.length > MAX_NAME) return json({ error: "name must be between 1 and 200 characters" }, 400);
+    // Same rule as the web, MCP and Slack doors (#347, #486).
+    if (isBareDrillTag(name)) return json({ error: "name must say what is wrong, not only a drill tag like [E2E]" }, 400);
     const note = text(body.body);
     if (note.length > MAX_TEXT) return json({ error: "body must be 10000 characters or fewer" }, 400);
     const severity = isIncidentSeverity(body.severity) ? body.severity : undefined;
@@ -258,7 +259,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
 
   const m = url.pathname.slice(PREFIX.length).match(/^\/([^/]+)(\/updates|\/messages|\/resolve|\/resolve\/confirm)?$/);
   if (!m) return json({ error: "not_found" }, 404);
-  const incidentId = decodeURIComponent(m[1]);
+  const incidentId = pathParam(m[1]);
   const action = m[2] ?? "";
 
   // GET /api/practice/incidents/:id — inspect (no persona needed).

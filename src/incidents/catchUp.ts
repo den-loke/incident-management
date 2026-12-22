@@ -12,13 +12,14 @@ import { D1Db } from "../status/d1";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL, responseLabel, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { RoleStore } from "../roles/store";
-import { neutralizeBroadcasts } from "../slack/escape";
-import { buildRouterSlack } from "../router";
+import { markdownToMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { buildRouterSlack } from "../slack/eventRouter";
 import { auditSlack } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
 import { fastModel, noReasoning } from "../ai/models";
 import { recordAiCall } from "../ai/usage";
-import { buildIncidentContext, renderContext, type IncidentContext } from "./answerer";
+import { buildIncidentContext, readableTime, renderContext, type IncidentContext } from "./answerer";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 /** Joins within this long of the incident being declared are the initial invites: stay quiet. */
 export const CATCH_UP_QUIET_MS = 5 * 60_000;
@@ -159,7 +160,8 @@ export class OpenAiCatchUpWriter implements CatchUpWriter {
       });
       const data = (await res.json()) as { choices?: { message?: { content?: string } }[]; error?: { message?: string } };
       if (data.error) return null;
-      return data.choices?.[0]?.message?.content?.trim() || null;
+      const text = data.choices?.[0]?.message?.content?.trim();
+      return text ? markdownToMrkdwn(text) : null;
     } catch {
       return null;
     }
@@ -168,11 +170,14 @@ export class OpenAiCatchUpWriter implements CatchUpWriter {
 
 /** What the model reads: the incident record, then the recent conversation. */
 export function renderCatchUpInput(input: CatchUpInput): string {
+  // Same readable form and zone as the record's times (#458), so "N min ago"
+  // is worked out between like-for-like times.
+  const t = (iso: string) => readableTime(iso, input.ctx.timeZone);
   const convo = input.messages.length
-    ? input.messages.map((m) => `  [${m.at}] ${m.who}: ${m.text}`).join("\n")
+    ? input.messages.map((m) => `  [${t(m.at)}] ${m.who}: ${m.text}`).join("\n")
     : "  (nothing said in the channel yet)";
   return [
-    `Current time: ${new Date(input.now).toISOString()}`,
+    `Current time: ${t(new Date(input.now).toISOString())}`,
     ``,
     `Incident record:`,
     renderContext(input.ctx),
@@ -198,14 +203,18 @@ export class FakeCatchUpWriter implements CatchUpWriter {
   }
 }
 
-let writerOverride: ((env: Env) => CatchUpWriter) | undefined;
 export function __setCatchUpWriter(f: ((env: Env) => CatchUpWriter) | undefined): void {
-  writerOverride = f;
+  setClientOverride("catchUpWriter", f);
 }
 function buildCatchUpWriter(env: Env): CatchUpWriter {
-  if (writerOverride) return writerOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeCatchUpWriter();
-  return new OpenAiCatchUpWriter(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
+  return buildClient<CatchUpWriter>("catchUpWriter", env, {
+    fake: () => new FakeCatchUpWriter(),
+    // No API key: the rule-based fake, as before.
+    real: () =>
+      env.OPENAI_API_KEY
+        ? new OpenAiCatchUpWriter(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env))
+        : new FakeCatchUpWriter(),
+  });
 }
 
 /** The recent human conversation, oldest first, clipped for the prompt. */

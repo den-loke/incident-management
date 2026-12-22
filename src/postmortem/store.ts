@@ -1,4 +1,5 @@
 import type { Db } from "../status/sink";
+import { visibleText } from "../incidents/visibleText";
 import type {
   ActionItem,
   Postmortem,
@@ -29,6 +30,7 @@ interface PriorItem {
   jira_key: string | null;
   nudge_count: number;
   last_nudged_at: string | null;
+  source: string | null;
 }
 
 /**
@@ -74,14 +76,16 @@ export class PostmortemStore {
     // mix two saves' lists.
     const prior: PriorItem[] = existing
       ? await this.db.all<PriorItem>(
-          "SELECT id, description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at FROM postmortem_action_items WHERE postmortem_id = ?",
+          "SELECT id, description, owner, owner_slack_id, due_at, done, jira_key, nudge_count, last_nudged_at, source FROM postmortem_action_items WHERE postmortem_id = ?",
           [existing.id],
         )
       : [];
 
     const wanted = draft.action_items
       .map((a) => (typeof a === "string" ? { description: a } : a))
-      .map((a) => ({ id: a.id, description: a.description.trim() }))
+      // A follow-up of only zero-width characters is blank on screen and would
+      // export as an empty ticket, so it is dropped like a blank one (#493).
+      .map((a) => ({ id: a.id, description: visibleText(a.description), ai: "source" in a && a.source === "ai" }))
       .filter((a) => a.description);
     // Pair by id first, so an id-less item with the same text can't take the
     // state of an item the editor named explicitly; then by exact description.
@@ -93,7 +97,7 @@ export class PostmortemStore {
     });
     wanted.forEach((a, i) => {
       if (match[i]) return;
-      const p = [...free.values()].find((x) => x.description.trim() === a.description);
+      const p = [...free.values()].find((x) => visibleText(x.description) === a.description);
       if (p) free.delete(p.id);
       match[i] = p;
     });
@@ -122,15 +126,18 @@ export class PostmortemStore {
     ];
     for (const [i, a] of wanted.entries()) {
       const k = match[i];
+      // A model suggestion stays "ai" until a person rewords it (#436); an
+      // item a person adds or edits is theirs, so Regenerate never drops it.
+      const source = a.ai || (k?.source === "ai" && visibleText(k.description) === a.description) ? "ai" : null;
       stmts.push({
         sql: `INSERT INTO postmortem_action_items
-                (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at)
-              SELECT ?, p.id, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at, source)
+              SELECT ?, p.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 FROM postmortems p WHERE p.incident_id = ? AND p.status <> 'published'`,
         params: [
           k?.id ?? uid("ai"), a.description, k?.owner ?? null, k?.done ?? 0, now,
           k?.owner_slack_id ?? null, k?.due_at ?? null, k?.jira_key ?? null,
-          k?.nudge_count ?? 0, k?.last_nudged_at ?? null, incidentId,
+          k?.nudge_count ?? 0, k?.last_nudged_at ?? null, source, incidentId,
         ],
       });
     }

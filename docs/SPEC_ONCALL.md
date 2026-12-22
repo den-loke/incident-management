@@ -102,6 +102,10 @@ acked_by   TEXT
   `INSERT OR IGNORE` discipline the tests rely on).
 - **Override**: `setOverride(responder, starts_at, ends_at)` inserts an
   `is_override = 1` row. `whoIsOnCall(at)` prefers an override covering `at`.
+  The window must end in the future and last at most 90 days (like maintenance).
+  `cancelOverride(id)` (`POST /api/oncall/overrides/:id/cancel`, the Cancel / End
+  now button on the On-call page) ends one early without deleting it: a started
+  override ends now, a future one ends at its own start (#477).
 - **No holiday feed** in v1 (ROADMAP lists it optional/later). Overrides cover the
   "I'm out" case by hand.
 
@@ -199,6 +203,11 @@ source is uniform, only the entry point differs.
   of the same `dedup_key` posts a line in the incident channel (whether the alert is
   still open or had recovered) instead of paging again, and a recovery posts a
   "recovered" line there too.
+- **After that incident is resolved** (#535): an alert still open but linked to a
+  resolved incident is handled by nobody. A genuine re-fire of its `dedup_key` closes
+  it (the link stays as history) and opens a fresh alert that pages on-call; Add to
+  open incident and Create incident unlink it first, so it can move to another open
+  incident or open a new one; the web On-call list shows it unlinked.
 - **Recovery in Slack**: every Slack message carrying an alert's buttons is recorded
   (`oncall_alert_messages`) and rewritten to "Recovered at …" with the buttons removed
   on recovery; a promoted alert's page says "Handled in #inc-n (INC-n)" instead of

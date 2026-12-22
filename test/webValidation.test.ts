@@ -1,0 +1,125 @@
+// Web request bodies go through one validator (src/http/validate.ts): a field
+// of the wrong type is refused with a 400, never quietly dropped or coerced.
+// Each case below used to succeed and change (or lose) data.
+import { env, SELF } from "cloudflare:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
+import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
+import { __setRequestsSlackClient } from "../src/requests/api";
+import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { D1Db } from "../src/status/d1";
+
+const RESP = "UWEBVALID01";
+const PREFIX = "WEBVALID ";
+
+async function cookie() {
+  return `${SESSION_COOKIE}=${await signSession(makeSession({ user_id: "U1WEBVAL", team_id: "T_E2E", name: "Val" }), "e2e-signing-secret")}`;
+}
+async function call(method: string, path: string, body?: unknown) {
+  const res = await SELF.fetch(`https://example.com${path}`, {
+    method,
+    headers: { "content-type": "application/json", Cookie: await cookie() },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+
+const created: string[] = [];
+async function clean() {
+  for (const id of created.splice(0)) {
+    await env.DB.prepare("DELETE FROM postmortem_action_items WHERE postmortem_id IN (SELECT id FROM postmortems WHERE incident_id = ?)").bind(id).run();
+    for (const t of ["postmortems", "incident_updates", "incident_roles", "incident_channels"]) {
+      await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
+    }
+    await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
+  }
+  await env.DB.prepare("DELETE FROM oncall_shifts WHERE responder = ?").bind(RESP).run();
+  await env.DB.prepare("DELETE FROM oncall_responders WHERE id = ?").bind(RESP).run();
+  await env.DB.prepare("DELETE FROM maintenance_windows WHERE title LIKE ?").bind(`${PREFIX}%`).run();
+  await env.DB.prepare("DELETE FROM feature_request_votes WHERE request_id IN (SELECT id FROM feature_requests WHERE title LIKE ?)").bind(`${PREFIX}%`).run();
+  await env.DB.prepare("DELETE FROM feature_requests WHERE title LIKE ?").bind(`${PREFIX}%`).run();
+}
+
+describe("web body validation", () => {
+  beforeEach(() => {
+    __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
+    __setRequestsSlackClient(() => new FakeSlackClient(false));
+  });
+  afterEach(async () => {
+    __resetIncidentClientOverrides();
+    __setRequestsSlackClient(undefined);
+    await clean();
+  });
+  afterAll(clean);
+
+  async function incidentWithPostmortem() {
+    const d = await call("POST", "/api/incidents", { name: `${PREFIX}pm` });
+    expect(d.status).toBe(201);
+    const id = d.body.incidentId as string;
+    created.push(id);
+    const saved = await call("PUT", `/api/incidents/${id}/postmortem`, { summary: "Keep me", action_items: ["Fix the thing"] });
+    expect(saved.status).toBe(200);
+    return id;
+  }
+
+  it("post-mortem save: a wrong-typed field is refused, not saved as empty", async () => {
+    const id = await incidentWithPostmortem();
+    const r = await call("PUT", `/api/incidents/${id}/postmortem`, { summary: 123, action_items: ["Fix the thing"] });
+    expect(r).toMatchObject({ status: 400, body: { error: "invalid_summary" } });
+    const pm = await call("GET", `/api/incidents/${id}/postmortem`);
+    expect(pm.body.summary).toBe("Keep me");
+  });
+
+  it("post-mortem save: a non-list action_items is refused, not a delete-all", async () => {
+    const id = await incidentWithPostmortem();
+    const r = await call("PUT", `/api/incidents/${id}/postmortem`, { summary: "Keep me", action_items: "Fix the thing" });
+    expect(r).toMatchObject({ status: 400, body: { error: "invalid_action_items" } });
+    const pm = await call("GET", `/api/incidents/${id}/postmortem`);
+    expect(pm.body.action_items).toHaveLength(1);
+  });
+
+  it('action item: done:"true" is refused instead of reopening the item', async () => {
+    const id = await incidentWithPostmortem();
+    const item = (await call("GET", `/api/incidents/${id}/postmortem`)).body.action_items[0].id as string;
+    expect((await call("POST", `/api/postmortem-action-items/${item}`, { done: true })).status).toBe(200);
+    const r = await call("POST", `/api/postmortem-action-items/${item}`, { done: "true" });
+    expect(r).toMatchObject({ status: 400, body: { error: "bad_done" } });
+    const row = await new D1Db(env.DB).get<{ done: number }>("SELECT done FROM postmortem_action_items WHERE id = ?", [item]);
+    expect(row?.done).toBe(1);
+  });
+
+  it("responders: a wrong-typed phone is refused (it used to save as no phone)", async () => {
+    const r = await call("POST", "/api/oncall/responders", { id: RESP, name: "Val", phone: 61400000000 });
+    expect(r).toMatchObject({ status: 400, body: { error: "invalid_phone" } });
+    const row = await new D1Db(env.DB).get("SELECT id FROM oncall_responders WHERE id = ?", [RESP]);
+    expect(row).toBeFalsy();
+  });
+
+  it("responders: PATCH with a wrong-typed field is refused, not a silent no-op", async () => {
+    expect((await call("POST", "/api/oncall/responders", { id: RESP, name: "Val", phone: "+61400000000" })).status).toBe(201);
+    expect(await call("PATCH", `/api/oncall/responders/${RESP}`, { active: "no" })).toMatchObject({ status: 400, body: { error: "invalid_active" } });
+    expect((await call("PATCH", `/api/oncall/responders/${RESP}`, { phone: null })).status).toBe(200); // null still clears
+  });
+
+  it("responders: a reorder list with a non-id item is refused, not shifted", async () => {
+    expect(await call("POST", "/api/oncall/responders/reorder", { ids: [RESP, 7] })).toMatchObject({ status: 400, body: { error: "invalid_ids" } });
+    expect(await call("POST", "/api/oncall/responders/reorder", {})).toMatchObject({ status: 400, body: { error: "invalid_ids" } });
+  });
+
+  it("maintenance: a wrong-typed body or component list is refused", async () => {
+    const base = { title: `${PREFIX}mw`, starts_at: new Date(Date.now() + 3600e3).toISOString(), ends_at: new Date(Date.now() + 7200e3).toISOString() };
+    expect(await call("POST", "/api/maintenance", { ...base, body: 5 })).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    expect(await call("POST", "/api/maintenance", { ...base, components: "cmp_ordering" })).toMatchObject({ status: 400, body: { error: "invalid_components" } });
+  });
+
+  it("feature requests: editing details with a wrong type is refused, not a wipe", async () => {
+    const fr = await call("POST", "/api/feature-requests", { title: `${PREFIX}idea`, details: "Some detail" });
+    expect(fr.status).toBe(201);
+    const r = await call("PATCH", `/api/feature-requests/${fr.body.id}`, { details: 5 });
+    expect(r).toMatchObject({ status: 400, body: { error: "invalid_details" } });
+    const row = await new D1Db(env.DB).get<{ details: string }>("SELECT details FROM feature_requests WHERE id = ?", [fr.body.id]);
+    expect(row?.details).toBe("Some detail");
+  });
+});

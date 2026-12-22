@@ -17,22 +17,24 @@ import { buildStatusSink } from "./status";
 import { D1Db } from "./status/d1";
 import { recordIncidentMessage } from "./incidents/messages";
 import { scaledDurationMs } from "./timeScale";
-import { neutralizeBroadcasts, type ChangeBy } from "./slack/escape";
+import { neutralizeBroadcasts } from "./slack/escape";
 import { isRepeatSummary } from "./incidents/summaryDedupe";
 import { isDrillName } from "./incidents/drills";
+import { useFakeIntegrations } from "./clients/deps";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
 export const ALARM_INTERVAL_MS = 15 * 60 * 1000;
 
 /**
- * Local no-Slack dev: when AUTH_MODE=bypass the DO uses process-wide fake
+ * Local no-Slack dev: when fake integrations are on (src/clients/deps.ts:
+ * FAKE_INTEGRATIONS, default AUTH_MODE=bypass) the DO uses process-wide fake
  * Slack/OpenAI clients (singletons, so channel state persists across the DO's
  * requests within the isolate) instead of calling out. The status sink stays
  * REAL so the internal status page is written to the local D1.
  * See docs/ARCHITECTURE.md §4 (local dev) and the scripts/fake-incident harness.
  */
 function isBypass(env: Env): boolean {
-  return env.AUTH_MODE === "bypass";
+  return useFakeIntegrations(env);
 }
 let devSlack: FakeSlackClient | undefined;
 let devSummarizer: FakeSummarizer | undefined;
@@ -91,19 +93,6 @@ interface PostUpdateCommand {
   /** What to post in the channel instead of the raw body (e.g. a status-change notice). */
   announce?: string;
 }
-/** Severity change that must not land on a resolved incident (agent path). */
-interface SetSeverityIfOpenCommand {
-  cmd: "setSeverityIfOpen";
-  severity: IncidentSeverity;
-  /** Name of the agent making the change (#304). */
-  agent?: ChangeBy;
-}
-interface SetRegionsIfOpenCommand {
-  cmd: "setRegionsIfOpen";
-  regions: string[];
-  /** Name of the agent making the change (#304). */
-  agent?: ChangeBy;
-}
 interface ResolveCommand {
   cmd: "resolve";
   body?: string;
@@ -120,8 +109,6 @@ type Command =
   | DeclareCommand
   | PostUpdateCommand
   | ResolveCommand
-  | SetSeverityIfOpenCommand
-  | SetRegionsIfOpenCommand
   | MessageCommand
   | SummarizeCommand;
 
@@ -197,10 +184,8 @@ export class Incident implements DurableObject {
     const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
     try {
-      await new D1Db(this.env.DB).run(
-        "UPDATE incidents SET current_summary = ?, current_summary_at = ? WHERE id = ?",
-        [text, new Date().toISOString(), incidentId],
-      );
+      const { setCurrentSummary } = await import("./incidents/store");
+      await setCurrentSummary(this.env, incidentId, text);
       await refreshDashboard(this.env, incidentId);
     } catch {
       /* non-fatal: the card is a mirror; the summary is already posted */
@@ -267,31 +252,6 @@ export class Incident implements DurableObject {
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
             return this.postUpdate(body, status, announce);
-          }),
-        );
-      }
-      case "setSeverityIfOpen": {
-        const { severity, agent } = command;
-        return json(
-          await this.exclusive(async () => {
-            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            const incidentId = await this.requireIncidentId();
-            const { setSeverity } = await import("./incidents/severity");
-            const outcome = await setSeverity(this.env, incidentId, severity, undefined, { agent });
-            if (outcome === "resolved") return { ok: false as const, reason: "resolved" as const };
-            return outcome === "not_found" ? { ok: false as const, reason: "not_found" as const } : { ok: true as const };
-          }),
-        );
-      }
-      case "setRegionsIfOpen": {
-        const { regions, agent } = command;
-        return json(
-          await this.exclusive(async () => {
-            if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            const incidentId = await this.requireIncidentId();
-            const { setIncidentRegions, parseRegions } = await import("./regions");
-            const found = await setIncidentRegions(this.env, incidentId, parseRegions(regions), undefined, { agent });
-            return found ? { ok: true as const } : { ok: false as const, reason: "not_found" as const };
           }),
         );
       }
@@ -368,7 +328,7 @@ export class Incident implements DurableObject {
     body: string,
     status?: IncidentStatus,
     announce?: string,
-  ): Promise<{ ok: true }> {
+  ): Promise<{ ok: true; slackError?: string }> {
     const incidentId = await this.requireIncidentId();
     const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
     const nextStatus =
@@ -380,8 +340,18 @@ export class Incident implements DurableObject {
     await sink.appendIncidentUpdate(incidentId, body, nextStatus);
     await this.state.storage.put(KEY.status, nextStatus);
 
+    // The update is saved above. If the channel post fails (someone archived
+    // the channel, Slack is down), say so instead of throwing: a thrown error
+    // here reached the web as a 500 for an update that had been applied, and a
+    // retry posted it twice (#452).
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, announce ?? body);
+    try {
+      await this.postAndRecord(slack, incidentId, channelId, announce ?? body);
+    } catch (e) {
+      const slackError = e instanceof Error ? e.message : String(e);
+      console.error(`[incident] ${incidentId}: update saved but the channel post failed: ${slackError}`);
+      return { ok: true, slackError };
+    }
     await this.proposeStatuspage(slack, incidentId, body, nextStatus);
 
     return { ok: true };

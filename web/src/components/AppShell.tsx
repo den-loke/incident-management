@@ -5,6 +5,7 @@ import {
   Bot,
   Compass,
   Gauge,
+  Globe2,
   ListChecks,
   ScrollText,
   Siren,
@@ -32,7 +33,7 @@ export interface NavItem {
 }
 
 // Simpler than incident.io: the process is hard-coded; the few optional
-// settings (severity definitions, #383) all work untouched.
+// settings (severity definitions #383, regions and components #465) all work untouched.
 export const NAV: NavItem[] = [
   { path: "/", label: "Status", group: "Respond", icon: Activity },
   { path: "/incidents", label: "Incidents", group: "Respond", icon: Siren },
@@ -43,6 +44,7 @@ export const NAV: NavItem[] = [
   { path: "/decision-guide", label: "Decision guide", group: "Learn", icon: Compass },
   { path: "/teams", label: "Teams", group: "Set up", icon: Users },
   { path: "/severity-definitions", label: "Severity definitions", group: "Set up", icon: Gauge },
+  { path: "/regions-components", label: "Regions and components", group: "Set up", icon: Globe2 },
   { path: "/audit", label: "Audit log", group: "Set up", icon: ScrollText },
   { path: "/mcp-agents", label: "MCP agents", group: "Set up", icon: Bot },
   { path: "/requests", label: "Feature requests", group: "Feedback", icon: Lightbulb },

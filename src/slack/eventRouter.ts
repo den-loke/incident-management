@@ -1,13 +1,14 @@
 /// <reference types="@cloudflare/workers-types" />
-import type { Env } from "./env";
-import { auditSlack } from "./audit/log";
-import { D1Db } from "./status/d1";
+import type { Env } from "../env";
+import { auditSlack } from "../audit/log";
+import { D1Db } from "../status/d1";
 import {
   commandRequest,
   declareIncident,
-} from "./incidents/commands";
-import { INCIDENT_NAME_MAX, isBareDrillTag, titleTooLongText } from "./incidents/drills";
-import { publishHomeView } from "./stakeholders/service";
+} from "../incidents/commands";
+import { INCIDENT_NAME_MAX, isBareDrillTag, titleTooLongText } from "../incidents/drills";
+import { visibleText } from "../incidents/visibleText";
+import { publishHomeView } from "../stakeholders/service";
 import {
   buildIntentClassifier,
   applyIntent,
@@ -17,23 +18,19 @@ import {
   isOtherIncidentsQuestion,
   invalidSeverityLevel,
   invalidSeverityReply,
-} from "./incidents/intent";
-import { answerMention } from "./incidents/answerer";
-import type { SlackClient } from "./clients/slack";
-import { WebApiSlackClient } from "./clients/slack";
-import { FakeSlackClient } from "./clients/fakeSlack";
-import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./slack/escape";
+} from "../incidents/intent";
+import { answerMention } from "../incidents/answerer";
+import type { SlackClient } from "../clients/slack";
+import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Slack client builder for router-initiated posts (conversational escalate +
 // intent acks). Mirrors the seam in the other services.
-let routerSlackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRouterSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  routerSlackOverride = f;
+  setClientOverride("router", f);
 }
 export function buildRouterSlack(env: Env): SlackClient {
-  if (routerSlackOverride) return routerSlackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("router", env);
 }
 
 /**
@@ -130,7 +127,7 @@ export interface RouteResult {
  * is stored as typed, not as "Fish &amp; chips" (#359).
  */
 function parseDeclare(text: string): string {
-  return unescapeSlackText(text.replace(DECLARE_RE, "")).trim();
+  return visibleText(unescapeSlackText(text.replace(DECLARE_RE, "")));
 }
 
 /** Reply for "@bot declare" with no title: a title is the minimum anyone needs to decide to join. */
@@ -165,12 +162,69 @@ export function parseChatResolve(text: string): string | undefined {
   return note || undefined;
 }
 
-/** Ephemeral reply to a declare made inside an incident channel (#200). */
-export function alreadyInIncidentText(incidentId: string): string {
+/**
+ * Ephemeral reply to a declare made inside an incident channel (#200). When the
+ * channel's incident is resolved, say so: "you're already in INC-n's channel"
+ * reads as if it were still live, right after the resolved notice told people
+ * to declare a new one (#445).
+ */
+export function alreadyInIncidentText(incidentId: string, resolved = false): string {
+  if (resolved) {
+    return `${incidentId} is resolved, and its channel stays tied to it, so I didn't open a new incident here. Declare the follow-up from a channel that isn't an incident channel and mention ${incidentId} in it.`;
+  }
   return `You're already in ${incidentId}'s channel, so I didn't open another incident. To declare a separate one, do it from a non-incident channel.`;
 }
 
+/** The same reply, worded for whether the channel's incident is resolved (#445). */
+export async function alreadyInIncidentReply(env: Env, incidentId: string): Promise<string> {
+  const { isIncidentResolved } = await import("../incidents/openGuard");
+  const resolved = await isIncidentResolved(env, incidentId).catch(() => false);
+  return alreadyInIncidentText(incidentId, resolved);
+}
+
+/** The reaction that shows an @mention was picked up while the bot works on it (#456). */
+export const WORKING_REACTION = "eyes";
+
+/**
+ * Route one Slack event. An @mention the bot will handle gets an :eyes:
+ * reaction first, so the asker sees it was picked up while the classifier or
+ * answerer runs, and the reaction comes off once handling ends, whatever the
+ * outcome (#456). Both calls are best effort: a failure never blocks the reply.
+ * This runs inside the handed-off work (`waitUntil`), after Slack's 3s ack.
+ */
 export async function routeSlackEvent(
+  envelope: SlackEventEnvelope,
+  env: Env,
+): Promise<RouteResult> {
+  const target = workingReactionTarget(envelope);
+  if (!target) return routeEvent(envelope, env);
+  let slack: SlackClient | undefined;
+  try {
+    slack = buildRouterSlack(env);
+    await slack.addReaction(target.channel, target.ts, WORKING_REACTION);
+  } catch {
+    // Best effort: a missing scope or a deleted message doesn't stop the reply.
+  }
+  try {
+    return await routeEvent(envelope, env);
+  } finally {
+    try {
+      await slack?.removeReaction?.(target.channel, target.ts, WORKING_REACTION);
+    } catch {
+      // Best effort, as above.
+    }
+  }
+}
+
+/** The message to react to: a human's @mention the router will handle, or nothing. */
+function workingReactionTarget(envelope: SlackEventEnvelope): { channel: string; ts: string } | undefined {
+  const event = envelope.type === "event_callback" ? envelope.event : undefined;
+  if (!event || event.type !== "app_mention" || event.subtype) return undefined;
+  if (!event.channel || !event.ts || isBotEcho(envelope, event)) return undefined;
+  return { channel: event.channel, ts: event.ts };
+}
+
+async function routeEvent(
   envelope: SlackEventEnvelope,
   env: Env,
 ): Promise<RouteResult> {
@@ -202,9 +256,9 @@ export async function routeSlackEvent(
     if (!joined) return { action: "ignored" };
     // An escalated person arriving is acknowledged in the channel AND still gets
     // the private catch-up: they need it most.
-    const { acknowledgeEscalation } = await import("./incidents/escalate");
+    const { acknowledgeEscalation } = await import("../incidents/escalate");
     const acked = await acknowledgeEscalation(env, buildRouterSlack(env), joined.incident_id, event.channel, event.user).catch(() => false);
-    const { sendCatchUp } = await import("./incidents/catchUp");
+    const { sendCatchUp } = await import("../incidents/catchUp");
     const sent = await sendCatchUp(env, joined.incident_id, event.channel, event.user);
     return {
       action: acked || sent ? "answered" : "ignored",
@@ -231,7 +285,7 @@ export async function routeSlackEvent(
 
   // A person who was escalated into this incident and now speaks has answered.
   if (row && event.user && event.type === "message") {
-    const { acknowledgeEscalation } = await import("./incidents/escalate");
+    const { acknowledgeEscalation } = await import("../incidents/escalate");
     await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, event.channel, event.user).catch(() => false);
   }
 
@@ -243,7 +297,7 @@ export async function routeSlackEvent(
   if (row && (explicitDeclare || chatDeclare)) {
     if (event.user) {
       await buildRouterSlack(env)
-        .postEphemeral(event.channel, event.user, alreadyInIncidentText(row.incident_id))
+        .postEphemeral(event.channel, event.user, await alreadyInIncidentReply(env, row.incident_id))
         .catch(() => {});
     }
     return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
@@ -349,13 +403,13 @@ export async function routeSlackEvent(
     const readOnlySummary =
       intent.action === "summarize" &&
       (isQuestion(event.text ?? "") ||
-        (await (await import("./incidents/openGuard")).isIncidentResolved(env, row.incident_id)));
+        (await (await import("../incidents/openGuard")).isIncidentResolved(env, row.incident_id)));
     if (intent.action === "unknown" || readOnlySummary) {
       // Not a mutating command — treat it as a QUESTION and answer it in natural
       // language, grounded in the incident's real state (status, severity, roles,
       // timeline, durations, on-call). This is the agentic path: the bot is an
       // assistant in-channel, not a command parser with a canned help string.
-      const { stripMention } = await import("./incidents/intent");
+      const { stripMention } = await import("../incidents/intent");
       const question = stripMention(event.text ?? "") || "what's the status?";
       const reply = await answerMention(env, row.incident_id, question);
       // Answers go in a thread under the question, so Q&A doesn't clutter the
@@ -385,6 +439,16 @@ export async function routeSlackEvent(
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-incident-command" };
     }
     const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent, event.text ?? "");
+    if (outcome.applied === "unknown") {
+      // A command missing what it needs (escalate with no person, a status with
+      // no value) changed nothing. Say so, rather than stay silent (#453).
+      const { missingFieldReply, stripMention } = await import("../incidents/intent");
+      const reply = missingFieldReply(intent.action) ?? (await answerMention(env, row.incident_id, stripMention(event.text ?? "") || "what's the status?"));
+      await buildRouterSlack(env)
+        .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event))
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: `${intent.action}-missing` };
+    }
     const MENTION_ACTION: Record<string, string> = {
       update: "incident.update.post",
       status: "incident.update.post",
@@ -415,7 +479,7 @@ export async function routeSlackEvent(
   // Chat that mentions resolving the incident only asks (#200); the click
   // requests resolve, and a different person still confirms (joint sign-off).
   if (event.type === "message" && isChatResolve(event.text ?? "")) {
-    const { isIncidentResolved, resolvedReply } = await import("./incidents/openGuard");
+    const { isIncidentResolved, resolvedReply } = await import("../incidents/openGuard");
     if (await isIncidentResolved(env, row.incident_id)) {
       // A visible reply, not an ephemeral: responders who keep typing into a
       // closed incident's channel need to see it's closed (#157).
@@ -436,7 +500,7 @@ export async function routeSlackEvent(
       return { action: "ignored", incidentId: row.incident_id, channelId: event.channel };
     }
     if (event.user) {
-      const { resolvePrompt } = await import("./slack/confirmTriggers");
+      const { resolvePrompt } = await import("./confirmTriggers");
       const p = resolvePrompt(row.incident_id, parseChatResolve(event.text ?? ""));
       await buildRouterSlack(env).postEphemeralBlocks(event.channel, event.user, p.text, p.blocks).catch(() => {});
       return { action: "confirm-prompted", incidentId: row.incident_id, channelId: event.channel };
@@ -591,14 +655,14 @@ async function answerAboutOtherIncident(
   ownIncidentId: string,
 ): Promise<RouteResult | undefined> {
   const text = event.text ?? "";
-  const otherId = mentionedIncidentId(text);
-  if (!otherId || otherId === ownIncidentId || !isQuestion(text)) return undefined;
-  const target = await db.get<{ channel: string }>(
-    "SELECT channel FROM incident_channels WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1",
-    [otherId],
-  );
-  if (!target) return undefined;
-  const { stripMention } = await import("./incidents/intent");
+  if (!isQuestion(text)) return undefined;
+  // The first known incident named that is not this channel's own, wherever it
+  // comes in the question ("does INC-1 share a cause with INC-2?", #479).
+  const other = await otherIncidentNamed(db, text, ownIncidentId);
+  if (!other) return undefined;
+  const otherId = other.incidentId;
+  const target = { channel: other.channel };
+  const { stripMention } = await import("../incidents/intent");
   // The model gets both records, each labelled, so a question that compares
   // the two ("is this related to INC-n? who leads each?") can be answered (#300).
   const answer = await answerMention(env, otherId, stripMention(text) || "what's the status?", {
@@ -633,9 +697,17 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
     : null;
   let reply: string;
   if (incidentId && target && isQuestion(text)) {
-    const { stripMention } = await import("./incidents/intent");
-    const answer = await answerMention(env, incidentId, stripMention(text) || "what's the status?");
-    reply = `${who} ${answer}\n_For commands, use <#${target.channel}>._`;
+    const { stripMention } = await import("../incidents/intent");
+    // A second known incident named ("is INC-1 or INC-2 more severe?") is given
+    // to the model too, so it can answer about both (#479).
+    const second = await otherIncidentNamed(db, text, incidentId);
+    const answer = await answerMention(env, incidentId, stripMention(text) || "what's the status?", {
+      alsoNamedIncidentId: second?.incidentId,
+    });
+    const where = second
+      ? `use <#${target.channel}> for ${incidentId} and <#${second.channel}> for ${second.incidentId}`
+      : `use <#${target.channel}>`;
+    reply = `${who} ${answer}\n_For commands, ${where}._`;
   } else if (incidentId && target) {
     reply = `${who} This isn't an incident channel, so I didn't change anything. Run commands for ${incidentId} in <#${target.channel}>.`;
   } else if (incidentId) {

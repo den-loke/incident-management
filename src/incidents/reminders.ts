@@ -15,21 +15,18 @@ import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
+import { claimSoakPrompt, recordReminder, recordSoakPromptTs, releaseSoakPrompt, resetReminderCount } from "./store";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import type { IncidentSeverity, IncidentStatus } from "../status/types";
 import { soakActive, soakEndedBlocks, soakEndedText } from "./soak";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test seam (same pattern as the notifier / postmortem service).
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setReminderSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("reminders", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("reminders", env);
 }
 
 /** Nudges per quiet spell before we stop; each gap doubles (1x, 2x, 4x, 8x threshold). #267 */
@@ -161,21 +158,14 @@ export async function sweepStakeholderReminders(
         const who = inc.lead ? `<@${inc.lead}>` : "<!channel>";
         try {
           // Claim the prompt first, so two overlapping sweeps post it once.
-          const claim = await env.DB.prepare(
-            "UPDATE incidents SET soak_prompted_at = ?, last_reminded_at = ?, reminder_count = 0 WHERE id = ? AND soak_prompted_at IS NULL AND monitoring_until = ? AND status = 'monitoring'",
-          )
-            .bind(nowIso, nowIso, inc.id, inc.monitoring_until)
-            .run();
-          if (!claim.meta?.changes) continue;
+          if (!(await claimSoakPrompt(env, inc.id, nowIso, inc.monitoring_until))) continue;
           try {
             const ts = await buildSlack(env).postBlocks(inc.channel, soakEndedText(who), soakEndedBlocks(who));
             // Kept so whatever settles the question can take the buttons off (#357).
-            await db
-              .run("UPDATE incidents SET soak_prompt_ts = ? WHERE id = ? AND soak_prompted_at = ?", [ts, inc.id, nowIso])
-              .catch(() => {});
+            await recordSoakPromptTs(env, inc.id, ts, nowIso).catch(() => {});
           } catch (err) {
             // Not delivered: release the claim so the next sweep asks again.
-            await db.run("UPDATE incidents SET soak_prompted_at = NULL WHERE id = ? AND soak_prompted_at = ?", [inc.id, nowIso]);
+            await releaseSoakPrompt(env, inc.id, nowIso);
             throw err;
           }
           await auditSystem(env, "reminders", "incident.soak_ended", { type: "incident", id: inc.id });
@@ -202,7 +192,7 @@ export async function sweepStakeholderReminders(
       new Date(inc.last_updated_at).getTime() > new Date(inc.last_reminded_at).getTime()
     ) {
       count = 0;
-      await db.run("UPDATE incidents SET reminder_count = 0 WHERE id = ?", [inc.id]);
+      await resetReminderCount(env, inc.id);
     }
     if (count >= MAX_REMINDERS) continue; // gone quiet on purpose; an update re-arms it
     // Back off: wait threshold * 2^count since the previous reminder.
@@ -240,7 +230,7 @@ export async function sweepStakeholderReminders(
 
     try {
       await buildSlack(env).postMessage(inc.channel, text);
-      await db.run("UPDATE incidents SET last_reminded_at = ?, reminder_count = ? WHERE id = ?", [nowIso, count + 1, inc.id]);
+      await recordReminder(env, inc.id, nowIso, count + 1);
       await auditSystem(env, "reminders", action, { type: "incident", id: inc.id });
       reminded++;
     } catch {

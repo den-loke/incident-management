@@ -8,7 +8,7 @@
 // live timer and survives restarts. Single-tenant, opinionated: one fixed
 // window shape, no recurrence builder.
 
-import { parseRegions, readRegions, type RegionId } from "../regions";
+import { parseRegions, readRegions, type RegionId } from "../incidents/regions";
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";

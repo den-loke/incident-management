@@ -24,9 +24,12 @@ function Dot({ healthy, active }: { healthy: boolean; active: boolean }) {
 
 export function StatusPageView({ data }: { data: StatusResponse }) {
   const active = sortBySeverity(data.incidents.filter((i) => i.status !== "resolved" && !i.is_drill));
-  const line = overallLine(data.components, active.length > 0);
+  // An archived component (#465) still shows while it isn't operational, so
+  // archiving never hides a status the page was already showing.
+  const shown = data.components.filter((c) => !c.archived_at || c.status !== "operational");
+  const line = overallLine(shown, active.length > 0);
   const worst = worstIncident(active);
-  const healthy = active.length === 0 && data.components.every((c) => c.status === "operational");
+  const healthy = active.length === 0 && shown.every((c) => c.status === "operational");
 
   return (
     <div className="space-y-10">
@@ -70,13 +73,16 @@ export function StatusPageView({ data }: { data: StatusResponse }) {
         </p>
         <Card>
           <CardContent className="p-0">
-            {data.components.length === 0 ? (
+            {shown.length === 0 ? (
               <EmptyState title="No components set up">
-                Components are a fixed list in code (a database migration), not something you add here. Ask an engineer
-                to add one, or check the latest deploy has run its migrations.
+                Add the parts of the product you want to track on the{" "}
+                <Link to="/regions-components" className="underline underline-offset-2">
+                  Regions and components
+                </Link>{" "}
+                settings page.
               </EmptyState>
             ) : (
-              data.components.map((c, i) => (
+              shown.map((c, i) => (
                 <div key={c.id}>
                   {i > 0 && <Separator />}
                   <div className="flex items-center justify-between px-5 py-3.5">

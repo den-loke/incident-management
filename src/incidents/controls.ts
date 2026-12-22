@@ -16,9 +16,8 @@ import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { postIncidentUpdate } from "./commands";
+import { visibleText } from "./visibleText";
 import { requestResolve } from "./jointResolve";
 import { setSeverity } from "./severity";
 import {
@@ -26,16 +25,14 @@ import {
   type IncidentSeverity,
   type IncidentStatus,
 } from "../status/types";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test/bypass seam mirroring the roles/stakeholder services.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setControlsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("controls", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("controls", env);
 }
 
 // --- Button action_ids (block_actions) ---
@@ -290,7 +287,8 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
 
   switch (cb) {
     case UPDATE_MODAL_CALLBACK: {
-      const body = val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value?.trim() ?? "";
+      // Zero-width characters alone are not an update (#483).
+      const body = visibleText(val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value);
       if (body) {
         if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) {
           await tellResolved(env, incidentId, userId);
@@ -304,7 +302,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const status = val(sub, STATUS_SELECT_BLOCK, STATUS_SELECT_ACTION)?.selected_option?.value as
         | IncidentStatus
         | undefined;
-      const note = val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value?.trim();
+      const note = visibleText(val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value);
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
         const body = note || `Status set to *${status}* by <@${userId}>.`;
         if (!(await postIncidentUpdate(env, incidentId, body, status, { by: `<@${userId}>` }))) {
@@ -319,6 +317,12 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const target = val(sub, ESCALATE_USER_BLOCK, ESCALATE_USER_ACTION)?.selected_user;
       const msg = val(sub, ESCALATE_MSG_BLOCK, ESCALATE_MSG_ACTION)?.value?.trim();
       if (target) {
+        // The modal may have been opened before the resolve (#540).
+        const { isIncidentResolved } = await import("./openGuard");
+        if (await isIncidentResolved(env, incidentId)) {
+          await tellResolved(env, incidentId, userId);
+          return true;
+        }
         const slack = buildSlack(env);
         const chan = await new D1Db(env.DB).get<{ channel: string }>(
           "SELECT channel FROM incident_channels WHERE incident_id = ?",

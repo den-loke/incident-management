@@ -64,6 +64,34 @@ describe("reporting", () => {
     expect(r.open_action_items).toBe(1);
   });
 
+  it("does not count a jump straight to resolved as the acknowledgement (#521)", async () => {
+    const from = "2026-09-01T00:00:00.000Z";
+    const to = "2026-10-01T00:00:00.000Z";
+    // Several investigating updates, then resolved after 3m: identified_at was
+    // stamped by the resolve, so MTTA must be the first follow-up (+1m), not 3m.
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, created_at, resolved_at, identified_at) VALUES ('S','S','resolved',?,?,?)",
+    )
+      .bind("2026-09-04T00:00:00.000Z", "2026-09-04T00:03:00.000Z", "2026-09-04T00:03:00.000Z")
+      .run();
+    await upd("S0", "S", "2026-09-04T00:00:00.000Z");
+    await upd("S1", "S", "2026-09-04T00:01:00.000Z");
+    await upd("S2", "S", "2026-09-04T00:02:00.000Z");
+    await upd("S3", "S", "2026-09-04T00:03:00.000Z");
+    // A real identify at +5m still wins over the update proxy.
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, created_at, resolved_at, identified_at) VALUES ('T','T','resolved',?,?,?)",
+    )
+      .bind("2026-09-05T00:00:00.000Z", "2026-09-05T01:00:00.000Z", "2026-09-05T00:05:00.000Z")
+      .run();
+    await upd("T0", "T", "2026-09-05T00:00:00.000Z");
+    await upd("T1", "T", "2026-09-05T00:02:00.000Z");
+
+    const r = await buildReport(new D1Db(env.DB), from, to);
+    expect(r.mttr_seconds).toBe((180 + 3600) / 2);
+    expect(r.mtta_seconds).toBe((60 + 300) / 2);
+  });
+
   it("returns nulls when nothing resolved/acked", async () => {
     const r = await buildReport(new D1Db(env.DB), "2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z");
     expect(r.mttr_seconds).toBeNull();

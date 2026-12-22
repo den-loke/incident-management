@@ -5,7 +5,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { slackToSegments, slackToPlain } from "../web/src/lib/slackText";
 import { invalidSeverityLevel, invalidSeverityReply, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { claimRole, notApplicableText, __setRolesSlackClient } from "../src/roles/service";
 import { RoleStore } from "../src/roles/store";
 import { D1Db } from "../src/status/d1";
@@ -41,6 +41,70 @@ describe("slackToSegments (#159)", () => {
     ]);
     expect(slackToPlain("<https://x.test/a|the runbook> in <#C123|inc-42> &amp; <!here>"))
       .toBe("the runbook in #inc-42 & @here");
+  });
+
+  it("keeps link URLs as href: labelled, bracketed and bare (#529)", () => {
+    expect(slackToSegments("See <https://example.com/runbook|the runbook> and <https://example.com/dash>")).toEqual([
+      { text: "See " },
+      { text: "the runbook", href: "https://example.com/runbook" },
+      { text: " and " },
+      { text: "https://example.com/dash", href: "https://example.com/dash" },
+    ]);
+    expect(slackToSegments("Grafana dashboard: https://example.com/dash. Done")).toEqual([
+      { text: "Grafana dashboard: " },
+      { text: "https://example.com/dash", href: "https://example.com/dash" },
+      { text: ". Done" },
+    ]);
+    expect(slackToSegments("<mailto:ops@example.com|mail ops>")).toEqual([
+      { text: "mail ops", href: "mailto:ops@example.com" },
+    ]);
+  });
+
+  it("decodes &amp; in hrefs and keeps formatting around links (#529)", () => {
+    expect(slackToSegments("<https://x.test/?a=1&amp;b=2|q> https://x.test/p?c=3&amp;d=4")).toEqual([
+      { text: "q", href: "https://x.test/?a=1&b=2" },
+      { text: " " },
+      { text: "https://x.test/p?c=3&d=4", href: "https://x.test/p?c=3&d=4" },
+    ]);
+    expect(slackToSegments("*see <https://x.test/a_b_c|runbook>*")).toEqual([
+      { text: "see ", bold: true },
+      { text: "runbook", bold: true, href: "https://x.test/a_b_c" },
+    ]);
+    // Underscores inside a bare URL are not italics.
+    expect(slackToSegments("https://x.test/_a_/b")).toEqual([
+      { text: "https://x.test/_a_/b", href: "https://x.test/_a_/b" },
+    ]);
+  });
+
+  it("never links other schemes and ignores forged placeholders (#529)", () => {
+    for (const t of ["<javascript:alert(1)|click>", "javascript:alert(1)", "<data:text/html,x|y>", "<ftp://x.test|f>"]) {
+      expect(slackToSegments(t).some((s) => s.href)).toBe(false);
+    }
+    expect(slackToSegments("a\ue000b <https://x.test|x>")).toEqual([
+      { text: "ab " },
+      { text: "x", href: "https://x.test" },
+    ]);
+  });
+
+  it("links URLs whatever the case of their scheme (#531)", () => {
+    expect(slackToSegments("e HTTPS://EXAMPLE.NET/UP f")).toEqual([
+      { text: "e " },
+      { text: "HTTPS://EXAMPLE.NET/UP", href: "HTTPS://EXAMPLE.NET/UP" },
+      { text: " f" },
+    ]);
+    expect(slackToSegments("e <HTTPS://EXAMPLE.NET/UP> f")).toEqual([
+      { text: "e " },
+      { text: "HTTPS://EXAMPLE.NET/UP", href: "HTTPS://EXAMPLE.NET/UP" },
+      { text: " f" },
+    ]);
+    expect(slackToSegments("<Https://x.test/a|the doc>")).toEqual([{ text: "the doc", href: "Https://x.test/a" }]);
+    expect(slackToSegments("<MAILTO:ops@example.com|mail ops>")).toEqual([
+      { text: "mail ops", href: "MAILTO:ops@example.com" },
+    ]);
+    expect(slackToPlain("see <HTTPS://x.test|the doc>.")).toBe("see the doc.");
+    for (const t of ["<JAVASCRIPT:alert(1)|click>", "JavaScript:alert(1)", "<FTP://x.test|f>"]) {
+      expect(slackToSegments(t).some((s) => s.href)).toBe(false);
+    }
   });
 
   it("leaves snake_case, arithmetic and unknown shortcodes alone", () => {

@@ -9,7 +9,9 @@
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
+import type { RoutingPath } from "../status/types";
 import { escapeMrkdwn } from "../slack/escape";
+import { closeStrandedAlerts, insertFiringAlert, recordRefire, resolveOpenAlert } from "./alertStore";
 
 export interface AlertInput {
   title: string;
@@ -23,6 +25,18 @@ export interface AlertInput {
 
 /** Where an alert routes (mirrors incidents.routing_path). See oncall/routing.ts. */
 export type AlertRoute = "internal" | "external";
+
+/**
+ * The routing path an incident opened from this alert takes (#498). An
+ * external-routed alert is a partner's problem ("Partner outage") unless it is a
+ * customer's Zendesk ticket: that says only that a customer reported something,
+ * so it opens Support-led as Minor ("support") without claiming a cause.
+ * SEV1/SEV2 still get a Full response either way (responseFor).
+ */
+export function incidentPathForAlert(alert: { route: string; source?: string | null }): RoutingPath {
+  if (alert.route !== "external") return "internal";
+  return alert.source === "zendesk" ? "support" : "external";
+}
 
 export interface AlertRow {
   id: string;
@@ -187,17 +201,12 @@ async function foldInto(
 ): Promise<{ outcome: IngestOutcome; refired: boolean }> {
   const now = new Date();
   const cutoff = new Date(now.getTime() - DUPLICATE_DELIVERY_MS).toISOString();
-  const res = await env.DB.prepare(
-    `UPDATE oncall_alerts SET refire_count = refire_count + 1, last_fired_at = ?
-      WHERE id = ? AND COALESCE(last_fired_at, received_at) <= ?`,
-  )
-    .bind(now.toISOString(), primary.id, cutoff)
-    .run();
+  const refired = await recordRefire(env, primary.id, now.toISOString(), cutoff);
   const refreshed = await db.get<AlertRow>(
     "SELECT * FROM oncall_alerts WHERE id = ?",
     [primary.id],
   );
-  return { outcome: { result: "deduped", alert: refreshed! }, refired: (res.meta?.changes ?? 0) > 0 };
+  return { outcome: { result: "deduped", alert: refreshed! }, refired };
 }
 
 /** Show the re-fire count on the alert's Slack page. Best-effort. */
@@ -264,12 +273,7 @@ export async function ingestAlert(
     const closed: AlertRow[] = [];
     for (const a of open) {
       // Conditional so two recoveries arriving together close (and announce) once.
-      const res = await env.DB.prepare(
-        "UPDATE oncall_alerts SET status = 'resolved' WHERE id = ? AND status IN ('firing','ack')",
-      )
-        .bind(a.id)
-        .run();
-      if (!res.meta?.changes) continue;
+      if (!(await resolveOpenAlert(env, a.id))) continue;
       closed.push(a);
       // Recovery from the monitoring source (alert webhook, Zendesk solved,
       // partner status page) closes the alert with no person involved.
@@ -282,6 +286,16 @@ export async function ingestAlert(
 
   // firing
   if (dedupKey) {
+    // An open alert whose incident is already resolved is handled by nobody
+    // (#535): a genuine re-fire closes it and opens a fresh alert that pages.
+    // A duplicate delivery (within DUPLICATE_DELIVERY_MS) still just folds.
+    const cutoff = new Date(Date.now() - DUPLICATE_DELIVERY_MS).toISOString();
+    for (const s of await closeStrandedAlerts(env, dedupKey, cutoff)) {
+      await auditSystem(env, input.source ?? "http", "alert.refire_after_resolve", { type: "alert", id: s.id }, {
+        dedup_key: dedupKey,
+        incident_id: s.incident_id,
+      });
+    }
     const open = await openByDedup(db, dedupKey);
     if (open.length > 0) {
       const { outcome: folded, refired } = await foldInto(env, db, open[0]);
@@ -306,25 +320,17 @@ export async function ingestAlert(
   }
 
   const id = uid("alert");
-  const inserted = await env.DB.prepare(
-    `INSERT INTO oncall_alerts (id, source, dedup_key, title, body, severity, status, route, received_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'firing', ?7, ?8
-      WHERE ?3 IS NULL OR NOT EXISTS (
-        SELECT 1 FROM oncall_alerts WHERE dedup_key = ?3 AND status IN ('firing','ack')
-      )`,
-  )
-    .bind(
-      id,
-      input.source ?? "http",
-      dedupKey,
-      input.title,
-      input.body ?? null,
-      input.severity ?? null,
-      input.route ?? "internal",
-      nowIso(),
-    )
-    .run();
-  if (!inserted.meta?.changes && dedupKey) {
+  const inserted = await insertFiringAlert(env, {
+    id,
+    source: input.source ?? "http",
+    dedupKey,
+    title: input.title,
+    body: input.body ?? null,
+    severity: input.severity ?? null,
+    route: input.route ?? "internal",
+    receivedAt: nowIso(),
+  });
+  if (!inserted && dedupKey) {
     // Another delivery of the same alert won the insert: fold into it.
     const open = await openByDedup(db, dedupKey);
     // Concurrent copies are one firing, never a re-fire (#187).
@@ -374,9 +380,14 @@ async function announceRecovery(env: Env, db: D1Db, closed: AlertRow[]): Promise
 
 /** All open (firing/ack) alerts, newest first — for the web On-call section. */
 export async function listOpenAlerts(env: Env): Promise<AlertRow[]> {
-  return new D1Db(env.DB).all<AlertRow>(
-    "SELECT * FROM oncall_alerts WHERE status IN ('firing','ack') ORDER BY received_at DESC",
+  const rows = await new D1Db(env.DB).all<AlertRow & { linked_open: number }>(
+    `SELECT a.*, CASE WHEN i.status IS NOT NULL AND i.status != 'resolved' THEN 1 ELSE 0 END AS linked_open
+       FROM oncall_alerts a LEFT JOIN incidents i ON i.id = a.incident_id
+      WHERE a.status IN ('firing','ack') ORDER BY a.received_at DESC`,
   );
+  // An alert whose incident is resolved is handled by nobody (#535): show it
+  // unlinked, so Create incident and Add to open incident are offered again.
+  return rows.map(({ linked_open, ...a }) => (linked_open ? a : { ...a, incident_id: null, attached_by: null }));
 }
 
 export async function getAlert(env: Env, id: string): Promise<AlertRow | null> {

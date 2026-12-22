@@ -3,16 +3,19 @@
 // web API) to the Incident Durable Object, so declare/update/resolve behave
 // identically regardless of surface. See docs/ARCHITECTURE.md §2.
 
-import { parseRegions, type RegionId } from "../regions";
+import { parseRegions, type RegionId } from "./regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
 import type { SlackClient } from "../clients/slack";
-import { escapeMrkdwn, neutralizeBroadcasts, type ChangeBy } from "../slack/escape";
+import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
+import { visibleText } from "./visibleText";
 import { soakDurationLabel } from "./soakFormat";
+import { setDeclaredField, setLatestUpdate } from "./store";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 /** Build an internal command request for a DO stub. */
 export function commandRequest(command: unknown): Request {
@@ -23,24 +26,17 @@ export function commandRequest(command: unknown): Request {
   });
 }
 
-// One DO per incident, named by the incident id (see router.ts: doId = incidentId).
+// One DO per incident, named by the incident id (see slack/eventRouter.ts: doId = incidentId).
 function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
   return env.INCIDENT.get(env.INCIDENT.idFromName(incidentId));
 }
 
-let declareSlackOverride: ((env: Env) => SlackClient) | undefined;
 /** Test seam: the Slack client declareIncident uses for invites + the source-channel ack. */
 export function __setDeclareSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  declareSlackOverride = f;
+  setClientOverride("declare", f);
 }
 export async function buildDeclareSlack(env: Env): Promise<SlackClient> {
-  if (declareSlackOverride) return declareSlackOverride(env);
-  if (env.AUTH_MODE === "bypass") {
-    const { FakeSlackClient } = await import("../clients/fakeSlack");
-    return new FakeSlackClient(true);
-  }
-  const { WebApiSlackClient } = await import("../clients/slack");
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("declare", env);
 }
 
 /** Who declared and where from, when the declare came from a person in Slack/web. */
@@ -98,6 +94,11 @@ export async function declareIncident(
   routingPath?: RoutingPath,
   origin: DeclareOrigin = {},
 ): Promise<DeclareResult> {
+  // Zero-width characters at the ends are not part of the title (#486).
+  name = visibleText(name);
+  // A body with nothing visible is no body: no ":rotating_light:" post and no
+  // invisible first timeline update, whichever door declared (#505).
+  body = visibleText(body) || undefined;
   if (origin.drill) name = drillName(name);
   // Sequential, human-meaningful id: "INC-1", "INC-2", … The counter DO is the
   // single serialization point so concurrent declares get distinct numbers.
@@ -131,7 +132,7 @@ export async function declareIncident(
   // Affected regions, before the dashboard is posted so the card shows them.
   const regions = parseRegions(origin.regions);
   if (regions.length > 0) {
-    await new D1Db(env.DB).run("UPDATE incidents SET regions = ? WHERE id = ?", [JSON.stringify(regions), incidentId]);
+    await setDeclaredField(env, incidentId, "regions", JSON.stringify(regions));
   }
   // "[E2E] …" / "[DRILL] …" names are practice runs: keep them out of analytics.
   if (isDrillName(name)) await markDrill(env, incidentId);
@@ -293,30 +294,51 @@ export async function postIncidentUpdate(
   status?: IncidentStatus,
   opts: { by?: string; /** Monitoring check-back, nominal ms (#280). */ soakMs?: number } = {},
 ): Promise<boolean> {
+  return (await postIncidentUpdateWithResult(env, incidentId, body, status, opts)).ok;
+}
+
+/** What happened to an update: saved or not, and whether the channel post failed. */
+export interface UpdateResult {
+  /** False only when the incident is resolved (nothing was written). */
+  ok: boolean;
+  /**
+   * Set when the update was saved but couldn't be posted to the incident's
+   * channel (e.g. the channel was archived) (#452).
+   */
+  slackError?: string;
+}
+
+/** postIncidentUpdate, also saying whether the channel post failed (#452). */
+export async function postIncidentUpdateWithResult(
+  env: Env,
+  incidentId: string,
+  body: string,
+  status?: IncidentStatus,
+  opts: { by?: string; /** Monitoring check-back, nominal ms (#280). */ soakMs?: number } = {},
+): Promise<UpdateResult> {
   const latest = latestUpdateParts(body, opts.by);
   const soakMs = status === "monitoring" ? opts.soakMs : undefined;
   // A status change is announced as one (#224): "Status changed from
   // Identified to Monitoring by @x: note", not the bare note, which read as
   // the bot parroting the text back with no sign the status had changed.
   let announce: string | undefined;
+  let prevStatus: IncidentStatus | undefined;
   if (status) {
     const prev = await new D1Db(env.DB)
       .get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [incidentId])
       .catch(() => undefined);
-    announce = statusChangeNotice(prev?.status, status, latest.by, latest.text, soakMs);
+    prevStatus = prev?.status;
+    announce = statusChangeNotice(prevStatus, status, latest.by, latest.text, soakMs);
   }
   const stub = stubForIncident(env, incidentId);
   const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, announce, requireOpen: true }));
-  const out = (await res.json()) as { ok: boolean };
-  if (!out.ok) return false;
+  const out = (await res.json()) as { ok: boolean; slackError?: string };
+  if (!out.ok) return { ok: false };
   if (latest.text) {
     // The pinned card shows the latest human update, who wrote it and when (#224).
     try {
-      await new D1Db(env.DB).run(
-        "UPDATE incidents SET latest_update = ?, latest_update_by = ?, latest_update_at = ? WHERE id = ?",
-        // Defused like the channel post: the card is user text too.
-        [neutralizeBroadcasts(latest.text), latest.by ?? null, new Date().toISOString(), incidentId],
-      );
+      // Defused like the channel post: the card is user text too.
+      await setLatestUpdate(env, incidentId, neutralizeBroadcasts(latest.text), latest.by ?? null);
     } catch {
       /* non-fatal: the update itself is recorded */
     }
@@ -330,10 +352,12 @@ export async function postIncidentUpdate(
       /* non-fatal: without it the incident is simply reminded as usual */
     }
   }
-  if (status && status !== "resolved") {
+  if (status && status !== "resolved" && prevStatus !== status) {
     // A pending resolve request was made against the incident as it was then;
     // a status change since (e.g. back to Investigating) makes it stale, so it
-    // must not be confirmable any more.
+    // must not be confirmable any more. Re-stating the current status with a
+    // note is just an update and keeps the request (#489). If the previous
+    // status couldn't be read, cancel to stay on the safe side.
     try {
       const { cancelResolveRequest } = await import("./jointResolve");
       await cancelResolveRequest(env, incidentId, { status: statusLabel(status) });
@@ -347,7 +371,7 @@ export async function postIncidentUpdate(
   } catch {
     /* non-fatal */
   }
-  return true;
+  return out.slackError ? { ok: true, slackError: out.slackError } : { ok: true };
 }
 
 /**
@@ -397,36 +421,8 @@ function statusLabel(status: IncidentStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-/** Agent path: change severity only if the incident is still open (serialized with resolve). */
 /** Alias kept for the agent (MCP) path. */
 export const postIncidentUpdateIfOpen = postIncidentUpdate;
-
-export async function setSeverityIfOpen(
-  env: Env,
-  incidentId: string,
-  severity: IncidentSeverity,
-  /** Name of the agent making the change, named in the channel notice and timeline. */
-  agent?: ChangeBy,
-): Promise<"ok" | "resolved" | "not_found"> {
-  const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "setSeverityIfOpen", severity, agent }));
-  const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
-  return out.ok ? "ok" : (out.reason ?? "not_found");
-}
-
-/** Set affected regions only while the incident is open, serialized with resolve in its DO. */
-export async function setRegionsIfOpen(
-  env: Env,
-  incidentId: string,
-  regions: RegionId[],
-  /** Name of the agent making the change, named in the channel notice and timeline. */
-  agent?: ChangeBy,
-): Promise<"ok" | "resolved" | "not_found"> {
-  const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "setRegionsIfOpen", regions, agent }));
-  const out = (await res.json()) as { ok: boolean; reason?: "resolved" | "not_found" };
-  return out.ok ? "ok" : (out.reason ?? "not_found");
-}
 
 /** Trigger an on-demand summary (conversational "@bot update please" / "summarize"). */
 export async function summarizeIncidentNow(

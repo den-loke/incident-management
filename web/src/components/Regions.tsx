@@ -1,6 +1,6 @@
 import { Globe2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { REGIONS, type RegionId } from "@/types";
+import { REGIONS, activeRegions, type RegionId } from "@/types";
 
 /** "All regions", or e.g. "Australia, UK". */
 export function regionsLabel(regions: readonly string[] | undefined): string {
@@ -38,16 +38,17 @@ export function RegionPicker({
     );
   function toggle(id: RegionId) {
     const next = value.includes(id) ? value.filter((r) => r !== id) : [...value, id];
-    // Picking every region is the same as all regions.
-    const ordered = REGIONS.map((r) => r.id).filter((r) => next.includes(r));
-    onChange(ordered.length === REGIONS.length ? [] : ordered);
+    // Picking every active region is the same as all regions.
+    const active = activeRegions();
+    const ordered = active.map((r) => r.id).filter((r) => next.includes(r));
+    onChange(ordered.length === active.length ? [] : ordered);
   }
   return (
     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Affected regions">
       <button type="button" disabled={disabled} className={chip(value.length === 0)} aria-pressed={value.length === 0} onClick={() => onChange([])}>
         All regions
       </button>
-      {REGIONS.map((r) => (
+      {activeRegions().map((r) => (
         <button
           key={r.id}
           type="button"

@@ -119,11 +119,19 @@ describe("MCP connector (/mcp)", () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents WHERE name = ?").bind(title).first()).toEqual({ n: 0 });
   });
 
+  it("raise_incident refuses a drill tag padded with zero-width characters (#486)", async () => {
+    expect(await toolError("raise_incident", { name: "[E2E] \u200B\u200B" })).toMatch(/only a drill tag/);
+    expect(await toolError("raise_incident", { name: "\u200B[E2E]" })).toMatch(/only a drill tag/);
+    expect(await toolError("raise_incident", { name: "\u200B\u2060" })).toMatch(/between 1 and 200/);
+  });
+
   it("read tools reject bad filters, periods and limits instead of ignoring them", async () => {
     expect(await toolError("list_incidents", { severity: "critical" })).toMatch(/severity must be one of/);
     expect(await toolError("list_incidents", { routing_path: "everyone" })).toMatch(/routing_path must be one of/);
     expect(await toolError("list_incidents", { limit: "2" })).toBe("error: limit must be a whole number");
     expect(await toolError("list_incidents", { limit: 1.5 })).toBe("error: limit must be a whole number");
+    expect(await toolError("list_incidents", { include_drills: "yes" })).toBe("error: include_drills must be true or false");
+    expect(await toolError("list_incidents", { include_drills: true })).toBeNull();
     expect(await toolError("get_report", { period: "1y" })).toBe("error: period must be one of 7d, 30d, 90d, all");
     expect(await toolError("get_insights", { period: 30 })).toMatch(/period must be one of/);
     expect(await toolError("list_follow_ups", { open_only: "false" })).toBe("error: open_only must be true or false");

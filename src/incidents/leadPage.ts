@@ -18,6 +18,7 @@ import { D1Db } from "../status/d1";
 import { auditSystem } from "../audit/log";
 import { scaledDurationMs } from "../timeScale";
 import type { AlertRow } from "../oncall/alerts";
+import { insertIncidentPage, resolveLeadPagesNoLongerNeeded } from "../oncall/alertStore";
 import { ESCALATE_NUDGE_MIN } from "./escalate";
 
 /** Window before the page, by severity (minutes). Only SEV1/SEV2 qualify. */
@@ -45,7 +46,8 @@ const NEEDS_LEAD = `
  * Cron sweep (1-minute tick). Starts the window for newly qualifying
  * incidents, forgets ones that stopped qualifying before their page, pages the
  * ones whose window has passed, and stops the ladder of a page whose incident
- * has since got an Engineering Lead or been resolved.
+ * no longer needs an Engineering Lead (lead claimed, resolved, severity lowered
+ * or route made internal).
  */
 export async function sweepUnclaimedLeadPages(env: Env, now: Date = new Date()): Promise<{ paged: number }> {
   const db = new D1Db(env.DB);
@@ -58,15 +60,10 @@ export async function sweepUnclaimedLeadPages(env: Env, now: Date = new Date()):
       WHERE paged_at IS NULL
         AND incident_id NOT IN (SELECT i.id FROM incidents i WHERE ${NEEDS_LEAD})`,
   );
-  // A page whose incident now has its Engineering Lead (or is resolved) has
-  // done its job: stop the ladder climbing.
-  await db.run(
-    `UPDATE oncall_alerts SET status = 'resolved'
-      WHERE source = 'lead_unclaimed' AND status = 'firing'
-        AND (incident_id IS NULL
-          OR incident_id IN (SELECT id FROM incidents WHERE status = 'resolved')
-          OR incident_id IN (SELECT incident_id FROM incident_roles WHERE role = 'engineering_lead'))`,
-  );
+  // A page whose incident no longer needs an Engineering Lead has done its
+  // job (lead claimed, resolved) or lost its reason (severity lowered to
+  // SEV3/SEV4, route made internal): stop the ladder climbing (#414).
+  await resolveLeadPagesNoLongerNeeded(env, NEEDS_LEAD);
 
   const rows = await db.all<Candidate>(
     `SELECT i.id, i.name, i.severity, i.is_drill, p.eligible_since
@@ -102,19 +99,17 @@ async function pageForLead(env: Env, r: Candidate, nowIso: string): Promise<bool
 
   const sev = r.severity.toUpperCase();
   const minutes = LEAD_PAGE_MIN[r.severity];
-  await db.run(
-    `INSERT INTO oncall_alerts (id, source, dedup_key, title, body, severity, status, route, received_at, incident_id, attached_by, is_drill)
-     VALUES (?, 'lead_unclaimed', NULL, ?, ?, ?, 'firing', 'internal', ?, ?, NULL, ?)`,
-    [
-      alertId,
-      `${r.id} needs an Engineering Lead: ${r.name}`,
-      `${sev} with no Engineering Lead after ${minutes} min. Join the incident channel and take Engineering Lead.`,
-      r.severity,
-      nowIso,
-      r.id,
-      r.is_drill === 1 ? 1 : 0,
-    ],
-  );
+  await insertIncidentPage(env, {
+    id: alertId,
+    source: "lead_unclaimed",
+    title: `${r.id} needs an Engineering Lead: ${r.name}`,
+    body: `${sev} with no Engineering Lead after ${minutes} min. Join the incident channel and take Engineering Lead.`,
+    severity: r.severity,
+    receivedAt: nowIso,
+    incidentId: r.id,
+    attachedBy: null,
+    isDrill: r.is_drill === 1,
+  });
   const alert = await db.get<AlertRow>("SELECT * FROM oncall_alerts WHERE id = ?", [alertId]);
   const { escalateNew } = await import("../oncall/escalation");
   await escalateNew(env, alert!);

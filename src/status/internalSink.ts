@@ -127,6 +127,7 @@ export class InternalStatusSink implements StatusSink {
   }
 
   async listComponents(): Promise<Component[]> {
-    return this.db.all<Component>("SELECT * FROM components ORDER BY name");
+    // Archived ones included (#465): incidents and windows that name them still show the name.
+    return this.db.all<Component>("SELECT * FROM components ORDER BY position, name");
   }
 }

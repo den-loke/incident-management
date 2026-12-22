@@ -14,6 +14,7 @@ import { RosterEditor } from "@/components/RosterEditor";
 import { fmtDuration } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { uname } from "@/lib/utils";
+import { ackRefusalText, canAckAlert } from "@/lib/oncallAck";
 
 /** Schedules read better with the weekday. */
 const fmtW = (iso: string) => fmt(iso, { weekday: true });
@@ -26,10 +27,12 @@ function AlertStatusBadge({ status }: { status: OncallOpenAlert["status"] }) {
 function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange: () => void; names?: Record<string, string> }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setErr(null);
+    setNote(null);
     try {
       await fn();
       onChange();
@@ -53,11 +56,23 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
       meta={<>Received {fmtW(alert.received_at)}</>}
       aside={
         <>
-          {alert.status === "firing" && (
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => run(() => api.ackAlert(alert.id))}>
+          {canAckAlert(alert) ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const out = await api.ackAlert(alert.id);
+                  if (out.result === "ignored") setNote(ackRefusalText(out.reason));
+                })
+              }
+            >
               {busy ? "…" : "Ack"}
             </Button>
-          )}
+          ) : alert.status === "firing" && alert.route === "external" ? (
+            <span className="text-xs text-muted-foreground">Notice only, nobody paged</span>
+          ) : null}
           {alert.incident_id ? (
             <span className="text-xs text-muted-foreground">Incident linked</span>
           ) : (
@@ -79,8 +94,48 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
           ))}
         </ol>
       )}
+      {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
       {err && <p className="mt-1 text-xs text-muted-foreground">Error: {err}</p>}
     </ListRow>
+  );
+}
+
+/** Plain words for the override form's refusals (#477). */
+const OVERRIDE_ERRORS: Record<string, string> = {
+  already_ended: "that window has already ended. Pick an end time in the future.",
+  window_too_long: "an override can last at most 90 days.",
+  end_before_start: "the end must be after the start.",
+};
+
+/** Cancel button on an override row in "Upcoming shifts". */
+function CancelOverrideButton({ id, who, started, onDone }: { id: string; who: string; started: boolean; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function cancel() {
+    const what = started
+      ? `End ${who}’s override now? The normal rotation takes over straight away.`
+      : `Cancel ${who}’s upcoming override?`;
+    if (!window.confirm(what)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.cancelOncallOverride(id);
+      onDone();
+    } catch (e) {
+      const code = String((e as Error).message);
+      setErr(code === "already_ended" ? "It has already ended." : code === "not_found" ? "It no longer exists." : code);
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <span className="flex items-center gap-2">
+      {err && <span className="text-xs text-bad">{err}</span>}
+      <Button variant="ghost" size="sm" onClick={cancel} disabled={busy}>
+        {busy ? "Cancelling…" : started ? "End now" : "Cancel"}
+      </Button>
+    </span>
   );
 }
 
@@ -116,7 +171,8 @@ function OverrideDialog({
       setEndsAt("");
       onDone();
     } catch (e) {
-      setErr(String((e as Error).message));
+      const code = String((e as Error).message);
+      setErr(OVERRIDE_ERRORS[code] ?? code);
     } finally {
       setBusy(false);
     }
@@ -445,15 +501,25 @@ export function OnCallSection() {
           <Card>
             <CardContent className="p-0">
               {section.upcoming.map((s, i) => (
-                <div key={`${s.responder}-${s.starts_at}`}>
+                <div key={s.id}>
                   {i > 0 && <Separator />}
                   <ListRow
                     className="py-3"
                     title={names?.[s.responder] ?? s.responder_name ?? s.responder}
                     titleExtra={s.is_override ? <Badge variant="secondary">Override</Badge> : null}
                     aside={
-                      <span className="text-xs tabular-nums text-muted-foreground">
-                        {fmtW(s.starts_at)} → {fmtW(s.ends_at)}
+                      <span className="flex items-center gap-3">
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                          {fmtW(s.starts_at)} → {fmtW(s.ends_at)}
+                        </span>
+                        {s.is_override ? (
+                          <CancelOverrideButton
+                            id={s.id}
+                            who={names?.[s.responder] ?? s.responder_name ?? s.responder}
+                            started={new Date(s.starts_at).getTime() <= Date.now()}
+                            onDone={load}
+                          />
+                        ) : null}
                       </span>
                     }
                   />

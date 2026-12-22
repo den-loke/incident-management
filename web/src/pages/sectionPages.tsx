@@ -12,6 +12,7 @@ import { AuditSection } from "@/components/AuditSection";
 import { DecisionGuideSection } from "@/components/DecisionGuideSection";
 import { McpAgentSettings } from "@/components/McpAgentSettings";
 import { SeverityDefinitionsSection } from "@/components/SeverityDefinitionsSection";
+import { PickListsSection } from "@/components/PickListsSection";
 import { FeatureRequestsSection } from "@/components/FeatureRequestsSection";
 import type { StatusResponse } from "@/types";
 import { PageHeader } from "@/components/ui/page";
@@ -117,6 +118,18 @@ export function SeverityDefinitionsPage() {
         description="What each severity means for this team, so everyone picks the same one. Optional: the defaults work as they are."
       />
       <SeverityDefinitionsSection />
+    </div>
+  );
+}
+
+export function RegionsComponentsPage() {
+  return (
+    <div>
+      <PageHeader
+        title="Regions and components"
+        description="What people can pick as affected regions and status-page components. Optional: the defaults work as they are."
+      />
+      <PickListsSection />
     </div>
   );
 }

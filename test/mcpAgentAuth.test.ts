@@ -70,6 +70,18 @@ describe("MCP agent token management", () => {
     expect(list.agents.find((a) => a.id === created.agent.id)?.created_by).toBe(ENG);
   });
 
+  it("refuses a name made only of zero-width characters and strips invisible padding (#491)", async () => {
+    for (const agent_name of ["\u200B\u200B", " \u200C\u2060\uFEFF ", "\u180E\u200D"]) {
+      const res = await api("POST", "/api/mcp-agents", ENG, { agent_name });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toMatch(/between 1 and 120/);
+    }
+    const padded = await api("POST", "/api/mcp-agents", ENG, { agent_name: `\u200B${AGENT_PREFIX}${"p".repeat(120 - AGENT_PREFIX.length)}\u2060` });
+    expect(padded.status).toBe(201);
+    const created = (await padded.json()) as { agent: { agent_name: string } };
+    expect(created.agent.agent_name).toBe(`${AGENT_PREFIX}${"p".repeat(120 - AGENT_PREFIX.length)}`);
+  });
+
   it("revoking via the route disables the token for /mcp", async () => {
     const created = await mint("revoked");
     expect((await mcp(created.token, { jsonrpc: "2.0", id: 1, method: "ping" })).status).toBe(200);

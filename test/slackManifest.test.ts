@@ -38,6 +38,7 @@ const METHOD_SCOPES: Record<string, string[]> = {
   "conversations.invite": ["channels:manage"],
   "conversations.setTopic": ["channels:manage"],
   "conversations.info": ["channels:read"],
+  "conversations.members": ["channels:read"],
   "conversations.history": ["channels:history"],
   "pins.add": ["pins:write"],
   "reactions.add": ["reactions:write"],

@@ -29,7 +29,7 @@ import {
   postAttachPicker,
   tellAlertClicker,
 } from "../oncall/notifier";
-import { attachAlertToIncident, attachRefusalText, listAttachTargets } from "../oncall/attach";
+import { attachAlertToIncident, attachRefusalText, listAttachTargets, releaseStranded } from "../oncall/attach";
 import { ackAlert, isRecoveredUnpromoted, promoteAlertToIncident } from "../oncall/escalation";
 import { getAlert } from "../oncall/alerts";
 import {
@@ -194,8 +194,9 @@ async function applyBlockActions(
   // (not a mapped incident channel), so these are handled BEFORE the channel gate.
   if (action.action_id.startsWith(ACK_ACTION_PREFIX)) {
     const alertId = action.value ?? action.action_id.slice(ACK_ACTION_PREFIX.length);
-    await ackAlert(env, alertId, userId);
-    await auditSlack(env, userId, "alert.ack", { type: "alert", id: alertId });
+    // Audit only a real ack: an ignored one (already acked, recovered) changed nothing (#533).
+    const out = await ackAlert(env, alertId, userId);
+    if (out.result === "acked") await auditSlack(env, userId, "alert.ack", { type: "alert", id: alertId });
     return;
   }
   if (action.action_id.startsWith(CREATE_INCIDENT_ACTION_PREFIX)) {
@@ -218,6 +219,7 @@ async function applyBlockActions(
     const alertId = action.value ?? action.action_id.slice(ATTACH_ACTION_PREFIX.length);
     const channel = payload.channel?.id;
     if (!channel) return;
+    await releaseStranded(env, alertId); // its incident is resolved: offer the pick again (#535)
     const alert = await getAlert(env, alertId);
     if (!alert) return;
     if (alert.incident_id) {
@@ -282,7 +284,7 @@ async function applyBlockActions(
     });
     // Claiming a role answers an escalation too (#279).
     const { acknowledgeEscalation } = await import("../incidents/escalate");
-    const { buildRouterSlack } = await import("../router");
+    const { buildRouterSlack } = await import("./eventRouter");
     await acknowledgeEscalation(env, buildRouterSlack(env), row.incident_id, channelId, userId).catch(() => false);
     return;
   }

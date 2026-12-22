@@ -204,6 +204,45 @@ describe("alert lifecycle", () => {
         .first<{ incident_id: string | null }>();
       expect(alert?.incident_id).toBeNull();
     });
+
+    it("refuses a late Ack click and does not audit it as an ack (#533)", async () => {
+      const key = "test_lc_late_ack";
+      const out = await ingestAlert(env as any, { title: "LC_late_ack", dedup_key: key, route: "external" });
+      if (out.result !== "created") throw new Error("expected created");
+      await ingestAlert(env as any, { title: "LC_late_ack", dedup_key: key, status: "resolved" });
+      expect(await ackAlert(env as any, out.alert.id, "U_LATE_ACK")).toEqual({ result: "ignored", reason: "alert_recovered" });
+
+      const payload = {
+        type: "block_actions",
+        user: { id: "U_LATE_ACK" },
+        channel: { id: FALLBACK },
+        actions: [{ action_id: `${ACK_ACTION_PREFIX}${out.alert.id}`, value: out.alert.id }],
+      };
+      const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+      const ts = String(Math.floor(Date.now() / 1000));
+      const req = new Request("https://example.com/slack/interactivity", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "X-Slack-Request-Timestamp": ts,
+          "X-Slack-Signature": await sign(raw, ts),
+        },
+        body: raw,
+      });
+      const ctx = createExecutionContext();
+      const res = await handleSlackInteractivity(req, env as any, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(res.status).toBe(200);
+
+      const audit = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'alert.ack' AND target_id = ?")
+        .bind(out.alert.id)
+        .first<{ n: number }>();
+      expect(audit?.n).toBe(0);
+      const alert = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?")
+        .bind(out.alert.id)
+        .first<{ status: string }>();
+      expect(alert?.status).toBe("resolved");
+    });
   });
   describe("re-fire while the promoted alert is still open (#183)", () => {
     it("notes the re-fire in the incident channel with the new title", async () => {
@@ -219,11 +258,12 @@ describe("alert lifecycle", () => {
       expect(fake.posted.some((p) => p.channel === FALLBACK)).toBe(false);
     });
 
-    it("just folds when the incident it was promoted to is already resolved", async () => {
+    it("opens a fresh alert when the incident it was promoted to is already resolved (#535)", async () => {
       const key = "test_lc_open_refire_closed";
-      await seedPromoted(key, "inc_lc_open_closed", "C_LC_OPEN_CLOSED", "resolved");
+      const old = await seedPromoted(key, "inc_lc_open_closed", "C_LC_OPEN_CLOSED", "resolved");
       const out = await ingestAlert(env as any, { title: "LC_promoted", dedup_key: key });
-      expect(out.result).toBe("deduped");
+      expect(out.result).toBe("created");
+      if (out.result === "created") expect(out.alert.id).not.toBe(old.id);
       expect(fake.posted.some((p) => p.channel === "C_LC_OPEN_CLOSED")).toBe(false);
     });
   });

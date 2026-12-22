@@ -12,13 +12,11 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
-import { readRegions, regionsLabel, type RegionId } from "../regions";
-import { readComponentIds } from "../incidentComponents";
+import { readRegions, refreshRegions, regionsMrkdwn, type RegionId } from "./regions";
+import { readComponentIds } from "./incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "../roles/store";
 import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { rolesFor } from "../roles/service";
@@ -48,16 +46,14 @@ import {
   CONTROL_SEVERITY_ACTION,
   CONTROL_RESOLVE_ACTION,
 } from "./controls";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test/bypass seam mirroring the other services.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setDashboardSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("dashboard", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("dashboard", env);
 }
 
 const STATUS_LABEL: Record<IncidentStatus, string> = {
@@ -169,7 +165,7 @@ export function dashboardText(s: DashboardState): string {
   const roles = rolesFor(s.routingPath, s.severity)
     .map((r) => `${ROLE_LABEL[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`)
     .join(" · ");
-  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsLabel(s.regions ?? [])} · ${roles}`;
+  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsMrkdwn(s.regions ?? [])} · ${roles}`;
 }
 
 /** Render the unified dashboard card. Buttons reuse existing action_ids so the
@@ -200,7 +196,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
         { type: "mrkdwn", text: `*Status*\n${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}` },
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
         { type: "mrkdwn", text: `*Response*\n${responseLabel(s.routingPath, s.severity)}` },
-        { type: "mrkdwn", text: `*Regions*\n${regionsLabel(s.regions ?? [])}` },
+        { type: "mrkdwn", text: `*Regions*\n${regionsMrkdwn(s.regions ?? [])}` },
         ...(s.components?.length
           ? [{ type: "mrkdwn", text: `*Affected components*\n${escapeMrkdwn(s.components.join(", "))}` }]
           : []),
@@ -307,7 +303,7 @@ export function topicText(s: DashboardState): string {
   const roles = rolesFor(s.routingPath, s.severity).map(
     (r) => `${TOPIC_ROLE[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`,
   );
-  const head = [status, sev, ...roles, regionsLabel(s.regions ?? [])].join(" · ");
+  const head = [status, sev, ...roles, regionsMrkdwn(s.regions ?? [])].join(" · ");
   const latest = s.latestUpdate?.text ? neutralizeBroadcasts(s.latestUpdate.text).replace(/\s+/g, " ").trim() : "";
   if (!latest) return cutMrkdwn(head, TOPIC_MAX);
   const prefix = `${head} · Latest: `;
@@ -341,6 +337,9 @@ async function syncTopic(slack: SlackClient, channel: string, state: DashboardSt
 /** Read the full dashboard state for an incident from D1 + role store. */
 async function readState(env: Env, incidentId: string): Promise<DashboardState | undefined> {
   const db = new D1Db(env.DB);
+  // The card is also refreshed from the incident's Durable Object, which never
+  // passes the Worker's entry point, so load the team's region names here (#465).
+  await refreshRegions(env);
   const inc = await db.get<{
     name: string;
     status: IncidentStatus;

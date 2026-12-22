@@ -12,9 +12,11 @@
 
 import type { Env } from "../env";
 import { recordAudit } from "../audit/log";
+import { visibleText } from "../incidents/visibleText";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { MCP_TOOLS } from "../mcp/server";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 const MAX_ROUNDS = 4; // model turns per question (tool calls in between)
 const MAX_QUESTION = 500;
@@ -106,15 +108,14 @@ export class FakeAskModel implements AskModel {
   }
 }
 
-let modelOverride: ((env: Env) => AskModel) | undefined;
 export function __setAskModel(f: ((env: Env) => AskModel) | undefined): void {
-  modelOverride = f;
+  setClientOverride("askModel", f);
 }
 function buildModel(env: Env): AskModel | null {
-  if (modelOverride) return modelOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeAskModel();
-  if (!env.OPENAI_API_KEY) return null;
-  return new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env));
+  return buildClient<AskModel | null>("askModel", env, {
+    fake: () => new FakeAskModel(),
+    real: () => (env.OPENAI_API_KEY ? new OpenAiAskModel(env.OPENAI_API_KEY, fastModel(env)) : null),
+  });
 }
 
 export interface Citation {
@@ -133,6 +134,8 @@ const systemPrompt = (now: Date) =>
   "Use the provided tools to look up data; never guess numbers, dates, or incident details. " +
   "If the tools don't hold the answer, say so plainly. Answer in a few short sentences or a short list, " +
   "in plain text (no markdown headings). Refer to incidents by id (e.g. INC-42) so they can be linked. " +
+  "list_incidents leaves drills (practice incidents) out unless you pass include_drills: true. For questions about " +
+  "what is open or running right now, or about drills, pass it, and say which incidents are drills. " +
   `Today is ${now.toISOString().slice(0, 10)}.`;
 
 function incidentIdsIn(value: unknown, out: Set<string>, depth = 0): void {
@@ -160,7 +163,8 @@ export async function askQuestion(
   actor: string,
   opts: { now?: Date } = {},
 ): Promise<AskResult> {
-  const question = rawQuestion.trim();
+  // visibleText, not trim(): a question of only zero-width characters is empty too (#497).
+  const question = visibleText(rawQuestion);
   if (!question) return { ok: false, error: "empty_question", message: "Ask a question first." };
   if (question.length > MAX_QUESTION) {
     return { ok: false, error: "question_too_long", message: `Keep questions under ${MAX_QUESTION} characters.` };

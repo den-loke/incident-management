@@ -102,6 +102,23 @@ describe("alert routing — behavior", () => {
     expect(notice).toBeTruthy();
   });
 
+  it("a re-fired external notice keeps its 'not paging on-call' line (#411)", async () => {
+    const out = await ingestAlert(env as any, { title: "RT_refire", dedup_key: KEY, route: "external" });
+    if (out.result !== "created") throw new Error("expected created");
+    await routeNewAlert(env as any, out.alert);
+    // Push the first firing past the duplicate-delivery window so the next one counts as a re-fire.
+    const past = new Date(Date.now() - 60_000).toISOString();
+    await env.DB.prepare("UPDATE oncall_alerts SET received_at = ?, last_fired_at = NULL WHERE id = ?")
+      .bind(past, out.alert.id).run();
+    await ingestAlert(env as any, { title: "RT_refire", dedup_key: KEY, route: "external" });
+    const edit = fake.updated.filter((u) => u.channel === FALLBACK).at(-1);
+    expect(edit).toBeTruthy();
+    const text = JSON.stringify(edit!.blocks);
+    expect(text).toContain("Fired again once");
+    expect(text).toContain("Routed external: not paging on-call. Create incident opens it as");
+    expect(text).not.toContain("oncall_ack:");
+  });
+
   it("default route is internal when unspecified", async () => {
     const out = await ingestAlert(env as any, { title: "RT_default", dedup_key: KEY });
     if (out.result !== "created") throw new Error("expected created");
@@ -118,5 +135,39 @@ describe("alert routing — behavior", () => {
     expect(inc?.routing_path).toBe("external");
     // rename so scoped cleanup (RT_% ... but title is the alert's) catches it:
     await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted' WHERE id = ?").bind(res!.incidentId).run();
+  });
+
+  it("promoting a customer's Zendesk ticket opens it Support-led as Minor, not Partner outage (#498)", async () => {
+    const out = await ingestAlert(env as any, { title: "RT_zendesk", dedup_key: KEY, route: "external", source: "zendesk", severity: "sev3" });
+    if (out.result !== "created") throw new Error("expected created");
+    await routeNewAlert(env as any, out.alert);
+    const notice = fake.postedBlocks.find((b) => b.channel === FALLBACK);
+    const text = JSON.stringify(notice?.blocks);
+    expect(notice?.text).toContain("Customer ticket");
+    expect(text).toContain("Customer ticket");
+    expect(text).not.toContain("Partner outage");
+    expect(text).not.toContain("Upstream/partner");
+    expect(text).toContain("Support-led · Minor");
+    const res = await promoteAlertToIncident(env as any, out.alert.id);
+    expect(res).not.toBeNull();
+    const inc = await env.DB.prepare("SELECT routing_path FROM incidents WHERE id = ?")
+      .bind(res!.incidentId).first<{ routing_path: string }>();
+    expect(inc?.routing_path).toBe("support");
+    await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted_zd' WHERE id = ?").bind(res!.incidentId).run();
+  });
+
+  it("Create incident on an alert whose incident is resolved opens a new incident, not the resolved one (#535)", async () => {
+    const out = await ingestAlert(env as any, { title: "RT_stranded", dedup_key: KEY });
+    if (out.result !== "created") throw new Error("expected created");
+    await env.DB.prepare("INSERT INTO incidents (id, name, status, created_at) VALUES ('inc_rt_old', 'RT_old', 'resolved', ?)")
+      .bind(new Date().toISOString()).run();
+    await env.DB.prepare("UPDATE oncall_alerts SET incident_id = 'inc_rt_old', status = 'ack' WHERE id = ?").bind(out.alert.id).run();
+
+    const res = await promoteAlertToIncident(env as any, out.alert.id);
+    expect(res).not.toBeNull();
+    expect(res!.incidentId).not.toBe("inc_rt_old");
+    const row = await env.DB.prepare("SELECT incident_id FROM oncall_alerts WHERE id = ?").bind(out.alert.id).first<{ incident_id: string }>();
+    expect(row!.incident_id).toBe(res!.incidentId);
+    await env.DB.prepare("UPDATE incidents SET name = 'RT_promoted_stranded' WHERE id = ?").bind(res!.incidentId).run();
   });
 });

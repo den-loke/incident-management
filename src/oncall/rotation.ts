@@ -191,6 +191,34 @@ export async function setOverride(
   return id;
 }
 
+export type CancelOverrideResult =
+  | { result: "cancelled"; responder: string; starts_at: string; ends_at: string; previous_ends_at: string }
+  | { result: "not_found" }
+  | { result: "already_ended" };
+
+/**
+ * End an override early (#477). Nothing is deleted, so history is kept: one
+ * that has started ends now, one still in the future ends at its own start (a
+ * zero-length row that whoIsOnCall and the upcoming list both skip).
+ */
+export async function cancelOverride(env: Env, id: string, now: Date = new Date()): Promise<CancelOverrideResult> {
+  const db = new D1Db(env.DB);
+  const row = await db.get<{ responder: string; starts_at: string; ends_at: string }>(
+    "SELECT responder, starts_at, ends_at FROM oncall_shifts WHERE id = ? AND is_override = 1",
+    [id],
+  );
+  if (!row) return { result: "not_found" };
+  const nowIso = now.toISOString();
+  if (row.ends_at <= nowIso || row.ends_at <= row.starts_at) return { result: "already_ended" };
+  const endsAt = row.starts_at > nowIso ? row.starts_at : nowIso;
+  // Guarded on ends_at so two cancels racing each other can't both report success.
+  const res = await env.DB.prepare("UPDATE oncall_shifts SET ends_at = ? WHERE id = ? AND is_override = 1 AND ends_at = ?")
+    .bind(endsAt, id, row.ends_at)
+    .run();
+  if (!res.meta?.changes) return { result: "already_ended" };
+  return { result: "cancelled", responder: row.responder, starts_at: row.starts_at, ends_at: endsAt, previous_ends_at: row.ends_at };
+}
+
 /**
  * Who is on call at `at`. An override covering `at` wins; otherwise the base
  * shift covering `at`. Shifts held by inactive responders are ignored. Returns null when nobody is scheduled (empty rotation) —

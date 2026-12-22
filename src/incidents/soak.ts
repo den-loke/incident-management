@@ -12,6 +12,7 @@
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { D1Db } from "../status/d1";
+import { endSoak, extendPromptedSoak, startSoak, takeSoakPromptTs } from "./store";
 import type { IncidentStatus } from "../status/types";
 import { CONTROL_RESOLVE_ACTION } from "./controls";
 export { soakDurationLabel } from "./soakFormat";
@@ -26,8 +27,29 @@ export const SOAK_MAX_MS = 7 * 24 * 60 * MINUTE;
 /** What "Extend 24h" adds (nominal time). */
 export const SOAK_EXTEND_MS = 24 * 60 * MINUTE;
 
-const UNIT_MS: Record<string, number> = { m: MINUTE, h: 60 * MINUTE, d: 24 * 60 * MINUTE };
-const DURATION = String.raw`(\d{1,4}(?:\.\d)?)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\b`;
+// Seconds and weeks are read too, then clamped like any other duration, so
+// "for 30s" waits the shortest soak and "for 2 weeks" the longest (#454).
+const UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: MINUTE,
+  h: 60 * MINUTE,
+  d: 24 * 60 * MINUTE,
+  w: 7 * 24 * 60 * MINUTE,
+};
+const DURATION = String.raw`(\d{1,4}(?:\.\d)?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|wks?|weeks?)\b`;
+/**
+ * "for <number> <time word>" that we couldn't read ("for 3 months", "for
+ * 99999h"). Only a number followed by a time word, so "for 3 customers" is
+ * still an ordinary note (#454).
+ */
+const FOR_TIME_WORD = new RegExp(
+  String.raw`^for\s+\d[\d.,]*\s*(?:[smhdwy]|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|wks?|weeks?|fortnights?|mos?|months?|yrs?|years?)\b`,
+  "i",
+);
+
+/** The refusal for a check-back phrase we couldn't read; the status is left alone. */
+export const SOAK_UNREADABLE_TEXT =
+  "I couldn't read that as a check-back time. Try `until 24h: note` or `until 2d: note` (5 minutes to 7 days). The status was not changed.";
 
 function durationMs(amount: string, unit: string): number | undefined {
   const ms = Number(amount) * UNIT_MS[unit[0].toLowerCase()];
@@ -57,12 +79,24 @@ export function parseSoakNote(note: string): SoakRequest | undefined {
 
 /**
  * A note that starts with "until <something>" but isn't a duration we can read
- * ("until banana", "until 0h", "until tomorrow"): the person wanted a soak, so
- * the caller refuses rather than saving the words as the note (#332).
+ * ("until banana", "until 0h", "until tomorrow"), or with "for <number> <time
+ * word>" we can't read ("for 3 months"): the person wanted a soak, so the
+ * caller refuses rather than saving the words as the note (#332, #454).
  */
 export function isUnreadableSoak(note: string): boolean {
   const t = note.trim();
-  return /^until\s+\S/i.test(t) && !parseSoakNote(t);
+  return (/^until\s+\S/i.test(t) || FOR_TIME_WORD.test(t)) && !parseSoakNote(t);
+}
+
+/**
+ * The same, in a message to the bot ("set status to monitoring for 3 months").
+ * Narrower than the slash command: only a number-led phrase counts, so a
+ * conversational "monitoring until the vendor confirms" still just sets the
+ * status (#454).
+ */
+export function isUnreadableSoakMention(raw: string): boolean {
+  const m = raw.match(/\bmonitoring\s+((?:until|for)\s+\d[\s\S]*)$/i);
+  return !!m && isUnreadableSoak(m[1]);
 }
 
 /**
@@ -136,19 +170,15 @@ export async function applySoakOnStatus(
   status: IncidentStatus,
   nominalMs?: number,
 ): Promise<string | undefined> {
-  const db = new D1Db(env.DB);
   if (status === "monitoring") {
     if (!nominalMs) return undefined;
     const until = soakUntil(env, nominalMs);
-    await db.run("UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL WHERE id = ?", [until, incidentId]);
+    await startSoak(env, incidentId, until);
     // A new soak settles an ended one's prompt; the next check-back posts a new one (#357).
     await settleSoakPrompt(env, incidentId, `:eyes: Soak ended. Monitoring again until ${soakSlackDate(until)}.`);
     return until;
   }
-  await db.run(
-    "UPDATE incidents SET monitoring_until = NULL, soak_prompted_at = NULL WHERE id = ? AND monitoring_until IS NOT NULL",
-    [incidentId],
-  );
+  await endSoak(env, incidentId);
   await settleSoakPrompt(
     env,
     incidentId,
@@ -195,10 +225,8 @@ export async function settleSoakPrompt(
       await (await buildDeclareSlack(env)).updateMessage(row.channel, row.soak_prompt_ts, line, soakSettledBlocks(line));
       return true;
     }
-    const claim = await env.DB.prepare("UPDATE incidents SET soak_prompt_ts = NULL WHERE id = ? AND soak_prompt_ts = ?")
-      .bind(incidentId, row.soak_prompt_ts)
-      .run();
-    if (!claim.meta?.changes || !row.channel) return false;
+    const claimed = await takeSoakPromptTs(env, incidentId, row.soak_prompt_ts);
+    if (!claimed || !row.channel) return false;
     const { buildDeclareSlack } = await import("./commands");
     const slack = await buildDeclareSlack(env);
     await slack.updateMessage(row.channel, row.soak_prompt_ts, line, soakSettledBlocks(line));
@@ -250,13 +278,8 @@ export async function extendSoak(env: Env, incidentId: string, now: Date = new D
   const until = new Date(
     Math.min(from + scaledDurationMs(env, SOAK_EXTEND_MS), now.getTime() + scaledDurationMs(env, SOAK_MAX_MS)),
   ).toISOString();
-  const res = await env.DB.prepare(
-    // The Extend click rewrites its own prompt, so the stored ts is done with too (#357).
-    "UPDATE incidents SET monitoring_until = ?, soak_prompted_at = NULL, soak_prompt_ts = NULL WHERE id = ? AND status = 'monitoring' AND soak_prompted_at = ?",
-  )
-    .bind(until, incidentId, inc.soak_prompted_at)
-    .run();
-  if (!res.meta?.changes) {
+  // The Extend click rewrites its own prompt, so the stored ts is done with too (#357).
+  if (!(await extendPromptedSoak(env, incidentId, until, inc.soak_prompted_at))) {
     // Someone else answered the same prompt a moment earlier, or the status moved.
     const now2 = await db.get<{ status: IncidentStatus; monitoring_until: string | null }>(
       "SELECT status, monitoring_until FROM incidents WHERE id = ?",

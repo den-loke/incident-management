@@ -89,6 +89,24 @@ describe("feature request board API", () => {
     expect(await long.json()).toEqual({ error: "title_too_long" });
   });
 
+  it("treats zero-width-only titles and details as empty on create and edit (#537)", async () => {
+    const blank = await api("POST", "/api/feature-requests", ALICE, { title: "\u200B\u200B\u2060" });
+    expect(blank.status).toBe(400);
+    expect(await blank.json()).toEqual({ error: "title_required" });
+
+    const r = await submit(ALICE, "Visible title\u200B", "\u200B\u200B");
+    expect(r).toMatchObject({ title: `${PREFIX}Visible title`, details: null });
+
+    const edit = await api("PATCH", `/api/feature-requests/${r.id}`, ALICE, { title: "\uFEFF\u200C" });
+    expect(edit.status).toBe(400);
+    expect(await edit.json()).toEqual({ error: "title_required" });
+
+    await api("PATCH", `/api/feature-requests/${r.id}`, ALICE, { details: "real details" });
+    const cleared = await api("PATCH", `/api/feature-requests/${r.id}`, ALICE, { details: "\u200B\u200B" });
+    expect(cleared.status).toBe(200);
+    expect((await cleared.json()) as Req).toMatchObject({ title: `${PREFIX}Visible title`, details: null });
+  });
+
   it("one vote per person, toggleable and idempotent", async () => {
     const r = await submit(ALICE, "CSV export");
     const vote = (u: string, voted: boolean) => api("POST", `/api/feature-requests/${r.id}/vote`, u, { voted });
@@ -176,5 +194,10 @@ describe("/incident request", () => {
     const out = await run("request");
     expect(out.text).toContain("Usage: `/incident request <your idea>`");
     expect(out.text).toContain("/requests|Feature requests>");
+  });
+
+  it("a request of only zero-width characters gets the usage reply (#537)", async () => {
+    const out = await run("request \u200B\u2060");
+    expect(out.text).toContain("Usage: `/incident request <your idea>`");
   });
 });

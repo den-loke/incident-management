@@ -68,6 +68,7 @@ export function RosterEditor({
 
   const nameOf = (r: OncallResponder) => names?.[r.id] ?? r.name ?? r.id;
   const onRoster = new Set(responders.map((r) => r.id));
+  const activeCount = responders.filter((r) => r.active).length;
   const engToAdd = engineeringMembers?.filter((id) => !onRoster.has(id)) ?? [];
 
   const shape = rotation
@@ -109,8 +110,14 @@ export function RosterEditor({
                     <Button
                       variant="ghost"
                       size="sm"
-                      disabled={busy}
-                      title={r.active ? "Skip this person in the rotation without removing them" : "Put this person back in the rotation"}
+                      disabled={busy || (!!r.active && activeCount <= 1)}
+                      title={
+                        r.active
+                          ? activeCount <= 1
+                            ? "The rotation needs at least one active person"
+                            : "Skip this person in the rotation without removing them"
+                          : "Put this person back in the rotation"
+                      }
                       onClick={() => run(() => api.updateResponder(r.id, { active: !r.active }))}
                     >
                       {r.active ? "Pause" : "Resume"}

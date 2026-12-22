@@ -11,14 +11,14 @@
 // deletes their own request while it's still open. Engineering changes status
 // and can edit or delete anything (moderation).
 
+import { Body, pathParam } from "../http/validate";
 import type { Env } from "../env";
 import { getSession } from "../auth/oidc";
 import { recordAudit } from "../audit/log";
+import { visibleText } from "../incidents/visibleText";
 import { resolveNames } from "../slack/directory";
 import { escapeMrkdwn } from "../slack/escape";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import {
   STATUS_LABEL,
   boardUrl,
@@ -33,31 +33,25 @@ import {
   validateRequest,
   type RequestStatus,
 } from "./service";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRequestsSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("requests", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("requests", env);
 }
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const v = await request.json();
-    return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+// Title and details: a string (trimmed) or absent. null details means none.
+// A wrong type is refused: it used to save as "" (wiping the details on an
+// edit). Body readers throw BadRequest, answered by the worker's fetch entry.
+// visibleText, not trim(): text of only zero-width characters is empty too (#537).
+const titleOf = (b: Body): string => visibleText(b.string("title", "title_required"));
+const detailsOf = (b: Body): string => visibleText(b.nullableString("details", "invalid_details"));
 
 /** Returns a Response for a feature-request route, or null when the path isn't ours. */
 export async function handleFeatureRequestRoute(
@@ -84,9 +78,9 @@ export async function handleFeatureRequestRoute(
   }
 
   if (url.pathname === base && request.method === "POST") {
-    const body = await readJson(request);
-    const title = str(body?.title);
-    const details = str(body?.details);
+    const b = await Body.from(request);
+    const title = titleOf(b);
+    const details = detailsOf(b);
     const invalid = validateRequest(title, details);
     if (invalid) return json({ error: invalid }, 400);
     const created = await createRequest(env, { title, details, createdBy: me });
@@ -102,13 +96,13 @@ export async function handleFeatureRequestRoute(
 
   const m = url.pathname.match(/^\/api\/feature-requests\/([^/]+)(\/vote)?$/);
   if (!m) return json({ error: "not_found" }, 404);
-  const id = decodeURIComponent(m[1]);
+  const id = pathParam(m[1]);
 
   if (m[2]) {
     if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-    const body = await readJson(request);
-    if (typeof body?.voted !== "boolean") return json({ error: "voted_boolean_required" }, 400);
-    const out = await setVote(env, id, me, body.voted);
+    const voted = (await Body.from(request)).boolean("voted", "voted_boolean_required");
+    if (voted === undefined) return json({ error: "voted_boolean_required" }, 400);
+    const out = await setVote(env, id, me, voted);
     return out ? json(out) : json({ error: "not_found" }, 404);
   }
 
@@ -118,17 +112,18 @@ export async function handleFeatureRequestRoute(
   const ownOpen = existing.created_by === me && existing.status === "open";
 
   if (request.method === "PATCH") {
-    const body = await readJson(request);
+    const b = await Body.from(request);
+    const body = b.raw;
     const patch: { title?: string; details?: string | null; status?: RequestStatus } = {};
-    if (body && "status" in body) {
+    if ("status" in body) {
       if (!isRequestStatus(body.status)) return json({ error: "invalid_status" }, 400);
       if (!triager) return json({ error: "forbidden_not_engineering" }, 403);
       patch.status = body.status;
     }
-    if (body && ("title" in body || "details" in body)) {
+    if ("title" in body || "details" in body) {
       if (!triager && !ownOpen) return json({ error: "forbidden_not_author" }, 403);
-      const title = "title" in body ? str(body.title) : existing.title;
-      const details = "details" in body ? str(body.details) : existing.details ?? "";
+      const title = "title" in body ? titleOf(b) : existing.title;
+      const details = "details" in body ? detailsOf(b) : existing.details ?? "";
       const invalid = validateRequest(title, details);
       if (invalid) return json({ error: invalid }, 400);
       if ("title" in body) patch.title = title;

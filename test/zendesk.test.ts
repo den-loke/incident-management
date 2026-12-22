@@ -59,6 +59,12 @@ describe("Zendesk webhook mapping", () => {
     expect(mapZendeskWebhook({ ticket: { status: "open" } })).toBeNull();
     expect(mapZendeskWebhook({ ticket: { status: "solved" } })).toBeNull();
   });
+  it("treats a subject of only zero-width characters as missing (#517)", () => {
+    expect(mapZendeskWebhook({ ticket: { id: 4, subject: "\u200B\u200B", status: "new" } })).toBeNull();
+    const solved = mapZendeskWebhook({ ticket: { id: 4, subject: " \uFEFF\u200D ", status: "solved" } })!;
+    expect(solved.input.title).toBe("Zendesk ticket 4");
+    expect(mapZendeskWebhook({ ticket: { id: 4, subject: "\u200BRefunds stuck\u2060", status: "new" } })!.input.title).toBe("Refunds stuck");
+  });
 });
 
 describe("Zendesk webhook receiver route", () => {
@@ -71,6 +77,11 @@ describe("Zendesk webhook receiver route", () => {
 
   it("400s an unmappable payload", async () => {
     const r = await post({ ticket: { status: "open" } }); // no subject, no id
+    expect(r.status).toBe(400);
+  });
+
+  it("400s a firing ticket whose subject is only zero-width characters (#517)", async () => {
+    const r = await post({ ticket: { id: "zdtest-zw", subject: "\u200B\u200B", status: "new" } });
     expect(r.status).toBe(400);
   });
 

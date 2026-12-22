@@ -41,3 +41,21 @@ export function fmtSeconds(seconds: number | null): string {
 export function isOverdue(item: { done: boolean; due_at?: string | null }, now = Date.now()): boolean {
   return !item.done && !!item.due_at && Date.parse(item.due_at) < now;
 }
+
+/**
+ * identified_at when it marks a real move to identified, else null. The server
+ * stamps identified_at on the first move to identified *or beyond*, so an
+ * incident resolved straight from investigating has identified_at ==
+ * resolved_at; that is not an identification (#527, same rule as #521).
+ */
+export function realIdentifiedAt(incident: {
+  identified_at: string | null;
+  resolved_at: string | null;
+}): string | null {
+  const { identified_at, resolved_at } = incident;
+  if (!identified_at) return null;
+  if (resolved_at && new Date(identified_at).getTime() === new Date(resolved_at).getTime()) {
+    return null;
+  }
+  return identified_at;
+}

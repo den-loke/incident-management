@@ -274,6 +274,8 @@ export function IncidentActions({
   const [status, setStatus] = useState<IncidentStatus>("monitoring");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // A saved update that didn't reach Slack (#452): shown after the dialog closes.
+  const [notice, setNotice] = useState<string | null>(null);
 
   async function changeSeverity(next: string) {
     setBusy(true);
@@ -311,9 +313,12 @@ export function IncidentActions({
   async function submit() {
     setBusy(true);
     setErr(null);
+    setNotice(null);
     try {
-      if (mode === "update") await api.postUpdate(incidentId, body.trim(), status);
+      let warning: string | undefined;
+      if (mode === "update") warning = await api.postUpdate(incidentId, body.trim(), status);
       else await api.requestResolve(incidentId, body.trim() || undefined);
+      if (warning) setNotice(warning);
       close();
       onDone();
     } catch (e) {
@@ -384,6 +389,11 @@ export function IncidentActions({
         </div>
       </div>
       {err && <p className="mt-2 text-sm text-muted-foreground">Error: {err}</p>}
+      {notice && (
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {notice}
+        </p>
+      )}
 
       <Dialog
         open={mode === "update"}

@@ -6,7 +6,10 @@ Modeled loosely on incident.io, but deliberately narrow: we do **not** build our
 own status-page product (we mirror to statuspage.io), and we ship only the
 integrations we need, starting with the essentials.
 
-**Status:** architecture decided (2026-09-02). Not yet implemented.
+**Status:** built and running on the test environment (decided 2026-09-02). Since the
+2026-12 consolidation, incident writes go through `src/incidents/store.ts` and web
+routes through `src/http/router.ts`; see `docs/architecture-reviews/` for the
+weekly reviews.
 
 ---
 
@@ -40,10 +43,10 @@ more vendors, weaker guarantees).
 | Inbound webhooks (Slack / Statuspage / Recall) | **Worker** (HTTP) | Verify signature, ack `200` in < 3s, hand off. Public HTTPS endpoint, no socket to hold. |
 | Per-incident state + logic | **Durable Object** (one per incident) | Single-threaded actor ⇒ serialized writes; holds incident state; owns the timers. Hibernates when idle. |
 | "Every 15 min" progress update | **DO Alarms** | Per-incident timer, survives restarts, at-least-once, fires unattended. |
-| Retry-heavy multi-step flows | **Workflows** | Durable steps w/ built-in retry + sleep. Recall `507`×10, Statuspage `429` backoff, incident close-out. |
+| Retry-heavy multi-step flows | **Workflows** (not in use; future) | Durable steps w/ built-in retry + sleep. Not bound in `wrangler.jsonc`: retry and backoff (Statuspage `429`, reminders, close-out) live in DO alarms and the 1-minute cron instead. |
 | Incident data / audit log / internal status | **D1** (SQLite) | Incidents, updates, components, transcripts, event log. |
-| Agentic summarization | **OpenAI** via `fetch` | Called from DO/Workflow to derive updates from Slack context. |
-| Transcript-event buffering | **Queues** (optional) | Absorb Recall real-time bursts, feed the DO. |
+| Agentic summarization | **OpenAI** via `fetch` | Called from the DO or Worker to derive updates from Slack context. |
+| Transcript-event buffering | **Queues** (not in use; future) | Absorb Recall real-time bursts, feed the DO. Not bound in `wrangler.jsonc`. |
 | Dashboard auth | **Sign in with Slack (OIDC)** | See §7. |
 
 **Mental model: one Durable Object *is* one incident.** The front Worker routes
@@ -59,6 +62,33 @@ title: if the same title was declared in the last 10 minutes and that incident
 is still open, the counter hands back its number under the same lock, and the
 second declarer is pointed at (and invited to) the existing channel instead of
 getting a second incident (#147). Alerts and the practice API always mint.
+
+**Who writes the `incidents` row, and how writes are serialized (#416, #417).**
+Every write to `incidents` is a named function in `src/incidents/store.ts`
+(severity, route, regions and components, soak and reminder bookkeeping, drill
+flag/keep/purge, latest update, AI summary). The one exception is
+`src/status/internalSink.ts`, which owns the lifecycle insert and the status and
+lifecycle timestamps. `test/architecture.test.ts` fails if any other file writes
+the table. Writes stay in the Worker: routing every field change through the
+incident DO would add a round trip to Slack's 3-second ack path. Instead each
+change is a compare-and-swap in one D1 statement (`... WHERE id = ? AND status
+!= 'resolved' AND <column> IS <what we read>`), retried a few times on a lost
+race, and its timeline line is written only for a change that landed. So two
+people changing a field together can't both announce "from X", and a change can
+never land on a resolved incident. Web, Slack and the MCP agent tools call the
+same setters, one path per field. The DO keeps what is genuinely its own: the
+alarm loop, `postUpdate` (open-only updates) and `resolve`. Known trade-off: a
+severity change racing a resolve can write its timeline line just after
+"Resolved"; the change itself is still refused.
+
+**Who writes `oncall_alerts` (#432).** Every write to the alert row is a named
+function in `src/oncall/alertStore.ts`: ingest and refire, ack and resolve, the
+Create incident claim, release and link, Add to open incident, the lead and
+drill pages, and the purge unlink. `test/architecture.test.ts` fails if any
+other file writes the table. Each guard lives with its statement. The link after
+a promotion only lands while the alert is still unlinked, so an attach that
+slipped in after the claim expired is never overwritten; the promotion reports
+the incident the alert is already in.
 
 > Runtime is Cloudflare Workers (`workerd`), TypeScript. Note this is **not** the
 > Bun runtime — production code runs on `workerd`. Use `nodejs_compat` where a
@@ -110,6 +140,18 @@ translation.
 - **Components** (e.g. `API`, `Dashboard`, `Webhooks`), each carrying a status:
   `operational` · `degraded_performance` · `partial_outage` · `major_outage` ·
   `under_maintenance`.
+  The list is one of the optional settings (#465): seeded by migrations 0025 and
+  0050, and editable on the web `Regions and components` page (`/api/lists/components`).
+  Ids never change (rename edits `name` only, so the Statuspage mirror's ids and
+  stored incident arrays keep pointing at the same component) and nothing is
+  deleted: archiving (`archived_at`) takes a component out of the pickers but
+  leaves its stored status alone. A component added there has no Statuspage
+  counterpart until one with the same id exists in Statuspage.
+- **Affected regions** live in the `regions` table on the same terms (seeded
+  `au`, `sg`, `uk`, `us`; `/api/lists/regions`). Incidents and maintenance windows
+  store a JSON array of region ids, where `[]` means all regions, including any
+  added later. Pickers read a per-isolate cache (`src/incidents/regions.ts`)
+  refreshed at the Worker's entry points, like the severity definitions.
 - **Incident lifecycle:** `investigating → identified → monitoring → resolved`.
 - **Incident updates:** an append-only timeline (body + status + timestamp),
   matching how Statuspage appends `incident_updates`.
@@ -151,6 +193,30 @@ DO ──sink.applyIncidentUpdate(...)──▶ MultiSink
 - Statuspage's own outbound webhooks (2xx within 30s) are handled by the front
   Worker if/when we subscribe.
 
+### Drill vs real: one policy for anything that leaves the incident
+
+`src/incidents/drillPolicy.ts` decides whether an incident may reach an outside
+system (`mayReach`: Statuspage, Jira) and who is on call for it (`onCallFor`:
+the drill rotation for a drill, the real rotation otherwise). Callers ask it
+instead of reading `is_drill` themselves. An incident that can't be read is
+treated as the safe answer: it reaches nothing and names nobody, so a failed
+lookup never pages or names a real engineer in a drill. Read-only `is_drill = 0`
+filters in reporting SQL stay where they are: they decide what is shown, not
+what is sent. `test/architecture.test.ts` keeps new callers on the policy.
+
+### Web request bodies: one validator
+
+Web routes read JSON bodies with `Body` (`src/http/validate.ts`). A field of the
+wrong type or shape is refused with a 400 carrying the route's own error code
+(the web UI and agents key messages off it); it is never dropped or coerced to a
+default. That rule exists because coercion lost data: a post-mortem save with a
+wrong-typed field wiped it, a non-list `action_items` deleted every item, and
+`done: "true"` reopened an action item. A malformed item inside `action_items`
+is refused too, rather than skipped. Readers throw `BadRequest`, which the
+worker's fetch entry turns into the response. Only the signed webhooks (raw
+bytes for the signature) and the MCP endpoint (JSON-RPC parse errors) read raw
+bodies; `test/architecture.test.ts` enforces it.
+
 ---
 
 ## 7. Auth — Sign in with Slack (OIDC), single-workspace allow-list
@@ -166,6 +232,17 @@ DO ──sink.applyIncidentUpdate(...)──▶ MultiSink
 - Auth applies to **dashboard/web-UI routes only**. Webhook routes authenticate
   independently by HMAC signature (Slack) / API token (Recall) and never touch
   OIDC.
+- **The session check happens once, in the router** (`src/http/router.ts`,
+  #421). Every HTTP route is a row in an ordered table, one file per area in
+  `src/http/routes/`: `authed(...)` rows answer 401 before their handler runs
+  without a session, `open(...)` rows are public and authenticate themselves
+  (signed webhooks, the MCP bearer token, the sign-in pages, and the
+  feature-request and practice families). First match wins; a handler may
+  return `null` to decline, and a request no route takes falls through to the
+  legacy redirect, the JSON 404 for `/api/*`, then the SPA. `src/index.ts` keeps
+  only the Durable Object exports, `fetch` → router and `scheduled`.
+  `test/httpRouter.test.ts` lists every public route, so making a route public
+  is a deliberate test change.
 - `AUTH_MODE=bypass` (E2E deployment + test runner) stubs a Slack session with a
   fake user in the configured `team_id`. See §9.
 
@@ -240,7 +317,7 @@ test, not the backbone.
 | `STATUSPAGE_API_BASE` | Override the Statuspage API URL (a fake, in tests) | ⬜ optional |
 | `RECALLAI_API_KEY` + region | Call transcription (later) | ⬜ optional |
 | `JIRA_BASE_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN` / `JIRA_PROJECT_KEY` | Post-mortem action-item export to Jira | ⬜ optional |
-| `ONCALL_TZ` | Rotation changeover timezone (default `Australia/Melbourne`) | ⬜ (default) |
+| `ONCALL_TZ` | Rotation changeover timezone (default `Australia/Melbourne`); also the zone the bot gives times in when answering questions (UTC when unset) | ⬜ (default) |
 | `ONCALL_ROTATION_DAYS` | Shift length in days (default 7 = weekly) | ⬜ (default) |
 | `ONCALL_ACK_TIMEOUT_MIN` | Minutes before escalating a level (default 10) | ⬜ (default) |
 | `ONCALL_MANAGER` | Slack user id — level-1 backstop mention | ⬜ optional |
@@ -257,7 +334,8 @@ test, not the backbone.
 | MCP agent tokens | Managed on the web **MCP agents** page. Only Engineering team members can create or revoke them. Individual credentials are SHA-256 hashed in D1, shown only on creation, and immediately revocable. A token only works while its creator is still on the Engineering team. `POST /mcp` is disabled until a token exists. Replaces the old shared `MCP_TOKEN` secret. | ✅ managed in app |
 | `DEPLOYMENT_ENV` | Deployment marker var: `test` or `production` (set per env in `wrangler.jsonc`). Only exact `test` permits the practice API and time compression; unset = both disabled | ✅ var |
 | `PRACTICE_API_TOKEN` | Bearer token for the practice API at `/api/practice/*`. Set as a secret on the **test** env only, never production; unset = practice API disabled | ⬜ test env only |
-| `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod | ⬜ (E2E only) |
+| `AUTH_MODE` | `bypass` for E2E; unset/`slack` in prod. About sign-in only; whether integrations are faked is `FAKE_INTEGRATIONS` | ⬜ (E2E only) |
+| `FAKE_INTEGRATIONS` | Replace Slack Web API and OpenAI clients with in-process fakes (`src/clients/deps.ts`, the one place that builds them). Unset = follow `AUTH_MODE=bypass` (the old behaviour); `1`/`true` forces fakes on, `0`/`false` forces them off. Ignored when `DEPLOYMENT_ENV=production`, so production follows `AUTH_MODE` alone | ⬜ (optional, dev/test) |
 | `SEVERITY_SCHEME` | Severity naming: `sev` (SEV1–SEV3, default), `p0` (P0–P3) or `p1` (P1–P4). Ranks are stored as `sev1`–`sev4` whatever the scheme; the P schemes add a fourth, lowest tier that behaves like the third. Set in `wrangler.jsonc` vars. What each tier *means* is not a var: it is the optional Severity definitions page (`/severity-definitions`, table `severity_definitions`, defaults in `src/status/severityDefinitions.ts`, #383) | ⬜ (optional) |
 | `TIME_SCALE` | Test-only response-timer divisor, default 1; configured as `60` in `env.test` only | ⬜ (test only) |
 
@@ -282,7 +360,9 @@ policy durations; elapsed ages and stored timestamps remain real wall-clock time
 ## 11. Decided vs open
 
 **Decided (2026-09-02):**
-- Platform: Cloudflare-native (Workers, DO + Alarms, Workflows, D1, Queues).
+- Platform: Cloudflare-native (Workers, DO + Alarms, D1, cron triggers). Workflows and
+  Queues were planned but are not in use: retry and backoff live in DO alarms and the
+  1-minute cron.
 - Single Slack workspace per installation.
 - Slack HTTP Events API in (HMAC/Web Crypto), Web API out, `cloudflared` tunnel for local dev.
 - One Durable Object per incident, owns the 15-min alarm.

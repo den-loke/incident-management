@@ -12,9 +12,11 @@
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme } from "../status/severityScheme";
 import type { Env } from "../env";
+import { visibleText } from "./visibleText";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
 import { isRoutingPath, type IncidentStatus, type IncidentSeverity, type RoutingPath } from "../status/types";
+import { buildClient, setClientOverride } from "../clients/deps";
 
 export type IntentAction =
   | "update" // post a status update (text = body)
@@ -107,6 +109,41 @@ export function invalidSeverityReply(level: string): string {
   return `There's no ${level}. Severity is ${codes.slice(0, -1).join(", ")} or ${codes[codes.length - 1]}.`;
 }
 
+/**
+ * The reply to a command that came back without the one thing it needs: an
+ * escalate with no person, a status, severity or route with no value. Without
+ * it the bot said nothing at all, which reads as "the page went out" (#453).
+ * Undefined for actions that never miss a field.
+ */
+export function missingFieldReply(action: IntentAction): string | undefined {
+  switch (action) {
+    case "escalate":
+      return "Who should I page? I can only page a person, not @here, a channel or a team name. Mention them, for example `escalate to @name`. Nobody was paged.";
+    case "status":
+      return "Which status? Say `set status to investigating`, `identified` or `monitoring`. Nothing changed.";
+    case "severity": {
+      const codes = selectableSeverities().map(severityCode);
+      return `Which severity? Say \`set severity to ${codes[1] ?? codes[0]}\`; the levels are ${codes.slice(0, -1).join(", ")} and ${codes[codes.length - 1]}. Nothing changed.`;
+    }
+    case "route":
+      return "Support only or needs Engineering? Say `support only` or `needs engineering`. Nothing changed.";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * A Slack user id from a model's `target`: bare (U123) or as a mention token
+ * (<@U123|name>). Anything else ("here", "database team", "#infra") is not a
+ * person to page and is dropped, so it can't be DMed as if it were (#453).
+ */
+export function userIdTarget(target: unknown): string | undefined {
+  if (typeof target !== "string") return undefined;
+  const t = target.trim();
+  const m = /^<@([A-Z0-9_]+)(?:\|[^>]*)?>$/i.exec(t) ?? /^@?([UW][A-Z0-9_]{2,})$/.exec(t);
+  return m ? m[1] : undefined;
+}
+
 /** The first severity level named in the text, in the stored form or the scheme's codes (#381). */
 export function severityInText(lower: string): IncidentSeverity | undefined {
   for (const m of lower.matchAll(/\b(sev[1-4]|p[0-4])\b/g)) {
@@ -133,7 +170,7 @@ export function ruleClassify(raw: string): Intent {
   // changes the incident (#200); it's answered instead. The model classifier
   // makes that call itself.
   const readOnly = intent.action === "unknown" || intent.action === "summarize";
-  return !readOnly && isQuestion(raw) ? { action: "unknown" } : intent;
+  return !readOnly && isQuestion(raw) ? { action: "unknown" } : normalizeIntent(raw, intent);
 }
 
 function keywordIntent(raw: string): Intent {
@@ -215,6 +252,43 @@ export function isEmptyUpdateInstruction(raw: string): boolean {
   return /^(?:please\s+)?(?:post\s+)?(?:an?\s+)?(?:incident\s+)?update\s*:\s*$/i.test(stripMention(raw));
 }
 
+/**
+ * An instruction to set the status to resolved or closed ("set status resolved",
+ * "status: resolved", "mark as resolved", "set status to closed"). Resolving is
+ * the joint resolve request, not a status change, so these start it like
+ * `resolve` does. The model classifier can only return the open statuses, and
+ * used to drop them to `unknown`, which the answerer turned into "I can't change
+ * the incident status here" (#437). A question ("is the status resolved?") does not match.
+ */
+export function isResolveStatusCommand(raw: string): boolean {
+  return resolveStatusNote(raw) !== null;
+}
+
+/** The note after a resolve-status command ("set status resolved: cdn purged" → "cdn purged"), "" when none, null when not one. */
+function resolveStatusNote(raw: string): string | null {
+  if (isQuestion(raw)) return null;
+  const text = stripMention(raw).trim();
+  const done = "(?:resolved|closed)";
+  const m =
+    new RegExp(`^(?:please\\s+)?(?:(?:set|change|move|update|switch)\\s+)?(?:the\\s+)?(?:incident(?:'s)?\\s+)?status\\s*(?:to|as|:|=|->)?\\s*${done}\\b`, "i").exec(text) ??
+    new RegExp(`^(?:please\\s+)?(?:mark|set|move)\\s+(?:it\\s+|this\\s+|(?:the\\s+)?incident\\s+)?(?:as\\s+|to\\s+)?${done}\\b`, "i").exec(text);
+  return m ? text.slice(m[0].length).replace(/^[\s:,.;\-—–]+/, "").trim() : null;
+}
+
+/**
+ * Make a model intent safe to apply: a `status` the incident can't be set to
+ * (resolved/closed) becomes the resolve request, and anything else outside the
+ * open statuses is dropped to `unknown` rather than applied (#437).
+ */
+export function normalizeIntent(raw: string, intent: Intent): Intent {
+  const note = resolveStatusNote(raw);
+  if (note !== null) return { action: "resolve", text: note || undefined };
+  if (intent.action === "status" && !(STATUSES as readonly string[]).includes(String(intent.status))) {
+    return /^(?:resolved?|closed?)$/i.test(String(intent.status ?? "").trim()) ? { action: "resolve", text: intent.text } : { action: "unknown" };
+  }
+  return intent;
+}
+
 /** Real OpenAI-backed classifier (JSON mode). Falls back to rules on any error. */
 export class OpenAiIntentClassifier implements IntentClassifier {
   constructor(
@@ -243,7 +317,7 @@ export class OpenAiIntentClassifier implements IntentClassifier {
                 "Fields: action (one of update|status|severity|escalate|summarize|resolve|route|unknown), " +
                 "text (string, optional — the update/escalate message; for status, only an explicit note that follows the new status, " +
                 "never words of the command itself such as \"this\" in \"mark this as monitoring\"; omit when there is none), " +
-                "status (investigating|identified|monitoring, optional), " +
+                "status (investigating|identified|monitoring, optional; setting the status to resolved or closed is the resolve action, not status), " +
                 `severity (${selectableSeverities().map(severityCode).join("|")}, optional; the team's severity scale, worst first), ` +
                 "target (a Slack user id like U123 parsed from a <@…> mention, optional), " +
                 "routing_path (support|internal|external, for route: support = Support-led, minor, no Engineering needed; " +
@@ -261,12 +335,12 @@ export class OpenAiIntentClassifier implements IntentClassifier {
       const parsed = JSON.parse(data.choices?.[0]?.message?.content ?? "{}") as Partial<Intent>;
       const action = (parsed.action ?? "unknown") as IntentAction;
       // A target may come back bare (U123) or the model may miss it; backfill from text.
-      const target = parsed.target ?? firstUserMention(text);
+      const target = userIdTarget(parsed.target) ?? firstUserMention(text);
       const routing_path = isRoutingPath((parsed as { routing_path?: unknown }).routing_path)
         ? ((parsed as { routing_path?: RoutingPath }).routing_path)
         : undefined;
       const severity = parseSeverity(parsed.severity) ?? undefined;
-      return { action, text: parsed.text, status: parsed.status, severity, target, routing_path };
+      return normalizeIntent(raw, { action, text: parsed.text, status: parsed.status, severity, target, routing_path });
     } catch {
       return ruleClassify(raw); // network/parse failure → deterministic fallback
     }
@@ -283,14 +357,18 @@ export class FakeIntentClassifier implements IntentClassifier {
 }
 
 // --- Injection seam (mirrors the Summarizer seam in incident.ts). ---
-let classifierOverride: ((env: Env) => IntentClassifier) | undefined;
 export function __setIntentClassifier(f: ((env: Env) => IntentClassifier) | undefined): void {
-  classifierOverride = f;
+  setClientOverride("intentClassifier", f);
 }
 export function buildIntentClassifier(env: Env): IntentClassifier {
-  if (classifierOverride) return classifierOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIntentClassifier();
-  return new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
+  return buildClient<IntentClassifier>("intentClassifier", env, {
+    fake: () => new FakeIntentClassifier(),
+    // No API key: the rule-based fake, as before.
+    real: () =>
+      env.OPENAI_API_KEY
+        ? new OpenAiIntentClassifier(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env))
+        : new FakeIntentClassifier(),
+  });
 }
 
 /** What applyIntent did, so the router can report / the bot can confirm. */
@@ -302,7 +380,9 @@ export type IntentOutcome =
   /** Refused: an escalation to yourself or an app; the asker was told why (#335). */
   | { applied: "refused_escalate" }
   /** A Support-led route asked for at SEV1/SEV2 (#366). */
-  | { applied: "refused_route" };
+  | { applied: "refused_route" }
+  /** A Monitoring check-back time we couldn't read; the asker was told (#454). */
+  | { applied: "refused_soak" };
 
 /**
  * Dispatch a classified intent through the SHARED command functions — the same
@@ -325,24 +405,36 @@ export async function applyIntent(
     // Visible in the channel (#157): an ephemeral was easy to miss, and the
     // rest of the channel should also learn the incident is closed.
     const { resolvedReply } = await import("./openGuard");
-    const { buildRouterSlack } = await import("../router");
+    const { buildRouterSlack } = await import("../slack/eventRouter");
     await buildRouterSlack(env).postMessage(channelId, resolvedReply(incidentId, userId)).catch(() => {});
     return { applied: "refused_resolved" };
   };
 
   switch (intent.action) {
     case "update": {
-      const body = intent.text?.trim() || `Update requested by <@${userId}>.`;
+      // Zero-width characters alone are no text (#483).
+      const body = visibleText(intent.text) || `Update requested by <@${userId}>.`;
       if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) return refuse();
       return { applied: "update" };
     }
     case "status": {
       if (!intent.status) return { applied: "unknown" };
       // "monitoring until 24h: fix deployed" starts a soak with a check-back time (#280).
-      const { parseSoakMention, parseSoakNote } = await import("./soak");
-      const typed = intent.text?.trim() ?? "";
+      const { parseSoakMention, parseSoakNote, isUnreadableSoak, isUnreadableSoakMention, SOAK_UNREADABLE_TEXT } = await import("./soak");
+      const typed = visibleText(intent.text);
       const inNote = intent.status === "monitoring" ? parseSoakNote(typed) : undefined;
       const soak = inNote ?? (intent.status === "monitoring" && raw ? parseSoakMention(stripMention(raw)) : undefined);
+      // A check-back time we can't read ("for 3 months") is refused, not
+      // silently dropped: the asker would think reminders were paused (#454).
+      if (
+        intent.status === "monitoring" &&
+        !soak &&
+        ((/^(?:until|for)\s+\d/i.test(typed) && isUnreadableSoak(typed)) || (raw && isUnreadableSoakMention(stripMention(raw))))
+      ) {
+        const { buildRouterSlack } = await import("../slack/eventRouter");
+        await buildRouterSlack(env).postEphemeral(channelId, userId, SOAK_UNREADABLE_TEXT).catch(() => {});
+        return { applied: "refused_soak" };
+      }
       // The note never repeats the check-back phrase: what follows it, as typed.
       const rest = soak ? soak.rest : typed;
       const note = rest || `Status set to *${intent.status}* by <@${userId}>.`;
@@ -356,8 +448,12 @@ export async function applyIntent(
       return { applied: "severity" };
     }
     case "escalate": {
+      // Nobody is pulled into a closed incident (#540). Checked before the
+      // target, so the asker isn't sent off to pick a person first.
+      const { isIncidentResolved } = await import("./openGuard");
+      if (await isIncidentResolved(env, incidentId)) return refuse();
       if (!intent.target) return { applied: "unknown" };
-      const { buildRouterSlack } = await import("../router");
+      const { buildRouterSlack } = await import("../slack/eventRouter");
       const slack = buildRouterSlack(env);
       const reason = intent.text ? `: “${intent.text}”` : ".";
       const { escalateToUser, escalateRefusal } = await import("./escalate");
@@ -386,7 +482,7 @@ export async function applyIntent(
       if (outcome === "resolved") return refuse();
       if (outcome === "full_required") {
         const { FULL_RESPONSE_REQUIRED } = await import("../status/types");
-        const { buildRouterSlack } = await import("../router");
+        const { buildRouterSlack } = await import("../slack/eventRouter");
         await buildRouterSlack(env).postEphemeral(channelId, userId, `${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`).catch(() => {});
         return { applied: "refused_route" };
       }

@@ -13,6 +13,7 @@ import { D1Db } from "../status/d1";
 import type { Responder } from "./rotation";
 import { generateShifts, nextResponder } from "./rotation";
 import { resolveNames } from "../slack/directory";
+import { visibleText } from "../incidents/visibleText";
 
 export interface ResponderInput {
   id: string; // Slack user id (U…)
@@ -48,7 +49,7 @@ async function regenerateFutureShifts(env: Env): Promise<void> {
 export async function addResponder(env: Env, input: ResponderInput): Promise<Responder> {
   if (!isUserId(input.id)) throw new Error("invalid_user_id");
   const db = new D1Db(env.DB);
-  let name = input.name?.trim();
+  let name = visibleText(input.name);
   if (!name) {
     const names = await resolveNames(env, [input.id]);
     name = names[input.id] ?? input.id;
@@ -65,7 +66,10 @@ export async function addResponder(env: Env, input: ResponderInput): Promise<Res
   return row!;
 }
 
-/** Update a responder's name / phone / active flag. */
+/** Update a responder's name / phone / active flag. Pausing (deactivating) the
+ * LAST active responder is refused with `min_one`, as removing them is: the
+ * rotation must keep at least one person on call (#525). Throws
+ * `Error("min_one")` without changing anything. */
 export async function updateResponder(
   env: Env,
   id: string,
@@ -74,13 +78,17 @@ export async function updateResponder(
   const db = new D1Db(env.DB);
   const existing = await db.get<Responder>("SELECT id, name, phone, active, sort_order FROM oncall_responders WHERE id = ?", [id]);
   if (!existing) return null;
-  const name = patch.name?.trim() || existing.name;
+  const name = visibleText(patch.name) || existing.name;
   const phone = patch.phone === undefined ? existing.phone : patch.phone;
   const active = patch.active === undefined ? existing.active : patch.active ? 1 : 0;
   // Deactivating someone takes them off call now, not at the next changeover:
   // hand the base shift they are holding to the next active responder in the
   // rotation (computed before the flag flips, while they still have a place).
   const deactivating = existing.active === 1 && active === 0;
+  if (deactivating) {
+    const others = await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM oncall_responders WHERE active = 1 AND id != ?", [id]);
+    if ((others?.n ?? 0) === 0) throw new Error("min_one"); // keep at least one active responder
+  }
   const successor = deactivating ? await nextResponder(env, id) : null;
   await db.run("UPDATE oncall_responders SET name = ?, phone = ?, active = ? WHERE id = ?", [name, phone, active, id]);
   if (deactivating && successor && successor.id !== id) {

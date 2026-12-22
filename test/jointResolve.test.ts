@@ -10,6 +10,7 @@ import {
   requestResolve,
   confirmResolve,
   getResolutionRequest,
+  confirmedResolveBlocks,
 } from "../src/incidents/jointResolve";
 import { applyReaction } from "../src/incidents/suggestions";
 import { __setPostmortemSummarizer } from "../src/postmortem/service";
@@ -147,6 +148,39 @@ describe("joint sign-off resolve", () => {
     expect(await getResolutionRequest(env as any, id)).toBeNull();
   });
 
+  it("treats a note with nothing visible as no note (#523)", async () => {
+    for (const blank of ["\u2060\u200b", "   "]) {
+      const id = await declare(`Blank note ${JSON.stringify(blank)}`);
+      const ch = await channelOf(id);
+      const req = await requestResolve(env as any, id, ch, "U_ENG", blank);
+      expect(req?.note).toBeNull();
+
+      expect((await confirmResolve(env as any, id, "U_SUPPORT")).ok).toBe(true);
+      const bodies = (
+        await new D1Db(env.DB).all<{ body: string; status: string }>(
+          "SELECT body, status FROM incident_updates WHERE incident_id = ? ORDER BY created_at, rowid",
+          [id],
+        )
+      ).map((u) => u.body);
+      expect(bodies).toContain("Resolve requested by U_ENG.");
+      expect(bodies.some((b) => /\u200b|\u2060/.test(b) || /^\s*$/.test(b))).toBe(false);
+      expect(bodies.at(-1)).toBe("Incident resolved.");
+    }
+  });
+
+  it("a request stored with an invisible note still resolves with the default text (#523)", async () => {
+    const id = await declare("Legacy blank note");
+    await env.DB.prepare("INSERT INTO incident_resolution_requests (incident_id, requested_by, note) VALUES (?, ?, ?)")
+      .bind(id, "U_ENG", "\u200b ")
+      .run();
+    expect((await confirmResolve(env as any, id, "U_SUPPORT")).ok).toBe(true);
+    const last = await new D1Db(env.DB).get<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      [id],
+    );
+    expect(last?.body).toBe("Incident resolved.");
+  });
+
   it("refuses confirm by the same person who requested", async () => {
     const id = await declare();
     const ch = await channelOf(id);
@@ -188,6 +222,12 @@ describe("joint sign-off resolve", () => {
     expect(blocks).toContain("confirmed by <@U0SUPPORT>");
     expect(blocks).toContain("Requested by <@U0ENGINEER>");
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("a broadcast in the resolve note stays inert on the confirmed card (#539)", () => {
+    const card = JSON.stringify(confirmedResolveBlocks("U0ENGINEER", "U0SUPPORT", "<!channel> rolled back"));
+    expect(card).not.toContain("<!channel>");
+    expect(card).toContain("rolled back");
   });
 
   async function statusOf(id: string): Promise<string | undefined> {
@@ -239,6 +279,8 @@ describe("joint sign-off resolve", () => {
     __setJointResolveSlackClient(() => slack);
     const id = await declare("Status moved after request");
     const ch = await channelOf(id);
+    // Declared as Investigating; move on first so "it came back" is a real change (#489).
+    expect(await postIncidentUpdate(env as any, id, "watching", "monitoring")).toBe(true);
     await requestResolve(env as any, id, ch, "U0MANAGER", "workaround is holding");
     const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
 
@@ -266,6 +308,23 @@ describe("joint sign-off resolve", () => {
     await requestResolve(env as any, id, ch, "U0MANAGER", "fixed");
     expect(await postIncidentUpdate(env as any, id, "still watching graphs")).toBe(true);
     expect((await getResolutionRequest(env as any, id))?.requested_by).toBe("U0MANAGER");
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("an update that re-states the current status keeps the request (#489)", async () => {
+    const slack = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => slack);
+    const id = await declare("Same status keeps request");
+    const ch = await channelOf(id);
+    expect(await postIncidentUpdate(env as any, id, "watching", "monitoring")).toBe(true);
+    await requestResolve(env as any, id, ch, "U0MANAGER", "fixed");
+    const reqMsg = slack.postedBlocks.find((b) => b.channel === ch)!;
+    expect(await postIncidentUpdate(env as any, id, "Holding steady", "monitoring")).toBe(true);
+    expect((await getResolutionRequest(env as any, id))?.requested_by).toBe("U0MANAGER");
+    const upd = slack.updated.find((u) => u.channel === ch && u.ts === reqMsg.ts);
+    expect(JSON.stringify(upd?.blocks ?? "")).not.toContain("status moved");
+    expect(await confirmResolve(env as any, id, "U0SUPPORT")).toEqual({ ok: true });
+    expect(await statusOf(id)).toBe("resolved");
     await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
   });
 
@@ -350,6 +409,8 @@ describe("joint sign-off resolve", () => {
   it("a status change that voids a request is on the timeline (#378)", async () => {
     const id = await declare("Voided request on the timeline");
     const ch = await channelOf(id);
+    // Declared as Investigating; move on first so "it came back" is a real change (#489).
+    expect(await postIncidentUpdate(env as any, id, "watching", "monitoring")).toBe(true);
     await requestResolve(env as any, id, ch, "U0MANAGER", "holding");
     expect(await postIncidentUpdate(env as any, id, "it came back", "investigating")).toBe(true);
     const rows = await new D1Db(env.DB).all<{ body: string }>(

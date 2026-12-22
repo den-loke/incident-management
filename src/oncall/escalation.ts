@@ -9,10 +9,20 @@
 
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
-import { auditSystem } from "../audit/log";
+import { auditSystem, recordAudit } from "../audit/log";
+import { isIncidentSeverity, isRoutingPath } from "../status/types";
 import { D1Db } from "../status/d1";
 import type { AlertRow } from "./alerts";
-import { alertDescription, getAlert } from "./alerts";
+import { alertDescription, getAlert, incidentPathForAlert } from "./alerts";
+import {
+  PROMOTE_CLAIM_TTL_MS,
+  claimPromotion,
+  linkPromotedAlert,
+  markAlertAcked,
+  releaseFromResolvedIncident,
+  releasePromotion,
+  resolveEndedDrillPages,
+} from "./alertStore";
 import { whoIsOnCall, nextResponder, type Responder } from "./rotation";
 import { pageAlert, notifyPromotion, recordAlertMessage, refreshAlertMessages } from "./notifier";
 
@@ -133,11 +143,7 @@ export async function sweepEscalations(
   const db = new D1Db(env.DB);
   // A drill page ends with its drill: once that is resolved (or purged), close
   // the page, acked or not, so it stops climbing and leaves the open list (#317).
-  await db.run(
-    `UPDATE oncall_alerts SET status = 'resolved'
-      WHERE is_drill = 1 AND status IN ('firing', 'ack')
-        AND (incident_id IS NULL OR incident_id IN (SELECT id FROM incidents WHERE status = 'resolved'))`,
-  );
+  await resolveEndedDrillPages(env);
   // Per still-firing alert: its max level, the newest fired_at AT that level,
   // and whether ANY row at that level has been acked.
   const rows = await db.all<LatestEsc>(
@@ -178,22 +184,23 @@ export async function promoteAlertToIncident(
   /** Who clicked Create incident (Slack id or `web:` id): becomes the declarer. */
   promotedBy?: string,
 ): Promise<{ incidentId: string } | null> {
+  // An alert still linked to a resolved incident is handled by nobody (#535):
+  // unlink it so Create incident opens a new incident instead of returning
+  // the resolved one.
+  const released = await releaseFromResolvedIncident(env, alertId);
+  if (released) {
+    await auditSystem(env, "promotion", "alert.release_resolved", { type: "alert", id: alertId }, { incident_id: released });
+  }
   const alert = await getAlert(env, alertId);
   if (!alert) return null;
   if (alert.incident_id) return { incidentId: alert.incident_id };
 
   // Claim the promotion atomically. Of several clicks arriving together, one
   // wins and declares; the others wait for its incident and return that.
-  const db = new D1Db(env.DB);
   // A claim older than PROMOTE_CLAIM_TTL_MS is abandoned (the isolate died
   // between claim and link) and can be re-taken.
-  const now = Date.now();
-  const claim = await env.DB.prepare(
-    "UPDATE oncall_alerts SET promote_claimed_at = ? WHERE id = ? AND incident_id IS NULL AND (promote_claimed_at IS NULL OR promote_claimed_at < ?)",
-  )
-    .bind(new Date(now).toISOString(), alertId, new Date(now - PROMOTE_CLAIM_TTL_MS).toISOString())
-    .run();
-  if (!claim.meta?.changes) return waitForPromotion(env, alertId);
+  const db = new D1Db(env.DB);
+  if (!(await claimPromotion(env, alertId))) return waitForPromotion(env, alertId);
 
   // Capture the channel the alert was PAGING in before we link it (once linked,
   // alertsChannel() would resolve to the new incident channel instead).
@@ -208,15 +215,30 @@ export async function promoteAlertToIncident(
       alert.title,
       alertDescription(alert.body),
       (alert.severity as never) ?? undefined,
-      alert.route, // the alert's route becomes the incident's routing path
+      incidentPathForAlert(alert), // the alert's route (and source) picks the incident's path (#498)
       { declaredBy: promotedBy },
     ));
   } catch (e) {
     // Release the claim so someone can try again.
-    await db.run("UPDATE oncall_alerts SET promote_claimed_at = NULL WHERE id = ? AND incident_id IS NULL", [alertId]);
+    await releasePromotion(env, alertId);
     throw e;
   }
-  await db.run("UPDATE oncall_alerts SET incident_id = ? WHERE id = ?", [incidentId, alertId]);
+  // The declare can outlast the claim TTL, and an Add to open incident pick can
+  // land in that window (#432). Never overwrite that link: report the incident
+  // the alert is already in. The incident just declared stays, as declared.
+  const link = await linkPromotedAlert(env, alertId, incidentId);
+  if (!link.linked) {
+    await auditSystem(env, "promotion", "alert.promote_superseded", { type: "alert", id: alertId }, {
+      declared: incidentId,
+      linked_to: link.incidentId,
+    });
+    return link.incidentId ? { incidentId: link.incidentId } : null;
+  }
+
+  // The incident's declare record (#460): who clicked Create incident and what
+  // it opened as, so the post-mortem and web timeline tell how it started
+  // instead of reading the incident's current severity as its declared one.
+  await auditPromotedDeclare(env, alert, incidentId, promotedBy);
 
   // Rewrite the page itself: link the incident, drop Create incident (#185).
   const linked = await getAlert(env, alertId);
@@ -231,6 +253,36 @@ export async function promoteAlertToIncident(
 }
 
 /**
+ * Write the `incident.declare` audit row for an incident opened from an alert.
+ * Severity and route are what the incident opened at (read back from D1), else
+ * what the alert asked for. Best-effort, like every audit write.
+ */
+async function auditPromotedDeclare(
+  env: Env,
+  alert: AlertRow,
+  incidentId: string,
+  promotedBy: string | undefined,
+): Promise<void> {
+  const opened = await new D1Db(env.DB)
+    .get<{ severity: string | null; routing_path: string | null }>(
+      "SELECT severity, routing_path FROM incidents WHERE id = ?",
+      [incidentId],
+    )
+    .catch(() => null);
+  const severity = isIncidentSeverity(opened?.severity) ? opened.severity : isIncidentSeverity(alert.severity) ? alert.severity : null;
+  const routing_path = isRoutingPath(opened?.routing_path) ? opened.routing_path : incidentPathForAlert(alert);
+  const web = promotedBy?.startsWith("web:");
+  await recordAudit(env, {
+    actor: !promotedBy ? "system:promotion" : web ? promotedBy : `slack:${promotedBy}`,
+    action: "incident.declare",
+    target_type: "incident",
+    target_id: incidentId,
+    detail: { name: alert.title, severity, routing_path, via: "alert", alert_id: alert.id, alert_source: alert.source },
+    source: !promotedBy ? "system" : web ? "web" : "slack",
+  });
+}
+
+/**
  * True when an alert recovered before anyone promoted it. A late Create
  * incident click on it is refused with a hint instead (issue #167).
  */
@@ -238,7 +290,7 @@ export function isRecoveredUnpromoted(alert: AlertRow | null): boolean {
   return !!alert && alert.status === "resolved" && !alert.incident_id;
 }
 
-export const PROMOTE_CLAIM_TTL_MS = 2 * 60_000;
+export { PROMOTE_CLAIM_TTL_MS };
 
 /** A concurrent promotion is in flight: wait (briefly) for its incident id. */
 async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId: string } | null> {
@@ -252,12 +304,14 @@ async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId
 
 export type AckOutcome =
   | { result: "acked"; alertId: string }
-  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" };
+  | { result: "ignored"; reason: "no_open_escalation" | "already_acked" | "alert_recovered" };
 
 /**
  * Acknowledge an alert: stamp every unacked escalation row at the CURRENT ladder
  * level, set the alert to 'ack', stop the ladder. Any allow-listed user may ack.
  * Idempotent — a second ack (once already acked at the top level) no-ops.
+ * An alert that already recovered has nothing to acknowledge, so it is refused
+ * like Create incident on it (#533).
  */
 export async function ackAlert(
   env: Env,
@@ -265,6 +319,8 @@ export async function ackAlert(
   userId: string,
 ): Promise<AckOutcome> {
   const db = new D1Db(env.DB);
+  const alert = await getAlert(env, alertId);
+  if (alert?.status === "resolved") return { result: "ignored", reason: "alert_recovered" };
   const top = await db.get<{ level: number }>(
     "SELECT MAX(level) AS level FROM oncall_escalations WHERE alert_id = ?",
     [alertId],
@@ -282,11 +338,11 @@ export async function ackAlert(
     "UPDATE oncall_escalations SET acked_at = ?, acked_by = ? WHERE alert_id = ? AND level = ? AND acked_at IS NULL",
     [nowIso(), userId, alertId, top.level],
   );
-  await db.run("UPDATE oncall_alerts SET status = 'ack' WHERE id = ? AND status = 'firing'", [alertId]);
+  await markAlertAcked(env, alertId);
 
   // Show the ack on the page itself so nobody else acks it again (#185).
-  const alert = await getAlert(env, alertId);
-  if (alert) await refreshAlertMessages(env, alert, await latestAck(db, alertId));
+  const acked = await getAlert(env, alertId);
+  if (acked) await refreshAlertMessages(env, acked, await latestAck(db, alertId));
   return { result: "acked", alertId };
 }
 

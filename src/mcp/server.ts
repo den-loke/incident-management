@@ -11,7 +11,7 @@
 
 import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
 import { definitionsForAgents } from "../status/severityDefinitions";
-import { REGIONS, isRegionId, parseRegions, regionsLabel, type RegionId } from "../regions";
+import { activeRegions, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../incidents/regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { buildReport, periodWindow } from "../reporting/service";
@@ -19,8 +19,10 @@ import { buildInsights } from "../reporting/insights";
 import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
-import { parseComponentIds, setIncidentComponents } from "../incidentComponents";
-import { agoText, declareIncident, postIncidentUpdateIfOpen, setSeverityIfOpen, setRegionsIfOpen } from "../incidents/commands";
+import { parseComponentIds, setIncidentComponents } from "../incidents/incidentComponents";
+import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
+import { visibleText } from "../incidents/visibleText";
+import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";
 import { recordAudit, type AuditEntry } from "../audit/log";
 import { agentLabel, changeByLabel, neutralizeBroadcasts, type ChangeBy } from "../slack/escape";
@@ -94,6 +96,15 @@ type AgentSettableStatus = (typeof AGENT_SETTABLE_STATUSES)[number];
 const INCIDENT_ID_SCHEMA = { type: "string", description: "Incident id, e.g. 'INC-42'." };
 
 /**
+ * The `incident_id` argument as every incident tool reads it: trimmed, so an id
+ * copied out of prose with stray spaces or newlines works for reads and writes
+ * alike (#508). Empty when missing or not a string.
+ */
+function incidentIdArg(args: Record<string, unknown>): string {
+  return typeof args.incident_id === "string" ? args.incident_id.trim() : "";
+}
+
+/**
  * Resolve the target of a live-response tool: the incident must exist and still
  * be open. Agents never act on a resolved incident (resolve is human-only).
  */
@@ -103,7 +114,7 @@ async function requireOpenIncident(env: Env, args: Record<string, unknown>): Pro
 
 /** As requireOpenIncident, and also says which status the incident has now. */
 async function openIncident(env: Env, args: Record<string, unknown>): Promise<{ id: string; status: string }> {
-  const id = typeof args.incident_id === "string" ? args.incident_id.trim() : "";
+  const id = incidentIdArg(args);
   if (!id) throw new Error("incident_id is required");
   const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [id]);
   if (!row) throw new Error(`unknown incident: ${id}`);
@@ -121,7 +132,8 @@ function resolvedError(id: string): Error {
 function agentText(v: unknown, field: string, max: number): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "string") throw new Error(`${field} must be a string`);
-  const t = v.trim();
+  // Zero-width characters alone are no text (#483).
+  const t = visibleText(v);
   if (t.length > max) throw new Error(`${field} must be ${max} characters or fewer`);
   return t ? neutralizeBroadcasts(t) : undefined;
 }
@@ -205,17 +217,23 @@ function limitArg(v: unknown): number | undefined {
 
 /** Analytics tools plus narrowly scoped live-response actions (raise, update,
  * status, severity). Resolve stays human-only. */
+// Getters, so tools/list always shows the live region list (#465): the team
+// can add, rename and archive regions, and only active ones can be picked.
 const REGIONS_SCHEMA = {
   type: "array",
-  items: { type: "string", enum: REGIONS.map((r) => r.id) },
-  description: `Affected regions (${REGIONS.map((r) => `${r.id} = ${r.label}`).join(", ")}). Omit or [] for all regions.`,
+  get items() {
+    return { type: "string", enum: activeRegions().map((r) => r.id) };
+  },
+  get description() {
+    return `Affected regions (${activeRegions().map((r) => `${r.id} = ${r.label}`).join(", ")}). Omit or [] for all regions.`;
+  },
 };
 
 /** Validate an MCP regions argument: omitted → all; unknown ids are an error. */
 function regionsArg(v: unknown): RegionId[] {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || !v.every((r) => isRegionId(r))) {
-    throw new Error(`regions must be a list of: ${REGIONS.map((r) => r.id).join(", ")}`);
+    throw new Error(`regions must be a list of: ${activeRegions().map((r) => r.id).join(", ")}`);
   }
   return parseRegions(v);
 }
@@ -240,11 +258,11 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["name"],
     },
     handler: async (env, args, caller) => {
-      const name = typeof args.name === "string" ? args.name.trim() : "";
+      const name = typeof args.name === "string" ? visibleText(args.name) : "";
       if (!name || name.length > 200) throw new Error("name must be between 1 and 200 characters");
       if (isBareDrillTag(name)) throw new Error("name must say what is wrong, not only a drill tag like [E2E]");
       if (args.body !== undefined && args.body !== null && typeof args.body !== "string") throw new Error("body must be a string");
-      const body = typeof args.body === "string" ? args.body.trim() : undefined;
+      const body = typeof args.body === "string" ? visibleText(args.body) : undefined;
       if (body && body.length > 10000) throw new Error("body must be 10000 characters or fewer");
       const severity = severityArg(args.severity);
       const routingPath = routingPathArg(args.routing_path);
@@ -358,13 +376,17 @@ export const MCP_TOOLS: ToolDef[] = [
       const before = await new D1Db(env.DB).get<{ severity: IncidentSeverity | null; routing_path: RoutingPath | null }>(
         "SELECT severity, routing_path FROM incidents WHERE id = ?", [id],
       );
-      const outcome = await setSeverityIfOpen(env, id, severity, callerBy(caller));
+      // Same setter as web and Slack (#417): a guarded write that refuses a resolved incident.
+      const outcome = await setSeverity(env, id, severity, undefined, { agent: callerBy(caller) });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordMcpAudit(env, caller, {
-        action: "incident.severity.set", target_type: "incident",
-        target_id: id, source: "mcp", detail: { severity },
-      });
+      // Audit only a real change, as the web routes do (#475, #485).
+      if (outcome === "changed") {
+        await recordMcpAudit(env, caller, {
+          action: "incident.severity.set", target_type: "incident",
+          target_id: id, source: "mcp", detail: { severity },
+        });
+      }
       // Say which response is now in force, as the channel notice does (#376).
       // Re-read the route: dropping to SEV3 with an Engineering Lead engaged
       // keeps the Full response by moving the route to internal (#366, #380).
@@ -399,13 +421,15 @@ export const MCP_TOOLS: ToolDef[] = [
     handler: async (env, args, caller) => {
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
-      const outcome = await setRegionsIfOpen(env, id, regions, callerBy(caller));
+      const outcome = await setIncidentRegions(env, id, regions, undefined, { agent: callerBy(caller) });
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordMcpAudit(env, caller, {
-        action: "incident.regions.set", target_type: "incident",
-        target_id: id, source: "mcp", detail: { regions },
-      });
+      if (outcome === "changed") {
+        await recordMcpAudit(env, caller, {
+          action: "incident.regions.set", target_type: "incident",
+          target_id: id, source: "mcp", detail: { regions },
+        });
+      }
       return { incident_id: id, regions: regionsLabel(regions) };
     },
   },
@@ -427,10 +451,12 @@ export const MCP_TOOLS: ToolDef[] = [
       const outcome = await setIncidentComponents(env, id, components, callerBy(caller));
       if (outcome === "resolved") throw resolvedError(id);
       if (outcome === "not_found") throw new Error(`unknown incident: ${id}`);
-      await recordMcpAudit(env, caller, {
-        action: "incident.components.set", target_type: "incident",
-        target_id: id, source: "mcp", detail: { components },
-      });
+      if (outcome === "changed") {
+        await recordMcpAudit(env, caller, {
+          action: "incident.components.set", target_type: "incident",
+          target_id: id, source: "mcp", detail: { components },
+        });
+      }
       return { incident_id: id, components };
     },
   },
@@ -470,20 +496,25 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), has-postmortem, and open-action count. Optional severity/routing_path filters.",
+      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill.",
     inputSchema: {
       type: "object",
       properties: {
         severity: SEVERITY_FILTER_SCHEMA,
         routing_path: { type: "string", enum: ["internal", "external", "support"] },
         limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: "Max rows (default 100, at most 500)." },
+        include_drills: {
+          type: "boolean",
+          description: "Also list drills (practice incidents), each marked is_drill. Default false. Use it for what is open or running right now.",
+        },
       },
     },
     handler: async (env, args) => {
       const severity = severityArg(args.severity);
       const routing_path = routingPathArg(args.routing_path);
       const limit = limitArg(args.limit);
-      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit }) };
+      const include_drills = booleanArg(args.include_drills, "include_drills") ?? false;
+      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit, include_drills }) };
     },
   },
   {
@@ -496,7 +527,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id"],
     },
     handler: async (env, args) => {
-      const id = typeof args.incident_id === "string" ? args.incident_id : "";
+      const id = incidentIdArg(args);
       const detail = await getIncidentDetail(env, id);
       if (!detail) throw new Error(`unknown incident: ${id || "(none)"}`);
       return agentIncidentView(detail);
@@ -512,7 +543,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id"],
     },
     handler: async (env, args) => {
-      const id = typeof args.incident_id === "string" ? args.incident_id : "";
+      const id = incidentIdArg(args);
       const timeline = await getIncidentTimeline(env, id);
       if (!timeline) throw new Error(`unknown incident: ${id || "(none)"}`);
       return { timeline };
@@ -528,7 +559,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id"],
     },
     handler: async (env, args) => {
-      const id = typeof args.incident_id === "string" ? args.incident_id : "";
+      const id = incidentIdArg(args);
       const data = await getDraftReportData(env, id);
       if (!data) throw new Error(`unknown incident: ${id || "(none)"}`);
       return { ...data, incident: agentIncidentView(data.incident) };

@@ -12,7 +12,6 @@
 // help string. Injectable like the Summarizer/Classifier so tests are offline
 // and deterministic.
 
-import { isDrillIncident } from "./drills";
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
@@ -23,9 +22,11 @@ import { ROLE_LABEL, type IncidentRole } from "../roles/types";
 import { SEVERITY_LABEL } from "../status/types";
 import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
-import { regionsLabel, type RegionId } from "../regions";
+import { regionsLabel, type RegionId } from "./regions";
 import { PostmortemStore } from "../postmortem/store";
-import { neutralizeBroadcasts } from "../slack/escape";
+import { markdownToMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { buildClient, setClientOverride } from "../clients/deps";
+import { resolvedNotice } from "./openGuard";
 
 const OPENAI_API = "https://api.openai.com/v1/chat/completions";
 
@@ -46,6 +47,12 @@ export interface IncidentContext {
     time_to_resolve_seconds: number | null;
   };
   timeline: { at: string; status: string; body: string }[];
+  /**
+   * IANA time zone the context's times are shown in (#458): the workspace's
+   * ONCALL_TZ, else UTC. Every time carries its date and zone, so the model
+   * never shortens one to a bare clock time.
+   */
+  timeZone?: string;
   /**
    * Planned maintenance windows that overlap this incident or ended in the hour
    * before it was declared (#286). All of them, not narrowed by region or
@@ -77,8 +84,13 @@ export interface IncidentContext {
    * Set when the question was asked in ANOTHER incident's channel and named
    * this one (#300): a short record of the incident the person is standing in,
    * so "this", "each" and "which started first" can be answered about both.
+   * Also set, with `inChannel: false`, when a question asked outside any
+   * incident channel names two incidents (#479): then it is simply the other
+   * one named, and neither is "this" incident.
    */
   askedFrom?: {
+    /** False when the question was asked outside any incident channel (#479). */
+    inChannel?: boolean;
     incidentId: string;
     name: string;
     status: string;
@@ -88,6 +100,35 @@ export interface IncidentContext {
     roles: { role: string; holder: string }[];
     latestUpdate: { at: string; status: string; body: string } | null;
   };
+}
+
+/**
+ * A readable, unambiguous time for the context (#458): "13 Dec 2026, 02:21 UTC"
+ * or "13 Dec 2026, 13:21 AEDT". Unparseable input is returned unchanged; an
+ * unknown zone falls back to UTC.
+ */
+export function readableTime(iso: string, timeZone = "UTC"): string {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return iso;
+  const format = (tz: string) =>
+    new Intl.DateTimeFormat("en-AU", {
+      timeZone: tz,
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    }).formatToParts(d);
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = format(timeZone);
+  } catch {
+    parts = format("UTC");
+  }
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")} ${get("timeZoneName")}`;
 }
 
 function fmtDuration(seconds: number | null): string {
@@ -110,13 +151,13 @@ function clip(text: string | null | undefined, max = 600): string {
 }
 
 /** The post-mortem section of the rendered context (#307). */
-function renderPostmortem(pm: IncidentContext["postmortem"]): string {
+function renderPostmortem(pm: IncidentContext["postmortem"], t: (iso: string) => string): string {
   if (pm === undefined) return "  (could not be loaded; say you can't tell rather than that there is none)";
   if (pm === null) return "  (none saved yet: no draft, nothing published, no action items)";
   const state =
     pm.status === "published"
-      ? `PUBLISHED${pm.publishedAt ? ` at ${pm.publishedAt}` : ""}`
-      : `DRAFT, not published yet (last saved ${pm.updatedAt}); its wording may still change`;
+      ? `PUBLISHED${pm.publishedAt ? ` at ${t(pm.publishedAt)}` : ""}`
+      : `DRAFT, not published yet (last saved ${t(pm.updatedAt)}); its wording may still change`;
   const items = pm.actionItems.length
     ? pm.actionItems
         .map(
@@ -152,15 +193,9 @@ export async function buildIncidentContext(
   // On-call is best-effort context; a missing rotation must not fail an answer.
   let onCall: string | null = null;
   try {
-    const { whoIsOnCall } = await import("../oncall/rotation");
     // In a drill, "who is on call" is the drill on-call, never the real rotation (#317).
-    let r: { id: string; name: string } | null;
-    if (await isDrillIncident(env, incidentId)) {
-      const { drillOnCall, drillTurn } = await import("../teams/drill");
-      r = await drillOnCall(env, await drillTurn(env));
-    } else {
-      r = await whoIsOnCall(env);
-    }
+    const { onCallFor } = await import("./drillPolicy");
+    const r = await onCallFor(env, incidentId);
     // A real Slack user id becomes a working mention; a bare name stays plain
     // text and is flagged so the model does not wrap it as <@name> (#236).
     if (r) onCall = /^[UW][A-Z0-9]{6,}$/.test(r.id) ? `<@${r.id}>` : `${r.name} (name only, not a Slack mention: write it as plain text)`;
@@ -222,6 +257,7 @@ export async function buildIncidentContext(
     roles,
     onCall,
     durations: deriveDurationsSeconds(detail),
+    timeZone: env.ONCALL_TZ || "UTC",
     timeline: detail.updates.map((u) => ({
       at: u.created_at,
       status: u.status,
@@ -242,28 +278,30 @@ export async function buildIncidentContext(
 
 /** Render the context as a compact text block for the model / the fake. */
 export function renderContext(ctx: IncidentContext): string {
+  const t = (iso: string) => readableTime(iso, ctx.timeZone);
   const roleLines = ctx.roles.length
     ? ctx.roles.map((r) => `  ${r.role}: <@${r.holder}>`).join("\n")
     : "  (none claimed)";
   const timeline = ctx.timeline.length
-    ? ctx.timeline.map((t) => `  [${t.at}] (${t.status}) ${t.body}`).join("\n")
+    ? ctx.timeline.map((u) => `  [${t(u.at)}] (${u.status}) ${u.body}`).join("\n")
     : "  (no updates yet)";
   const maintenance = ctx.maintenance?.length
     ? ctx.maintenance
         .map(
           (m) =>
             `  "${m.title}": ${m.inProgress ? "IN PROGRESS now" : "finished"}, ` +
-            `${m.startsAt} to ${m.endsAt}; regions: ${m.regions}; components: ${m.components}`,
+            `${t(m.startsAt)} to ${t(m.endsAt)}; regions: ${m.regions}; components: ${m.components}`,
         )
         .join("\n")
     : "  (none during this incident or in the hour before it was declared)";
   const lines = [
     `Incident ${ctx.incidentId}: ${ctx.name}`,
+    `Current state (live from the incident record, as of now):`,
     `Status: ${ctx.status}`,
     `Severity: ${ctx.severity}`,
     `Routing: ${ctx.routingPath}`,
-    `Declared: ${ctx.createdAt}`,
-    `Resolved: ${ctx.resolvedAt ?? "not resolved"}`,
+    `Declared: ${t(ctx.createdAt)}`,
+    `Resolved: ${ctx.resolvedAt ? t(ctx.resolvedAt) : "not resolved"}`,
     `On-call right now (from the on-call rotation; not the same as the incident roles below): ${ctx.onCall ?? "no rotation configured"}`,
     `Time to identify: ${fmtDuration(ctx.durations.time_to_identify_seconds)}`,
     `Time to resolve: ${fmtDuration(ctx.durations.time_to_resolve_seconds)}`,
@@ -271,7 +309,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline:\n${timeline}`,
-    `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem)}`,
+    `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem, t)}`,
   ];
   const home = ctx.askedFrom;
   if (!home) return lines.join("\n");
@@ -280,21 +318,88 @@ export function renderContext(ctx: IncidentContext): string {
     ? home.roles.map((r) => `  ${r.role}: <@${r.holder}>`).join("\n")
     : "  (none claimed)";
   const latest = home.latestUpdate
-    ? `[${home.latestUpdate.at}] (${home.latestUpdate.status}) ${home.latestUpdate.body}`
+    ? `[${t(home.latestUpdate.at)}] (${home.latestUpdate.status}) ${home.latestUpdate.body}`
     : "(no updates yet)";
+  const inChannel = home.inChannel !== false;
   return [
-    `THE INCIDENT ASKED ABOUT (named in the question; it is NOT the channel the question was asked in):`,
+    inChannel
+      ? `THE INCIDENT ASKED ABOUT (named in the question; it is NOT the channel the question was asked in):`
+      : `THE FIRST INCIDENT NAMED IN THE QUESTION (asked outside any incident channel):`,
     ...lines,
     ``,
-    `THIS INCIDENT (the channel the question was asked in; "this", "here", "ours" and "we" mean this one):`,
+    inChannel
+      ? `THIS INCIDENT (the channel the question was asked in; "this", "here", "ours" and "we" mean this one):`
+      : `THE OTHER INCIDENT NAMED IN THE QUESTION (asked outside any incident channel, so neither is "this" one):`,
     `Incident ${home.incidentId}: ${home.name}`,
+    `Current state (live from the incident record, as of now):`,
     `Status: ${home.status}`,
     `Severity: ${home.severity}`,
-    `Declared: ${home.createdAt}`,
-    `Resolved: ${home.resolvedAt ?? "not resolved"}`,
+    `Declared: ${t(home.createdAt)}`,
+    `Resolved: ${home.resolvedAt ? t(home.resolvedAt) : "not resolved"}`,
     `Roles:\n${homeRoles}`,
     `Latest update: ${latest}`,
   ].join("\n");
+}
+
+/**
+ * What the bot may offer to do next. Every change is refused once the incident
+ * is resolved (openGuard.ts), so a resolved incident gets the same "declare a
+ * new one" guidance the slash and web paths give, never a list of refused
+ * actions (#444).
+ */
+function nextSteps(ctx: IncidentContext): string {
+  return ctx.status === "resolved"
+    ? resolvedNotice(ctx.incidentId)
+    : "Ask me to post an update, change status/severity, escalate, summarize, or resolve.";
+}
+
+/** The answerer's system prompt for this incident. */
+export function answerSystemPrompt(ctx: IncidentContext): string {
+  const canDo =
+    ctx.status === "resolved"
+      ? "If the context does not contain the answer, say so briefly. This " +
+        "incident is RESOLVED: it cannot be reopened, updated, re-statused, " +
+        "re-severitied, escalated or resolved again, so never offer any of " +
+        "those. If someone asks to reopen it, says it is happening again, or " +
+        "asks for any change, reply with exactly this guidance: " +
+        `"${resolvedNotice(ctx.incidentId)}" `
+      : "If the context does not contain the answer, say so briefly and " +
+        "suggest what you CAN do (post an update, change status/severity, " +
+        "escalate, summarize, or resolve). ";
+  return (
+    "You are the incident bot for a Slack incident channel. Answer the " +
+    "responder's question about THIS incident, using ONLY the context " +
+    "provided. Be concise (1-3 sentences), factual, and never invent " +
+    "facts that are not in the context. " +
+    canDo +
+    "The Status, Severity and Resolved lines are the incident's live, " +
+    "current values from its record: when asked for the status (\"what's " +
+    "the status?\", \"is it resolved?\", \"where are we?\"), lead with " +
+    "them, then add the latest timeline update if useful. Never say the " +
+    "current status is unknown or not in the context. " +
+    "Separately, the timeline holds the incident's posted updates only, " +
+    "not other chat messages in the channel, so never claim that nothing " +
+    "new has been said there. " +
+    "Every time in the context has its date and time zone; when you give " +
+    "a time, keep the date and zone as written (e.g. \"13 Dec 2026, 02:21 " +
+    "UTC\"), never a bare clock time. " +
+    "Refer to people with their Slack mention as given (e.g. <@U123>). " +
+    "When the context holds two incidents, the question was asked in " +
+    "the channel of the one labelled THIS INCIDENT and names the other: " +
+    "answer about both where the question compares or links them, name " +
+    "each by its id, and do not claim they are related unless the " +
+    "context shows it. When the two are labelled as the first and the " +
+    "other incident named in the question, it was asked outside any " +
+    "incident channel: answer about both, naming each by its id; you " +
+    "have the record of each. " +
+    "Questions about action items, follow-ups, their owners or due " +
+    "dates, and about the post-mortem (whether one exists, draft or " +
+    "published) are answered from the post-mortem section only, not " +
+    "from the timeline; list every action item asked about, one per " +
+    "line if there are several, and say when the write-up is a draft. " +
+    "Format for Slack: use *single asterisks* for bold, never **double**; " +
+    "no preamble, no markdown headings."
+  );
 }
 
 export interface IncidentAnswerer {
@@ -323,25 +428,7 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
           messages: [
             {
               role: "system",
-              content:
-                "You are the incident bot for a Slack incident channel. Answer the " +
-                "responder's question about THIS incident, using ONLY the context " +
-                "provided. Be concise (1-3 sentences), factual, and never invent " +
-                "facts that are not in the context. If the context does not contain " +
-                "the answer, say so briefly and suggest what you CAN do (post an " +
-                "update, change status/severity, escalate, summarize, or resolve). " +
-                "Refer to people with their Slack mention as given (e.g. <@U123>). " +
-                "When the context holds two incidents, the question was asked in " +
-                "the channel of the one labelled THIS INCIDENT and names the other: " +
-                "answer about both where the question compares or links them, name " +
-                "each by its id, and do not claim they are related unless the " +
-                "context shows it. " +
-                "Questions about action items, follow-ups, their owners or due " +
-                "dates, and about the post-mortem (whether one exists, draft or " +
-                "published) are answered from the post-mortem section only, not " +
-                "from the timeline; list every action item asked about, one per " +
-                "line if there are several, and say when the write-up is a draft. " +
-                "No preamble, no markdown headings.",
+              content: answerSystemPrompt(ctx),
             },
             { role: "user", content: `Context:\n${renderContext(ctx)}\n\nQuestion: ${question}` },
           ],
@@ -353,7 +440,7 @@ export class OpenAiIncidentAnswerer implements IncidentAnswerer {
       };
       if (data.error) return fallbackAnswer(ctx);
       const text = data.choices?.[0]?.message?.content?.trim();
-      return text || fallbackAnswer(ctx);
+      return text ? markdownToMrkdwn(text) : fallbackAnswer(ctx);
     } catch {
       return fallbackAnswer(ctx);
     }
@@ -372,15 +459,19 @@ export function fallbackAnswer(ctx: IncidentContext): string {
     const homeRoles = home.roles.length
       ? home.roles.map((r) => `${r.role}: <@${r.holder}>`).join(", ")
       : "no roles claimed yet";
+    const homeLabel =
+      home.inChannel === false
+        ? `${home.incidentId} (${home.name})`
+        : `This incident, ${home.incidentId} (${home.name}),`;
     return (
       `${ctx.incidentId} (${ctx.name}) is *${ctx.status}* at *${ctx.severity}*. ${roles}. ` +
-      `This incident, ${home.incidentId} (${home.name}), is *${home.status}* at *${home.severity}*. ${homeRoles}.`
+      `${homeLabel} is *${home.status}* at *${home.severity}*. ${homeRoles}.`
     );
   }
   return (
     `${ctx.incidentId} (${ctx.name}) is *${ctx.status}* at *${ctx.severity}*. ` +
     `${roles}. ${ctx.timeline.length} update(s) so far. ` +
-    `Ask me to post an update, change status/severity, escalate, summarize, or resolve.`
+    nextSteps(ctx)
   );
 }
 
@@ -394,14 +485,18 @@ export class FakeIncidentAnswerer implements IncidentAnswerer {
 }
 
 // --- Injection seam (mirrors the classifier seam in intent.ts). ---
-let answererOverride: ((env: Env) => IncidentAnswerer) | undefined;
 export function __setIncidentAnswerer(f: ((env: Env) => IncidentAnswerer) | undefined): void {
-  answererOverride = f;
+  setClientOverride("incidentAnswerer", f);
 }
 export function buildIncidentAnswerer(env: Env): IncidentAnswerer {
-  if (answererOverride) return answererOverride(env);
-  if (env.AUTH_MODE === "bypass" || !env.OPENAI_API_KEY) return new FakeIncidentAnswerer();
-  return new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env));
+  return buildClient<IncidentAnswerer>("incidentAnswerer", env, {
+    fake: () => new FakeIncidentAnswerer(),
+    // No API key: the rule-based fake, as before.
+    real: () =>
+      env.OPENAI_API_KEY
+        ? new OpenAiIncidentAnswerer(env.OPENAI_API_KEY, fastModel(env), () => recordAiCall(env))
+        : new FakeIncidentAnswerer(),
+  });
 }
 
 /**
@@ -413,7 +508,7 @@ export async function answerMention(
   env: Env,
   incidentId: string,
   question: string,
-  opts: { askedFromIncidentId?: string } = {},
+  opts: { askedFromIncidentId?: string; alsoNamedIncidentId?: string } = {},
 ): Promise<string> {
   const ctx = await buildIncidentContext(env, incidentId);
   if (!ctx) {
@@ -421,11 +516,13 @@ export async function answerMention(
   }
   // Asked in another incident's channel: give the model that incident too, so
   // a question comparing the two is not answered from one record only (#300).
-  const homeId = opts.askedFromIncidentId;
+  // Asked outside any channel and naming a second incident: give it too (#479).
+  const homeId = opts.askedFromIncidentId ?? opts.alsoNamedIncidentId;
   if (homeId && homeId !== incidentId) {
     const home = await buildIncidentContext(env, homeId);
     if (home) {
       ctx.askedFrom = {
+        inChannel: opts.askedFromIncidentId !== undefined,
         incidentId: home.incidentId,
         name: home.name,
         status: home.status,

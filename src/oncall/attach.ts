@@ -12,7 +12,9 @@ import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { escapeMrkdwn } from "../slack/escape";
 import { getAlert, type AlertRow } from "./alerts";
-import { PROMOTE_CLAIM_TTL_MS, ackAlert, latestAck } from "./escalation";
+import { ackAlert, latestAck } from "./escalation";
+import { attachAlert, releaseFromResolvedIncident } from "./alertStore";
+import { auditSystem } from "../audit/log";
 import { ackerLabel, notifyIncidentOfAlert, refreshAlertMessages } from "./notifier";
 
 /** How many open incidents the Slack picker offers. */
@@ -71,6 +73,17 @@ async function refusalFor(env: Env, db: D1Db, alertId: string, incidentId: strin
 }
 
 /**
+ * Unlink an open alert from its incident if that incident is resolved (#535),
+ * so Add to open incident can move it. Audited; best-effort.
+ */
+export async function releaseStranded(env: Env, alertId: string): Promise<void> {
+  const released = await releaseFromResolvedIncident(env, alertId);
+  if (released) {
+    await auditSystem(env, "attach", "alert.release_resolved", { type: "alert", id: alertId }, { incident_id: released });
+  }
+}
+
+/**
  * Attach an open alert to an open incident. `by` is a Slack user id or a
  * `web:` id. One conditional UPDATE decides it, so two people picking
  * different incidents at once link the alert once, and a Create incident click
@@ -86,15 +99,9 @@ export async function attachAlertToIncident(
   by: string,
 ): Promise<AttachOutcome> {
   const db = new D1Db(env.DB);
-  const res = await env.DB.prepare(
-    `UPDATE oncall_alerts SET incident_id = ?1, attached_by = ?2
-      WHERE id = ?3 AND incident_id IS NULL AND status IN ('firing','ack')
-        AND (promote_claimed_at IS NULL OR promote_claimed_at < ?4)
-        AND EXISTS (SELECT 1 FROM incidents WHERE id = ?1 AND status != 'resolved')`,
-  )
-    .bind(incidentId, by, alertId, new Date(Date.now() - PROMOTE_CLAIM_TTL_MS).toISOString())
-    .run();
-  if (!res.meta?.changes) return refusalFor(env, db, alertId, incidentId);
+  // Still linked to a resolved incident: nothing handles it now, so it may move (#535).
+  await releaseStranded(env, alertId);
+  if (!(await attachAlert(env, alertId, incidentId, by))) return refusalFor(env, db, alertId, incidentId);
 
   const alert = (await getAlert(env, alertId)) as AlertRow;
   const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";

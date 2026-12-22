@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setDeclareSlackClient, declareIncident, postIncidentUpdate } from "../src/incidents/commands";
 import { __setRolesSlackClient, claimRole } from "../src/roles/service";
@@ -73,6 +73,9 @@ describe("member_joined_channel catch-up", () => {
     expect(prompt).toContain("Rolled back the bad deploy");
     expect(prompt).toContain("<@U_ENG>: error rate is dropping");
     expect(prompt).toContain("Engineering Lead: <@U_ENG>");
+    // Current time, record and messages all use one readable form (#458).
+    expect(prompt).toMatch(/^Current time: \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \S+$/m);
+    expect(prompt).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
   });
 
   it("falls back to the plain status lines when the model gives nothing", async () => {

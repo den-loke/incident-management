@@ -18,12 +18,30 @@ export interface DurationsSeconds {
   time_to_resolve_seconds: number | null;
 }
 
+/**
+ * identified_at when it marks a real move to identified, else null.
+ * identified_at is stamped on the first move to identified *or beyond*, so an
+ * incident resolved straight from investigating gets identified_at ==
+ * resolved_at. That is not an identification (same rule as #521 for MTTA).
+ */
+export function realIdentifiedAt(
+  incident: Pick<Incident, "identified_at" | "resolved_at">,
+): string | null {
+  const { identified_at, resolved_at } = incident;
+  if (!identified_at) return null;
+  if (resolved_at && new Date(identified_at).getTime() === new Date(resolved_at).getTime()) {
+    return null;
+  }
+  return identified_at;
+}
+
 export function deriveDurationsSeconds(incident: Incident): DurationsSeconds {
   const end = incident.resolved_at ?? new Date().toISOString();
+  const identifiedAt = realIdentifiedAt(incident);
   return {
     total_seconds: secondsBetween(incident.created_at, end),
-    time_to_identify_seconds: incident.identified_at
-      ? secondsBetween(incident.created_at, incident.identified_at)
+    time_to_identify_seconds: identifiedAt
+      ? secondsBetween(incident.created_at, identifiedAt)
       : null,
     time_to_resolve_seconds: incident.resolved_at
       ? secondsBetween(incident.created_at, incident.resolved_at)

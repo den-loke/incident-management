@@ -5,8 +5,6 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { RoleStore } from "./store";
 import { INCIDENT_ROLES, ROLE_LABEL, type IncidentRole } from "./types";
 import {
@@ -17,6 +15,7 @@ import {
   type RoutingPath,
 } from "../status/types";
 import { isIncidentResolved, resolvedNotice } from "../incidents/openGuard";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Which roles apply (hard-coded — see ROADMAP routing paths, #366): a Full
 // response (internal, or any incident at SEV1/SEV2) has both roles; a
@@ -33,14 +32,11 @@ export function rolesFor(
 export const FULL_AND_TAKE_EL_ACTION = "route_full_take_el";
 
 // Test/bypass seam mirroring the DO's client injection.
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setRolesSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("roles", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("roles", env);
 }
 
 // action_id encodes the role to claim: "claim_role:<role>".
@@ -115,6 +111,21 @@ export async function postRolesPanel(
     });
   }
   await buildSlack(env).postBlocks(channelId, text, blocks);
+}
+
+/**
+ * Add someone who claimed a role outside Slack (the web "Take" button) to the
+ * incident channel, so the lead of an incident is never someone who can't see
+ * it (#481). In Slack the claim buttons live in the channel, so that path
+ * never needs this. Best-effort: the claim already stands if Slack fails.
+ */
+export async function inviteClaimer(env: Env, channelId: string, slackUserId: string): Promise<void> {
+  if (!channelId) return;
+  try {
+    await buildSlack(env).inviteToChannel(channelId, [slackUserId]);
+  } catch {
+    /* non-fatal: the channel is public, so they can still join by hand */
+  }
 }
 
 /** What a claim did: first claim, takeover from someone else, or a repeat. */

@@ -226,7 +226,7 @@ describe("sticky incident dashboard", () => {
 
     const { incidentId } = await declareIncident(env as any, "Comp card");
     fake.updated.length = 0;
-    const { setIncidentComponents } = await import("../src/incidentComponents");
+    const { setIncidentComponents } = await import("../src/incidents/incidentComponents");
     await setIncidentComponents(env as any, incidentId, ["cmp_ordering"]);
     const edit = fake.updated.at(-1);
     expect(JSON.stringify(edit?.blocks)).toContain("Affected components");

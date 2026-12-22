@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
-import { openIncidentsAnswer } from "../src/router";
+import { openIncidentsAnswer } from "../src/slack/eventRouter";
 import { D1Db } from "../src/status/d1";
 
 // The list behind "what other incidents are open?" asked inside an incident

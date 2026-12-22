@@ -299,6 +299,7 @@ describe("MCP live-response tools", () => {
   it.each(["sev1", "sev2", "sev3"])("set_severity accepts %s and audits the token identity", async (severity) => {
     const id = await raise();
     const before = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first<{ severity: string }>();
+    const start = (await env.DB.prepare("SELECT COALESCE(MAX(rowid), 0) AS r FROM audit_log").first<{ r: number }>())!.r;
     const r = await call("set_severity", { incident_id: id, severity, actor: "human-spoof" });
     expect(r.isError).toBe(false);
     expect(JSON.parse(r.content[0].text)).toMatchObject({ incident_id: id, severity, response: "full" });
@@ -309,13 +310,48 @@ describe("MCP live-response tools", () => {
     if (before?.severity !== severity) expect(row!.body).toContain("Severity set to");
     else expect(row?.body ?? "").not.toContain("Severity set to");
     const a = await audit(id, "incident.severity.set");
+    // ...and no audit entry either (#485).
+    if (before?.severity === severity) {
+      const fresh = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id = ? AND action = ? AND rowid > ?")
+        .bind(id, "incident.severity.set", start).first<{ n: number }>();
+      expect(fresh!.n).toBe(0);
+      return;
+    }
     expect(a).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp" });
     expect(JSON.parse(a!.detail)).toEqual({ severity, agent_token_id: TOKEN_ID });
+  });
+
+  it("set_severity, set_regions and set_components audit only a real change (#485)", async () => {
+    const id = await raise();
+    const cmp = (await env.DB.prepare("SELECT id FROM components ORDER BY name LIMIT 1").first<{ id: string }>())!;
+    // Count only this test's entries: the shared D1 may hold older rows for a reused id.
+    const start = (await env.DB.prepare("SELECT COALESCE(MAX(rowid), 0) AS r FROM audit_log").first<{ r: number }>())!.r;
+    const count = async (action: string) =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id = ? AND action = ? AND rowid > ?")
+        .bind(id, action, start).first<{ n: number }>())!.n;
+
+    // The incident is already SEV3: setting SEV3 again changes nothing.
+    expect((await call("set_severity", { incident_id: id, severity: "sev3" })).isError).toBe(false);
+    expect(await count("incident.severity.set")).toBe(0);
+    expect((await call("set_severity", { incident_id: id, severity: "sev2" })).isError).toBe(false);
+    expect((await call("set_severity", { incident_id: id, severity: "sev2" })).isError).toBe(false);
+    expect(await count("incident.severity.set")).toBe(1);
+
+    expect((await call("set_regions", { incident_id: id, regions: ["au"] })).isError).toBe(false);
+    expect((await call("set_regions", { incident_id: id, regions: ["au"] })).isError).toBe(false);
+    expect(await count("incident.regions.set")).toBe(1);
+
+    expect((await call("set_components", { incident_id: id, components: [cmp.id] })).isError).toBe(false);
+    expect((await call("set_components", { incident_id: id, components: [cmp.id] })).isError).toBe(false);
+    expect((await call("set_components", { incident_id: id, components: [cmp.id, cmp.id] })).isError).toBe(false);
+    expect(await count("incident.components.set")).toBe(1);
   });
 
   it.each([
     ["post_update", {}],
     ["post_update", { body: "   " }],
+    // Zero-width characters alone are no text (#483).
+    ["post_update", { body: " \u200B\u200C\u200D\u2060\uFEFF " }],
     ["post_update", { body: 42 }],
     ["post_update", { body: "x".repeat(4001) }],
     ["set_status", {}],

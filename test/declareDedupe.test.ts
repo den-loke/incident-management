@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent } from "../src/router";
+import { routeSlackEvent } from "../src/slack/eventRouter";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setDeclareSlackClient, agoText, declareIncident, resolveIncident } from "../src/incidents/commands";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
@@ -128,6 +128,14 @@ describe("titleKey / agoText", () => {
     expect(titleKey("  Checkout   DOWN!! ")).toBe("checkout down");
     expect(titleKey("Checkout down.")).toBe(titleKey("checkout down"));
     expect(titleKey("Checkout down v2")).not.toBe(titleKey("checkout down"));
+  });
+  it("ignores zero-width characters inside the title (#515)", () => {
+    expect(titleKey("Checkout\u200B down")).toBe(titleKey("Checkout down"));
+    expect(titleKey("Check\u2060out down")).toBe(titleKey("Checkout down"));
+    expect(titleKey("Checkout \uFEFFdown\u200C")).toBe(titleKey("Checkout down"));
+    expect(titleKey("Check\u200Dout down")).toBe(titleKey("Checkout down"));
+    // A joiner inside an emoji sequence is visible, so it still counts.
+    expect(titleKey("Laptop 👩\u200D💻 down")).not.toBe(titleKey("Laptop 👩💻 down"));
   });
   it("words the age", () => {
     expect(agoText(1_000)).toBe("1 second ago");

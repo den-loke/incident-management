@@ -18,7 +18,8 @@ durability beat features.
 
 1. **Single-tenant, works with no setup.** The tool works fully with no setup. A
    few optional settings may exist, each with a sensible default, and nobody has
-   to visit them to use it (today: the severity definitions, #383). Fields,
+   to visit them to use it (today: the severity definitions, #383, and the
+   affected regions and status-page components lists, #465). Fields,
    severities, roles, workflows, templates and checklists stay hard-coded: no
    builders, no per-tenant tables. Configurability is incident.io SaaS thinking
    that does not apply.
@@ -180,7 +181,10 @@ shape". Rough value order:
    excluded in `vitest.config.ts`).
 3. Match existing conventions: unique per-file test ids + `INSERT OR IGNORE` +
    scoped cleanup (tests in a file share one D1); injected-override fakes for
-   Slack/OpenAI; migrations are idempotent + version-tracked.
+   Slack/OpenAI; migrations are idempotent + version-tracked. Web routes read
+   request bodies through `Body` (`src/http/validate.ts`): a wrong-typed field
+   is refused with a 400 naming the route's error code, never dropped or
+   coerced (`test/architecture.test.ts` enforces it).
 4. Green gate before PR: `npm --prefix web run build` + `npx tsc --noEmit` +
    `npx vitest run`.
 5. Open a PR with `gh pr create --body-file`; keep the human's standing

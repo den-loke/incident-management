@@ -5,26 +5,22 @@
 // HOW they're reached. Slack is always on; Twilio (SMS/voice) is added in slice 4
 // behind this same interface, config-gated so it never breaks the Slack path.
 
-import { responseLabel } from "../status/types";
+import { responseLabel, type RoutingPath } from "../status/types";
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import type { TwilioClient } from "../clients/twilio";
 import { RestTwilioClient } from "../clients/twilio";
-import { slackAlertDescription, type AlertRow } from "./alerts";
+import { incidentPathForAlert, slackAlertDescription, type AlertRow } from "./alerts";
 import type { Responder } from "./rotation";
 import { escapeMrkdwn } from "../slack/escape";
+import { setClientOverride, slackClientFor } from "../clients/deps";
 
 // Test seam (same pattern as the other on-call/Slack modules).
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setNotifierSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("oncallNotifier", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("oncallNotifier", env);
 }
 
 // Twilio test seam. Distinct from the "is Twilio configured" check below: an
@@ -283,28 +279,49 @@ export async function pageAlert(
  * oncall/routing.ts + ROADMAP "Alert routing".
  */
 /**
- * How Create incident will open a partner alert (#366): SEV1/SEV2 always get a
- * Full response; anything else is Support-led and pages nobody. Exported for tests.
+ * How Create incident will open an external-routed alert (#366): SEV1/SEV2
+ * always get a Full response; anything else is Support-led and pages nobody.
+ * `path` is the incident path it opens on: "external" (Partner outage) for a
+ * partner alert, "support" (Minor) for a customer's Zendesk ticket (#498).
+ * Exported for tests.
  */
-export function partnerOpensAs(severity: string | null | undefined): string {
+export function partnerOpensAs(severity: string | null | undefined, path: RoutingPath = "external"): string {
   const sev = severity === "sev1" || severity === "sev2" ? severity : "sev3";
-  const label = responseLabel("external", sev);
+  const label = responseLabel(path, sev);
   return sev === "sev3"
     ? `Create incident opens it as ${label}, nobody paged.`
     : `Create incident opens it as ${label}: ${sev.toUpperCase()} needs an Engineering Lead.`;
+}
+
+/**
+ * The "nobody was paged" footer of an external notice. Shared by the first post
+ * and the re-fire refresh so the two cannot drift (#411).
+ */
+export function externalRoutedNote(severity: string | null | undefined, path: RoutingPath = "external"): string {
+  return `Routed external: not paging on-call. ${partnerOpensAs(severity, path)}`;
+}
+
+/**
+ * Heading of an external notice. A customer's Zendesk ticket is not a partner
+ * alert, so it doesn't say so (#498). Shared by the first post and the refresh.
+ */
+export function externalNoticeHeading(alert: Pick<AlertRow, "route" | "source" | "severity" | "title">): string {
+  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  return incidentPathForAlert(alert) === "support"
+    ? `:ticket: *Customer ticket${sev}* — ${escapeMrkdwn(alert.title)}`
+    : `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}`;
 }
 
 export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void> {
   const channel = env.ONCALL_FALLBACK_CHANNEL;
   if (!channel) return; // nowhere to post; no-op (never errors).
   const slack = buildSlack(env);
-  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
   const blocks = [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}\n${slackAlertDescription(alert.body)}\n_Routed external: not paging on-call. ${partnerOpensAs(alert.severity)}_`,
+        text: `${externalNoticeHeading(alert)}\n${slackAlertDescription(alert.body)}\n_${externalRoutedNote(alert.severity, incidentPathForAlert(alert))}_`,
       },
     },
     {
@@ -321,7 +338,8 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
     },
   ];
   try {
-    const ts = await slack.postBlocks(channel, `Upstream alert: ${escapeMrkdwn(alert.title)}`, blocks);
+    const kind = incidentPathForAlert(alert) === "support" ? "Customer ticket" : "Upstream alert";
+    const ts = await slack.postBlocks(channel, `${kind}: ${escapeMrkdwn(alert.title)}`, blocks);
     await recordAlertMessage(env, alert.id, channel, ts);
   } catch {
     /* non-fatal */
@@ -491,7 +509,7 @@ export async function refreshAlertMessages(
   if (ack) {
     lines.push(`:eyes: *Acked${sev}* — ${escapeMrkdwn(alert.title)}`);
   } else if (external) {
-    lines.push(`:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}`);
+    lines.push(externalNoticeHeading(alert));
   } else if (alert.is_drill === 1) {
     lines.push(`:test_tube: *Drill page${sev}, not a real alert* — ${escapeMrkdwn(alert.title)}`);
   } else {
@@ -500,6 +518,9 @@ export async function refreshAlertMessages(
   const description = slackAlertDescription(alert.body);
   if (description) lines.push(description);
   const notes: string[] = [];
+  // Until someone acks or promotes it, an external notice keeps saying nobody
+  // was paged, even after a re-fire (#411).
+  if (external && !ack && !inc) notes.push(externalRoutedNote(alert.severity, incidentPathForAlert(alert)));
   if (alert.refire_count && alert.refire_count > 0 && alert.last_fired_at) {
     const times = alert.refire_count === 1 ? "once" : `${alert.refire_count} times`;
     notes.push(`Fired again ${times}, last at ${slackTime(alert.last_fired_at)}.`);

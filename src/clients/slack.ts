@@ -44,6 +44,10 @@ export interface SlackClient {
   /** Whether a user id is a bot or app user (users.info), e.g. to refuse
    * escalating to the incident app itself (#335). Optional; throws on failure. */
   isBot?(userId: string): Promise<boolean>;
+  /** Whether a user is currently a member of a channel (conversations.members),
+   * e.g. so escalating someone who is already in the incident channel counts as
+   * acknowledged straight away (#459). Optional; throws on failure. */
+  isMember?(channel: string, userId: string): Promise<boolean>;
   /** The channel's current topic (conversations.info), so an unchanged topic
    * isn't set again. Optional. */
   channelTopic?(channel: string): Promise<string>;
@@ -205,6 +209,21 @@ export class WebApiSlackClient implements SlackClient {
     const data = (await res.json()) as { ok: boolean; error?: string; user?: { is_bot?: boolean; is_app_user?: boolean } };
     if (!data.ok) throw new Error(`slack users.info failed: ${data.error}`);
     return !!(data.user?.is_bot || data.user?.is_app_user);
+  }
+
+  async isMember(channel: string, userId: string): Promise<boolean> {
+    let cursor = "";
+    // Incident channels are small; cap the pages so a huge channel can't loop long.
+    for (let page = 0; page < 10; page++) {
+      const data = await this.call<{ members?: string[]; response_metadata?: { next_cursor?: string } }>(
+        "conversations.members",
+        cursor ? { channel, limit: 1000, cursor } : { channel, limit: 1000 },
+      );
+      if (data.members?.includes(userId)) return true;
+      cursor = data.response_metadata?.next_cursor ?? "";
+      if (!cursor) return false;
+    }
+    return false;
   }
 
   async inviteToChannel(channel: string, userIds: string[]): Promise<void> {

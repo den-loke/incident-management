@@ -2,6 +2,7 @@ import {
   fmt,
   deriveDurations,
   gapLabel,
+  realIdentifiedAt,
 } from "@/components/incidentUi";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +13,8 @@ import { PostmortemSection } from "@/components/PostmortemSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
-import { ComponentPicker, componentsLabel, type PickableComponent } from "@/components/ComponentPicker";
+import { activeRegions } from "@/types";
+import { ComponentPicker, componentsLabel, pickableIds, type PickableComponent } from "@/components/ComponentPicker";
 import type { IncidentMaintenance, RegionId } from "@/types";
 import { uname } from "@/lib/utils";
 import { actorLabel } from "@/components/AuditSection";
@@ -153,6 +155,7 @@ function PropertiesRail({
     }
   };
   const d = deriveDurations(incident);
+  const identifiedAt = realIdentifiedAt(incident);
   const byRole = new Map(incident.roles.map((r) => [r.role, r.slack_user_id]));
   const slackUrl = incident.channel
     ? (incident.channel_url ?? `https://slack.com/app_redirect?channel=${incident.channel}`)
@@ -171,9 +174,7 @@ function PropertiesRail({
         <div>
           <Prop label="Declared">{fmt(incident.created_at)}</Prop>
           {incident.declared_by ? <Prop label="Declared by">{actorLabel(incident.declared_by, names)}</Prop> : null}
-          {incident.identified_at ? (
-            <Prop label="Identified">{fmt(incident.identified_at)}</Prop>
-          ) : null}
+          {identifiedAt ? <Prop label="Identified">{fmt(identifiedAt)}</Prop> : null}
           {incident.resolved_at ? (
             <Prop label="Resolved">{fmt(incident.resolved_at)}</Prop>
           ) : null}
@@ -278,7 +279,8 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
             type="button"
             className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             onClick={() => {
-              setValue(incident.regions ?? []);
+              // An archived region can't be picked again, so editing starts without it (#465).
+              setValue((incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id)));
               setEditing(true);
             }}
           >
@@ -347,7 +349,7 @@ function ComponentsProp({
               type="button"
               className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               onClick={() => {
-                setValue(current);
+                setValue(pickableIds(current, all));
                 setEditing(true);
               }}
             >
@@ -527,7 +529,8 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
               </div>
               <p className="text-sm text-muted-foreground">
                 {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
-                {" as "}{incident.severity.toUpperCase()}.
+                {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
+                {incident.declared_severity ? ` as ${incident.declared_severity.toUpperCase()}` : ""}.
                 {items.length === 0 ? " No updates posted yet." : ""}
               </p>
             </li>

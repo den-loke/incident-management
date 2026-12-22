@@ -8,12 +8,12 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
-import { WebApiSlackClient } from "../clients/slack";
-import { FakeSlackClient } from "../clients/fakeSlack";
 import { recordSuggestion } from "./suggestions";
 import { resolveIncident } from "../incidents/commands";
 import { neutralizeBroadcasts } from "../slack/escape";
 import { isIncidentResolved } from "./openGuard";
+import { setClientOverride, slackClientFor } from "../clients/deps";
+import { visibleText } from "./visibleText";
 
 export interface ResolutionRequest {
   incident_id: string;
@@ -28,14 +28,11 @@ export const CONFIRM_RESOLVE_ACTION = "confirm_resolve";
 /** Cancel the pending request from its card (replaces the old ❌ reaction). */
 export const CANCEL_RESOLVE_ACTION = "cancel_resolve";
 
-let slackOverride: ((env: Env) => SlackClient) | undefined;
 export function __setJointResolveSlackClient(f: ((env: Env) => SlackClient) | undefined): void {
-  slackOverride = f;
+  setClientOverride("jointResolve", f);
 }
 function buildSlack(env: Env): SlackClient {
-  if (slackOverride) return slackOverride(env);
-  if (env.AUTH_MODE === "bypass") return new FakeSlackClient(true);
-  return new WebApiSlackClient(env.SLACK_BOT_TOKEN);
+  return slackClientFor("jointResolve", env);
 }
 
 export async function getResolutionRequest(
@@ -110,9 +107,14 @@ export async function requestResolve(
   incidentId: string,
   channelId: string,
   requestedBy: string,
-  note?: string,
+  rawNote?: string | null,
 ): Promise<ResolutionRequest | null> {
   if (await isIncidentResolved(env, incidentId)) return null;
+  // A note with nothing visible (spaces, zero-width characters) is no note, so
+  // the sign-off step, the final Resolved entry, the Slack message and the
+  // Statuspage proposal fall back to their defaults. Done here so every door
+  // (web, slash command, button, @mention, practice API) gets the rule (#523).
+  const note = visibleText(rawNote) || undefined;
   // Atomic: only a missing or already-confirmed row is (re)written. If a
   // pending request is there, nothing changes and we know a request is open, so
   // a double click cannot post a second card (#233).
@@ -265,7 +267,8 @@ export async function confirmResolve(
   );
   // Perform the actual resolve (final update, status resolved, alarm off,
   // post-mortem auto-draft) via the shared path.
-  await resolveIncident(env, incidentId, req.note ?? undefined);
+  // visibleText again for requests stored before #523 with an invisible note.
+  await resolveIncident(env, incidentId, visibleText(req.note) || undefined);
   try {
     const { settleSoakPrompt } = await import("./soak");
     await settleSoakPrompt(
@@ -314,7 +317,7 @@ export function confirmedResolveBlocks(
   confirmedBy: string,
   note?: string | null,
 ): unknown[] {
-  const detail = note ? `\n> ${note}` : "";
+  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
   return [
     {
       type: "section",

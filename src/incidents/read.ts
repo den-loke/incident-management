@@ -4,8 +4,8 @@
 // that needs ONE incident's detail without loading the whole status payload.
 // Read-only, pure over the Db port.
 
-import { readRegions, regionsLabel } from "../regions";
-import { readComponentIds } from "../incidentComponents";
+import { readRegions, regionsLabel } from "./regions";
+import { readComponentIds } from "./incidentComponents";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { responseFields, type Incident, type IncidentResponse, type IncidentUpdate } from "../status/types";

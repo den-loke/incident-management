@@ -130,6 +130,49 @@ describe("incident management API", () => {
     expect(await latest()).toEqual({ latest_update: "watching error rates", latest_update_by: "<@U1>" });
   });
 
+  it("saves a web update whose channel was archived and says so, not a 500 (#452)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (
+      await post("/api/incidents", cookie, { name: "Checkout 500s" })
+    ).json()) as { incidentId: string };
+
+    // Someone archives the incident channel in Slack: every post to it now fails.
+    class ArchivedSlack extends FakeSlackClient {
+      override async postMessage(): Promise<string> {
+        throw new Error("slack chat.postMessage failed: is_archived");
+      }
+    }
+    __setIncidentClientOverrides({
+      slack: () => new ArchivedSlack(false),
+      summarizer: () => new FakeSummarizer(true),
+    });
+
+    const res = await post(`/api/incidents/${incidentId}/updates`, cookie, {
+      body: "still seeing 500s on checkout",
+      status: "identified",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    const out = (await res.json()) as { ok: boolean; warning?: string; message?: string };
+    expect(out).toMatchObject({ ok: true, warning: "slack_post_failed" });
+    expect(out.message).toMatch(/archived/);
+
+    // Applied once, and the pinned-card fields agree with the timeline.
+    const row = await env.DB.prepare("SELECT status, latest_update FROM incidents WHERE id = ?")
+      .bind(incidentId)
+      .first<{ status: string; latest_update: string | null }>();
+    expect(row).toEqual({ status: "identified", latest_update: "still seeing 500s on checkout" });
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ? AND body = ?")
+      .bind(incidentId, "still seeing 500s on checkout")
+      .first<{ n: number }>();
+    expect(count?.n).toBe(1);
+
+    // A plain update behaves the same way.
+    const plain = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "second try after archive" });
+    expect(plain.status).toBe(200);
+    expect(((await plain.json()) as { warning?: string }).warning).toBe("slack_post_failed");
+  });
+
   it("refuses to resolve through an update: that's a two-person sign-off (#195)", async () => {
     const cookie = await authedCookie();
     const declared = (await (
@@ -154,6 +197,46 @@ describe("incident management API", () => {
     ).json()) as { incidentId: string };
     const res = await post(`/api/incidents/${declared.incidentId}/updates`, cookie, {});
     expect(res.status).toBe(400);
+  });
+
+  it("rejects an update made only of spaces and zero-width characters (#483)", async () => {
+    const cookie = await authedCookie();
+    const declared = (await (
+      await post("/api/incidents", cookie, { name: "Blank update" })
+    ).json()) as { incidentId: string };
+    const count = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM incident_updates WHERE incident_id = ?")
+        .bind(declared.incidentId)
+        .first<{ n: number }>())!.n;
+    const before = await count();
+    const res = await post(`/api/incidents/${declared.incidentId}/updates`, cookie, {
+      body: " \u200B\u200C\u200D \u2060\uFEFF ",
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("body_required");
+    expect(await count()).toBe(before);
+  });
+
+  it("treats a declare body of only zero-width characters as omitted (#505)", async () => {
+    const cookie = await authedCookie();
+    const updates = async (id: string) =>
+      (await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ?")
+        .bind(id)
+        .all<{ body: string }>()).results.map((r) => r.body);
+    const plain = (await (await post("/api/incidents", cookie, { name: "No body" })).json()) as { incidentId: string };
+    const blank = (await (
+      await post("/api/incidents", cookie, { name: "Invisible body", body: "\u200B\u2060" })
+    ).json()) as { incidentId: string };
+    const blankUpdates = await updates(blank.incidentId);
+    expect(blankUpdates).toHaveLength((await updates(plain.incidentId)).length);
+    expect(blankUpdates.some((b) => b.includes("\u200B") || b.includes("\u2060"))).toBe(false);
+
+    const real = (await (
+      await post("/api/incidents", cookie, { name: "Padded body", body: "\u200B Checkout down \u2060" })
+    ).json()) as { incidentId: string };
+    const realUpdates = await updates(real.incidentId);
+    expect(realUpdates.some((b) => b.includes("Checkout down"))).toBe(true);
+    expect(realUpdates.some((b) => b.includes("\u200B") || b.includes("\u2060"))).toBe(false);
   });
 
   it("requests resolve via API, then a different person confirms to resolve", async () => {
@@ -252,6 +335,37 @@ describe("incident management API", () => {
     expect(res.status).toBe(409);
     const inc = await env.DB.prepare("SELECT regions FROM incidents WHERE id = ?").bind(incidentId).first<{ regions: string }>();
     expect(JSON.parse(inc!.regions)).toEqual(["au"]);
+  });
+
+  it("audits a region or component change only when the value actually changed (#475)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (await post("/api/incidents", cookie, { name: "Audit noise" })).json()) as {
+      incidentId: string;
+    };
+    const put = async (field: "regions" | "components", value: string[]) => {
+      const res = await SELF.fetch(`https://example.com/api/incidents/${incidentId}/${field}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ [field]: value }),
+      });
+      expect(res.status).toBe(200);
+    };
+    const count = async (action: string) =>
+      (
+        await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = ? AND target_id = ?")
+          .bind(action, incidentId)
+          .first<{ n: number }>()
+      )!.n;
+
+    await put("regions", ["au"]);
+    await put("regions", ["au"]);
+    await put("regions", []);
+    await put("regions", []);
+    expect(await count("incident.regions.set")).toBe(2);
+
+    await put("components", []);
+    await put("components", []);
+    expect(await count("incident.components.set")).toBe(0);
   });
 
   it("accepts a fractional audit limit instead of failing (#312)", async () => {

@@ -2,11 +2,12 @@
 // truth) and returns a JSON-serializable snapshot. See docs/ARCHITECTURE.md §5–6.
 // The React SPA (web/) renders this; the Worker no longer renders HTML.
 
-import { REGIONS, readRegions, type RegionId } from "../regions";
-import { overlayIncidents, readComponentIds, type ComponentWithIncident } from "../incidentComponents";
+import { allRegions, readRegions, type RegionId } from "../incidents/regions";
+import { overlayIncidents, readComponentIds, type ComponentWithIncident } from "../incidents/incidentComponents";
 import { D1Db } from "../status/d1";
 import { InternalStatusSink } from "../status/internalSink";
-import type { Incident, IncidentUpdate } from "../status/types";
+import type { Incident, IncidentSeverity, IncidentUpdate } from "../status/types";
+import { isIncidentSeverity } from "../status/types";
 import type { Env } from "../env";
 import type { Session } from "../auth/session";
 import type { RoleAssignment } from "../roles/types";
@@ -28,6 +29,12 @@ export interface IncidentView extends Omit<Incident, "regions"> {
   components: string[];
   /** Audit actor that declared it (web:U…, slack:U…, mcp:name, system:…), or null. */
   declared_by: string | null;
+  /**
+   * Severity it was declared at (from the declare's audit row; no severity
+   * chosen there means the SEV2 default), or null when there is no declare
+   * row. Differs from `severity` once someone changes it (#447).
+   */
+  declared_severity: IncidentSeverity | null;
   updates: IncidentUpdate[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
@@ -49,7 +56,7 @@ export interface StatusPayload {
   incidents: IncidentView[];
   maintenance: MaintenanceWindow[];
   /** The fixed region list, for pickers and labels. */
-  regions: { id: string; label: string }[];
+  regions: { id: string; label: string; archived: boolean }[];
 }
 
 /**
@@ -89,7 +96,8 @@ export async function loadStatus(
     components,
     incidents: views,
     maintenance: await listMaintenance(env),
-    regions: REGIONS.map((r) => ({ id: r.id, label: r.label })),
+    // Every region, archived ones flagged, so old rows still show by name (#465).
+    regions: allRegions().map((r) => ({ id: r.id, label: r.label, archived: r.archived })),
   };
 }
 
@@ -124,15 +132,20 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
     db.all<{ incident_id: string; channel: string }>(`SELECT incident_id, channel FROM incident_channels WHERE incident_id IN (${ph})`, ids),
     db.all<ExternalLink & { incident_id: string }>(`SELECT * FROM incident_external_links WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
     db.all<IncidentMessage & { incident_id: string }>(`SELECT * FROM incident_messages WHERE incident_id IN (${ph}) ORDER BY ts, created_at`, ids),
-    db.all<{ target_id: string; actor: string }>(
-      `SELECT target_id, actor FROM audit_log WHERE action = 'incident.declare' AND target_type = 'incident' AND target_id IN (${ph}) ORDER BY at DESC`,
+    db.all<{ target_id: string; actor: string; detail: string | null }>(
+      `SELECT target_id, actor, detail FROM audit_log WHERE action = 'incident.declare' AND target_type = 'incident' AND target_id IN (${ph}) ORDER BY at DESC`,
       ids,
     ),
     // A hint, never a gate: a failed read shows no maintenance line.
     loadMaintenanceRows(env, earliest).catch((): MaintenanceWindowRow[] => []),
   ]);
   const byDeclarer = new Map<string, string>();
-  for (const d of declares) byDeclarer.set(d.target_id, d.actor); // oldest wins (rows are newest-first)
+  const byDeclaredSeverity = new Map<string, IncidentSeverity>();
+  for (const d of declares) {
+    // Oldest wins (rows are newest-first).
+    byDeclarer.set(d.target_id, d.actor);
+    byDeclaredSeverity.set(d.target_id, declaredSeverityOf(d.detail));
+  }
   const byUpdates = groupBy(updates);
   const byRoles = groupBy(roles);
   const byLinks = groupBy(links);
@@ -147,6 +160,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       regions: readRegions((inc as { regions?: string }).regions),
       components: readComponentIds((inc as { components?: string }).components),
       declared_by: byDeclarer.get(inc.id) ?? null,
+      declared_severity: byDeclaredSeverity.get(inc.id) ?? null,
       updates: byUpdates.get(inc.id) ?? [],
       roles: byRoles.get(inc.id) ?? [],
       pending_resolution: p ? { requested_by: p.requested_by, requested_at: p.requested_at, note: p.note } : null,
@@ -157,6 +171,19 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       maintenance: maintenanceForIncident(windows, inc as Incident & { regions?: string; components?: string }, now),
     } as IncidentView;
   });
+}
+
+/**
+ * The severity a declare audit row records. A declare with no severity chosen
+ * used the default (SEV2); the same rule as the post-mortem's declared entry.
+ */
+function declaredSeverityOf(detail: string | null): IncidentSeverity {
+  try {
+    const sev = detail ? (JSON.parse(detail) as { severity?: unknown }).severity : undefined;
+    return isIncidentSeverity(sev) ? sev : "sev2";
+  } catch {
+    return "sev2";
+  }
 }
 
 /** One incident's full view (timeline, roles, channel, links, messages). */

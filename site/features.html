@@ -130,7 +130,7 @@
       <div class="wrap fgrid">
         <div class="fhead">
           <h2>Talking to the bot</h2>
-          <p class="sub">@-mention it in plain words, or use a slash command. Both do the same things.</p>
+          <p class="sub">@-mention it in plain words, or use a slash command. Both do the same things. An @-mention gets an 👀 reaction while the bot works on it.</p>
         </div>
         <div class="fbody">
           <ul class="checks">
@@ -199,7 +199,7 @@
           <ul class="checks">
             <li><strong>Three ways in:</strong> <code>/incident escalate @a @b</code>, <code>@bot escalate to @a</code>, or the Escalate form on the card. Up to five people at once.</li>
             <li><strong>Delivery is real:</strong> the channel says someone was escalated only if the message reached them, and says so plainly when it didn't.</li>
-            <li><strong>Arrival is noticed:</strong> joining the channel, speaking in it or claiming a role within an hour counts as acknowledged, and the channel sees it.</li>
+            <li><strong>Arrival is noticed:</strong> joining the channel, speaking in it or claiming a role within an hour counts as acknowledged, and the channel sees it. Someone already in the channel when you escalate is marked as already here.</li>
             <li><strong>Who's next:</strong> if nobody acknowledges within 5 minutes (SEV1), 10 (SEV2) or 15 (SEV3), one note names who is on call next.</li>
             <li><strong>No mistakes:</strong> escalating to yourself or to a bot is refused privately.</li>
           </ul>
@@ -234,7 +234,7 @@
         </div>
         <div class="fbody">
           <ul class="checks">
-            <li><strong>Set it</strong> when moving to Monitoring: <code>/incident status monitoring until 24h: fix deployed</code>, or the same words to the bot. Minutes, hours or days, from 5 minutes to 7 days.</li>
+            <li><strong>Set it</strong> when moving to Monitoring: <code>/incident status monitoring until 24h: fix deployed</code>, or the same words to the bot. Seconds, minutes, hours, days or weeks, kept between 5 minutes and 7 days. A time it can't read is refused and the status stays as it was.</li>
             <li><strong>While it runs:</strong> update reminders pause, and the card and web page show when the check-back is due.</li>
             <li><strong>When it ends:</strong> one prompt, "Soak ended. Resolve, or extend?", with <em>Request resolve</em> and <em>Extend 24h</em>. Leave it unanswered and the normal reminders come back.</li>
             <li><strong>Once it's answered</strong> by any route (a resolve, a resolve request, a status change or a new soak), the prompt loses its buttons and says what happened.</li>
@@ -254,6 +254,7 @@
           <ul class="checks">
             <li><strong>Internal status page:</strong> always on, the home page of the web app. Each component is operational, degraded, partial outage, major outage or under maintenance.</li>
             <li><strong>Affected components</strong> are set per incident on the web or by an agent.</li>
+            <li><strong>Your own regions and components:</strong> both lists ship with defaults. Anyone signed in can add, rename, reorder or archive them on the <em>Regions and components</em> page, and each change is in the audit log. Archiving takes one out of the pickers; incidents that already name it keep showing it.</li>
             <li><strong>Statuspage mirror</strong> (optional): a human-written update at or above the chosen severity (SEV2 by default) is proposed in the channel with <em>Publish to Statuspage</em> and <em>Skip</em>. Nothing goes out until someone presses Publish.</li>
             <li><strong>Maintenance windows:</strong> schedule one on the Maintenance page. Its components flip to under maintenance for the window and back afterwards, and any incident overlapping it says so.</li>
           </ul>
@@ -323,7 +324,7 @@
         </div>
         <div class="fbody">
           <ul class="checks">
-            <li><strong>Rotation:</strong> weekly round-robin for the Engineering roster, handing over Monday at 10:00 in your time zone, planned four weeks ahead. Overrides win. Support is always on.</li>
+            <li><strong>Rotation:</strong> weekly round-robin for the Engineering roster, handing over Monday at 10:00 in your time zone, planned four weeks ahead. Overrides win, and can be ended early from the On-call page. Support is always on.</li>
             <li><strong>Alerts in:</strong> a signed webhook for any monitoring tool, with repeats merged by key and a resolved signal that closes the alert. A Zendesk receiver maps ticket priority to severity.</li>
             <li><strong>Alert to incident:</strong> <em>Create incident</em>, or <em>Add to open incident</em> to attach it to one already running. If it fires again or recovers, that incident's channel hears about it.</li>
             <li><strong>Lead still missing:</strong> a partner or minor incident raised to SEV1 or SEV2 needs an Engineering Lead. If nobody takes it within 5 minutes (SEV1) or 10 minutes (SEV2), Engineering on-call is paged once, up the same ladder.</li>

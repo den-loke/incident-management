@@ -29,6 +29,11 @@ RECALLAI_API_KEY=
 # --- E2E only: set to "bypass" to stub the Slack session ---
 AUTH_MODE=
 
+# --- Optional: fake Slack/OpenAI clients (src/clients/deps.ts). Unset follows
+# AUTH_MODE=bypass; 1/true forces fakes on, 0/false forces them off. Ignored when
+# DEPLOYMENT_ENV=production. ---
+# FAKE_INTEGRATIONS=
+
 # When running locally, the dashboard is at http://localhost:8787/ and Slack
 # sign-in is gated. Either set AUTH_MODE=bypass (stub session, no real Slack),
 # or register http://localhost:8787/auth/callback as a redirect URL on your

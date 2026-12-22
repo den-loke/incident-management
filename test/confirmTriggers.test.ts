@@ -1,7 +1,7 @@
 // Plain "declare …" / "resolve …" chat asks before acting (#200).
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { routeSlackEvent, __setRouterSlackClient } from "../src/router";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setJointResolveSlackClient, getResolutionRequest } from "../src/incidents/jointResolve";
 import { __setDeclareSlackClient } from "../src/incidents/commands";
@@ -85,6 +85,18 @@ describe("chat never acts on an incident by itself (#200)", () => {
       expect(res.action).toBe("ignored");
       expect(slack.ephemeral.at(-1)?.text).toContain(`already in ${d.incidentId}`);
     }
+    expect((await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents").first<{ c: number }>())!.c).toBe(1);
+  });
+
+  it("declaring from a resolved incident's channel says it is resolved and where to declare (#445)", async () => {
+    const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow resolved" }), env as any);
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(d.incidentId).run();
+    const res = await routeSlackEvent(ev({ type: "app_mention", channel: d.channelId, user: "U_ENG", text: "<@U_BOT> declare $0 orders again" }), env as any);
+    expect(res.action).toBe("ignored");
+    const text = slack.ephemeral.at(-1)?.text ?? "";
+    expect(text).toContain(`${d.incidentId} is resolved`);
+    expect(text).toContain(`mention ${d.incidentId}`);
+    expect(text).not.toContain("already in");
     expect((await env.DB.prepare("SELECT COUNT(*) AS c FROM incidents").first<{ c: number }>())!.c).toBe(1);
   });
 

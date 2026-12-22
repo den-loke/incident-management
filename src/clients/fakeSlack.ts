@@ -15,11 +15,15 @@ export class FakeSlackClient implements SlackClient {
   updated: { channel: string; ts: string; text: string; blocks: unknown[] }[] = [];
   pinned: { channel: string; ts: string }[] = [];
   reactions: { channel: string; ts: string; emoji: string }[] = [];
+  /** Every reaction call in order, removals included (live `reactions` drops removed ones). */
+  reactionLog: { op: "add" | "remove"; channel: string; ts: string; emoji: string }[] = [];
   publishedViews: { userId: string; blocks: unknown[] }[] = [];
   openedViews: { triggerId: string; view: unknown }[] = [];
   invited: { channel: string; userIds: string[] }[] = [];
   /** User ids isBot() reports as bots/apps (#335). */
   bots = new Set<string>(["USLACKBOT"]);
+  /** Members per channel that isMember() reports (#459). */
+  members = new Map<string, Set<string>>();
   /** Current topic per channel, and every setTopic call in order. */
   topics = new Map<string, string>();
   topicSets: { channel: string; topic: string }[] = [];
@@ -34,6 +38,10 @@ export class FakeSlackClient implements SlackClient {
 
   async isBot(userId: string): Promise<boolean> {
     return this.bots.has(userId);
+  }
+
+  async isMember(channel: string, userId: string): Promise<boolean> {
+    return this.members.get(channel)?.has(userId) ?? false;
   }
 
   async channelTopic(channel: string): Promise<string> {
@@ -109,11 +117,13 @@ export class FakeSlackClient implements SlackClient {
 
   async addReaction(channel: string, ts: string, emoji: string): Promise<void> {
     this.reactions.push({ channel, ts, emoji });
+    this.reactionLog.push({ op: "add", channel, ts, emoji });
     if (this.log) console.log(`[fake-slack] addReaction(${channel}, ${ts}, :${emoji}:)`);
   }
 
   async removeReaction(channel: string, ts: string, emoji: string): Promise<void> {
     this.reactions = this.reactions.filter((r) => !(r.channel === channel && r.ts === ts && r.emoji === emoji));
+    this.reactionLog.push({ op: "remove", channel, ts, emoji });
     if (this.log) console.log(`[fake-slack] removeReaction(${channel}, ${ts}, :${emoji}:)`);
   }
 

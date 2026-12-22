@@ -56,6 +56,12 @@ describe("severity definitions (#383)", () => {
     // sev4 is not pickable in the SEV1–3 scheme.
     expect(parseDefinitionEdits({ definitions: [{ severity: "sev4", short: "a", full: "b" }] })).toEqual({ error: "invalid_severity" });
     expect(parseDefinitionEdits({ definitions: [{ severity: "sev1", short: " ", full: "b" }] })).toEqual({ error: "short_and_full_required" });
+    // Only zero-width characters is empty too (#513).
+    expect(parseDefinitionEdits({ definitions: [{ severity: "sev1", short: "\u200B\u200B", full: "b" }] })).toEqual({ error: "short_and_full_required" });
+    expect(parseDefinitionEdits({ definitions: [{ severity: "sev1", short: "a", full: "\u200D\n\u2060" }] })).toEqual({ error: "short_and_full_required" });
+    expect(parseDefinitionEdits({ definitions: [{ severity: "sev1", short: "\u200BOutage\u200B", full: "b" }] })).toEqual({
+      edits: [{ severity: "sev1", short: "Outage", full: "b" }],
+    });
     expect(parseDefinitionEdits({ definitions: [{ severity: "sev1", short: "x".repeat(76), full: "b" }] })).toEqual({ error: "short_too_long" });
     expect(parseDefinitionEdits({ definitions: [{ severity: "sev1", short: "a", full: "x".repeat(501) }] })).toEqual({ error: "full_too_long" });
     expect(
