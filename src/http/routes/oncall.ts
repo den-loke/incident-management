@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 // On-call web section (read + actions). Actions reuse the SAME functions the
 // Slack buttons drive. See docs/SPEC_ONCALL.md §6.
+import { DrillsOnlyError } from "../../incidents/drillsOnly";
 import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
 import { getAlert } from "../../oncall/alerts";
@@ -44,7 +45,14 @@ export const oncallRoutes: Route[] = [
     if (isRecoveredUnpromoted(await getAlert(env, alertId))) {
       return json({ error: "alert_recovered", message: "This alert already recovered. Declare an incident if it's still a problem." }, 409);
     }
-    const res = await promoteAlertToIncident(env, alertId, `web:${session.user_id}`);
+    let res: Awaited<ReturnType<typeof promoteAlertToIncident>>;
+    try {
+      res = await promoteAlertToIncident(env, alertId, `web:${session.user_id}`);
+    } catch (e) {
+      // Drills-only mode (#547): an alert from before the flag can't become a real incident.
+      if (e instanceof DrillsOnlyError) return json({ error: "drills_only", message: e.message }, 403);
+      throw e;
+    }
     if (res) {
       await recordAudit(env, {
         actor: `web:${session.user_id}`,

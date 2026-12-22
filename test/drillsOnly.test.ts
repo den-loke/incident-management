@@ -12,6 +12,7 @@ import { declareModalView, homeBlocks, toggleStakeholder, __setStakeholderSlackC
 import { __setUsergroupClient } from "../src/teams/service";
 import { dispatchMcp } from "../src/mcp/server";
 import { __setPartnerFetch } from "../src/oncall/partnerMonitor";
+import { ingestAlert } from "../src/oncall/alerts";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { toDrillsOnlyManifest, DRILLS_ONLY_DROPPED_SCOPES } from "../scripts/manifestDrillsOnly";
 import type { Env } from "../src/env";
@@ -193,6 +194,20 @@ describe("drills-only mode (#547)", () => {
     opened.push(((await drill.json()) as { incidentId: string }).incidentId);
     expect(await (await call(DE, new Request("https://x/api/app-mode"))).json()).toEqual({ drills_only: true });
     expect(await (await SELF.fetch("https://x/api/app-mode")).json()).toEqual({ drills_only: false });
+  });
+
+  it("an alert from before the flag can't be promoted to a real incident", async () => {
+    const out = await ingestAlert(E, { title: "drills-only test old alert", status: "firing", route: "external", dedup_key: `drills-only-${Date.now()}` });
+    const alertId = (out as { alert?: { id: string } }).alert?.id;
+    expect(alertId).toBeTruthy();
+    const cookie = `${SESSION_COOKIE}=${await signSession(makeSession({ user_id: USER, team_id: "T_E2E", name: "Tester" }), SIGNING)}`;
+    const before = await countIncidents();
+    const res = await call(DE, new Request(`https://x/api/oncall/alerts/${alertId}/promote`, { method: "POST", headers: { cookie } }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ error: "drills_only" });
+    expect(await countIncidents()).toBe(before);
+    await env.DB.prepare("DELETE FROM oncall_escalations WHERE alert_id = ?").bind(alertId).run();
+    await env.DB.prepare("DELETE FROM oncall_alerts WHERE id = ?").bind(alertId).run();
   });
 
   it("MCP raise_incident is a tool error with the refusal", async () => {
