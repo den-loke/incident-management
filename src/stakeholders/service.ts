@@ -84,16 +84,18 @@ interface RecentIncidentRow {
 async function recentIncidents(
   db: D1Db,
   limit = 10,
+  drillsOnly = false,
 ): Promise<RecentIncidentRow[]> {
   return db.all<RecentIncidentRow>(
     "SELECT i.id, i.name, i.status, i.severity, i.regions, i.created_at, i.resolved_at, " +
       "c.channel AS channel " +
       "FROM incidents i " +
       "LEFT JOIN incident_channels c ON c.incident_id = i.id " +
-      // Drills (E2E/practice) never show on anyone's Home tab.
-      "WHERE i.is_drill = 0 " +
+      // Drills (E2E/practice) never show on anyone's Home tab, except in
+      // drills-only mode (#547), where they are all there is (#550).
+      "WHERE i.is_drill = ? " +
       "ORDER BY i.created_at DESC LIMIT ?",
-    [limit],
+    [drillsOnly ? 1 : 0, limit],
   );
 }
 
@@ -196,7 +198,12 @@ export function homeBlocks(
   if (incidents.length === 0) {
     blocks.push({
       type: "section",
-      text: { type: "mrkdwn", text: "_No incidents yet._" },
+      text: {
+        type: "mrkdwn",
+        text: drillsOnly
+          ? "_No drills yet. Start one with *Start a drill* above, or `/drill <title>` in any channel._"
+          : "_No incidents yet._",
+      },
     });
     return blocks;
   }
@@ -263,7 +270,7 @@ async function isStakeholderNow(env: Env, userId: string): Promise<boolean> {
 export async function publishHomeView(env: Env, userId: string, notice?: string): Promise<void> {
   const db = new D1Db(env.DB);
   const [incidents, isStakeholder] = await Promise.all([
-    recentIncidents(db),
+    recentIncidents(db, 10, isDrillsOnly(env)),
     isStakeholderNow(env, userId),
   ]);
   const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice, isDrillsOnly(env));
