@@ -36,6 +36,7 @@ const CLAUSE = String.raw`(?:^|[,;:.!?]\s+|\n\s*|&\s*|\b(?:and|then|also|plus)\s
 const COMMANDS: [CommandKind, string][] = [
   ["severity", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?(?:severity|sev)\s*(?:to|as|:|=)?\s*${LEVEL}`],
   ["severity", String.raw`${CHANGE}\s+(?:it|this|the\s+incident)\s+(?:to\s+|a\s+)?${LEVEL}`],
+  ["severity", String.raw`(?:this|it)(?:\s+is|['’]s)\s+(?:an?\s+)?${LEVEL}`],
   ["status", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?status\s*(?:to|as|:|=)?\s*${STATUS}`],
   ["status", String.raw`(?:mark|set|move)\s+${IT}(?:as|to)\s+${STATUS}`],
   ["resolve", String.raw`(?:resolve\s+(?:it|this|the\s+incident)|request\s+(?:a\s+)?resolve|(?:mark|set)\s+${IT}(?:as|to)\s+(?:resolved|closed)|${CHANGE}\s+(?:the\s+)?status\s+(?:to\s+)?(?:resolved|closed))\b`],
@@ -47,13 +48,23 @@ const COMMANDS: [CommandKind, string][] = [
 /** A clause about later, or about what someone else will do, is not a command to the bot. */
 const LATER = /\b(?:if|when|once|unless|after|will|should|going\s+to)\b|['’]ll\b/i;
 
+/**
+ * Longer than this is pasted output, not two commands. The patterns take
+ * quadratic time on long runs of whitespace or joining words, and a Slack
+ * message can be 40,000 characters.
+ */
+const MAX_LENGTH = 3000;
+
 /** The explicit commands in a message, with the bot mention already stripped, in the order typed. */
 function typedCommands(text: string): TypedCommand[] {
   const found: TypedCommand[] = [];
+  if (text.length > MAX_LENGTH) return found;
   for (const [kind, pattern] of COMMANDS) {
     for (const m of text.matchAll(new RegExp(`(${CLAUSE})${pattern}`, "gi"))) {
       const sentence = text.slice(0, m.index).split(/[.!?;\n]\s*/).pop() ?? "";
       if (LATER.test(sentence)) continue;
+      // "this is sev1" is a command at the start of a message, and only talk later on.
+      if (m.index > 0 && /^(?:this|it)\b/i.test(m[0].slice(m[1].length))) continue;
       const value = m[2];
       const at = { kind, start: m.index + m[1].length, end: m.index + m[0].length };
       switch (kind) {

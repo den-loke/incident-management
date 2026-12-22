@@ -109,6 +109,7 @@ describe("intent — ruleClassify", () => {
     ["change severity to sev3 and update: only one store affected", "severity", ["the update was not posted"]],
     ["set status to identified and escalate to <@UA>", "escalate", ["status was not set to identified"]],
     ["update: failover started, and set severity to sev1", "update", ["severity was not set to SEV1"]],
+    ["this is sev1 and page <@UA>", "escalate", ["severity was not set to SEV1"]],
     ["mark this as monitoring, then page <@UA>", "status", ["nobody was paged"]],
     ["resolve this and page <@UA>\nset severity to sev2", "resolve", ["nobody was paged and the severity was not set to SEV2", "each separately"]],
   ])("left out: %s, %s done (#543)", (text, handled, says) => {
@@ -122,6 +123,8 @@ describe("intent — ruleClassify", () => {
     ["update: if it gets worse, set severity to sev1", "update"],
     ["update: Sam will restart it and set status to monitoring", "update"],
     ["update: status page is down, severity unclear", "update"],
+    ["update: vendor says it's bad, this is sev1 for them", "update"],
+    [`set severity to sev1 and page <@UA> ${"\n ".repeat(20000)}`, "severity"], // pasted output is not scanned
     ["escalate to <@UA>, please resolve the dns issue", "escalate"],
     ["set status to monitoring until 24h: fix deployed", "status"],
     ["page <@UA> and <@UB>", "escalate"],
