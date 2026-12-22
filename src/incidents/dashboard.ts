@@ -44,6 +44,7 @@ import {
   CONTROL_STATUS_ACTION,
   CONTROL_ESCALATE_ACTION,
   CONTROL_SEVERITY_ACTION,
+  CONTROL_FORCE_CLOSE_ACTION,
   CONTROL_RESOLVE_ACTION,
 } from "./controls";
 import { setClientOverride, slackClientFor } from "../clients/deps";
@@ -90,6 +91,13 @@ export interface DashboardState {
   maintenance?: Pick<IncidentMaintenance, "title" | "starts_at" | "ends_at" | "in_progress">[];
   /** Check-back time of a Monitoring soak, ISO (#280). */
   monitoringUntil?: string;
+  /** Closed by one person without the two-person resolve (#557). */
+  forceClosed?: boolean;
+}
+
+/** The status as the card and topic show it: "Force closed" for a force close (#557). */
+function statusText(s: DashboardState): string {
+  return s.forceClosed ? ":no_entry_sign: Force closed" : `${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}`;
 }
 
 /** How many maintenance lines the card shows before "and n more". */
@@ -165,7 +173,7 @@ export function dashboardText(s: DashboardState): string {
   const roles = rolesFor(s.routingPath, s.severity)
     .map((r) => `${ROLE_LABEL[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`)
     .join(" · ");
-  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsMrkdwn(s.regions ?? [])} · ${roles}`;
+  return `${s.incidentId} — ${escapeMrkdwn(s.name)} · ${s.forceClosed ? "Force closed" : STATUS_LABEL[s.status]} · ${SEVERITY_LABEL[s.severity]} · ${regionsMrkdwn(s.regions ?? [])} · ${roles}`;
 }
 
 /** Render the unified dashboard card. Buttons reuse existing action_ids so the
@@ -193,7 +201,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
     {
       type: "section",
       fields: [
-        { type: "mrkdwn", text: `*Status*\n${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}` },
+        { type: "mrkdwn", text: `*Status*\n${statusText(s)}` },
         { type: "mrkdwn", text: `*Severity*\n${SEVERITY_LABEL[s.severity]}` },
         { type: "mrkdwn", text: `*Response*\n${responseLabel(s.routingPath, s.severity)}` },
         { type: "mrkdwn", text: `*Regions*\n${regionsMrkdwn(s.regions ?? [])}` },
@@ -250,6 +258,9 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
             // Change response (#202, #366): Support-led is only offered at
             // SEV3; SEV1/SEV2 are always a Full response.
             ...changeResponseOptions(s),
+            // One person closes an accidental incident (#557); last, as the rarest.
+            // Opens a modal that says what it means.
+            { text: { type: "plain_text", text: "Force close" }, value: CONTROL_FORCE_CLOSE_ACTION },
           ],
         },
       ],
@@ -294,7 +305,7 @@ function cutMrkdwn(text: string, max: number): string {
  * because every topic change also posts a "set the channel topic" line.
  */
 export function topicText(s: DashboardState): string {
-  const status = `${STATUS_EMOJI[s.status]} ${STATUS_LABEL[s.status]}`;
+  const status = statusText(s);
   const sev = s.severity.toUpperCase();
   if (s.status === "resolved") {
     const url = s.appBaseUrl ? `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}` : undefined;
@@ -355,8 +366,9 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     current_summary: string | null;
     current_summary_at: string | null;
     monitoring_until: string | null;
+    force_closed_at: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at, monitoring_until FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at, monitoring_until, force_closed_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -387,6 +399,7 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
       : undefined,
     maintenance: await loadIncidentMaintenance(env, inc),
     monitoringUntil: inc.monitoring_until ?? undefined,
+    forceClosed: !!inc.force_closed_at,
   };
 }
 

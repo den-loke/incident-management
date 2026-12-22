@@ -616,7 +616,7 @@ export function IncidentDetailPage({
               <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
                 {responseLabel(incident.routing_path, incident.severity)}
               </Badge>
-              <IncidentBadge status={incident.status} />
+              <IncidentBadge status={incident.status} forceClosed={!!incident.force_closed_at} />
             </div>
           </div>
 
@@ -629,6 +629,7 @@ export function IncidentDetailPage({
               incidentId={incident.id}
               severity={incident.severity}
               routingPath={incident.routing_path}
+              drill={!!incident.is_drill}
               pending={pending}
               onDone={onChange}
               pinOnPhone
@@ -639,7 +640,17 @@ export function IncidentDetailPage({
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-4">
               <IncidentTimeline incident={incident} names={data.user_names} />
-              {incident.status === "resolved" ? (
+              {incident.force_closed_at ? (
+                // Force closed (#557): no post-mortem, and out of metrics.
+                <Card>
+                  <CardContent className="pt-6 text-sm">
+                    <p className="font-medium">This incident was force closed.</p>
+                    <p className="text-muted-foreground">
+                      Closed without a second person, so it has no post-mortem and is left out of metrics.
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : incident.status === "resolved" ? (
                 <Card>
                   <CardContent className="pt-6">
                     <PostIncidentFlowSection incidentId={incident.id} />

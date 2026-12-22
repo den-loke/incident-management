@@ -151,6 +151,22 @@ export const incidentRoutes: Route[] = [
     return json({ ok: true, components });
   }),
 
+  // POST /api/incidents/:id/force-close {reason, note} — one person closes an
+  // accidental incident without the two-person resolve (#557). The dialog shows
+  // the metrics warning; refused above the lowest severity.
+  authed("POST", /^\/api\/incidents\/([^/]+)\/force-close$/, async ({ request, env, session, params }) => {
+    const b = await Body.from(request);
+    const reason = b.string("reason", "invalid_reason", { trim: true, max: 40 });
+    const note = b.string("note", "invalid_note", { max: 2000 });
+    const { forceCloseIncident } = await import("../../incidents/forceClose");
+    const out = await forceCloseIncident(env, pathParam(params[1]), { actor: `web:${session.user_id}`, source: "web" }, reason, note);
+    if (out.result === "not_found") return json({ error: "not_found" }, 404);
+    if (out.result === "resolved") return json({ error: "resolved", message: "This incident is already resolved." }, 409);
+    if (out.result === "not_lowest") return json({ error: "not_lowest_severity", message: out.message }, 409);
+    if (out.result === "invalid") return json({ error: "invalid_reason", message: out.message }, 400);
+    return json({ ok: true, drill: out.drill });
+  }),
+
   // POST /api/incidents/:id/roles {role} — the signed-in person claims (or takes over) a role,
   // same as the Slack claim buttons.
   authed("POST", /^\/api\/incidents\/([^/]+)\/roles$/, async ({ request, env, session, params }) => {

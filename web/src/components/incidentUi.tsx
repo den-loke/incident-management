@@ -165,7 +165,7 @@ export function IncidentCard({
           <Badge variant="outline" title={RESPONSE_MEANING[responseFor(incident.routing_path, incident.severity)]}>
             {responseLabel(incident.routing_path, incident.severity)}
           </Badge>
-          <IncidentBadge status={incident.status} />
+          <IncidentBadge status={incident.status} forceClosed={!!incident.force_closed_at} />
         </div>
       </CardHeader>
       {!compact && (

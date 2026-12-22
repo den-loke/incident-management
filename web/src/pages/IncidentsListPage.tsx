@@ -45,7 +45,7 @@ function Row({ inc, names }: { inc: Incident; names?: Record<string, string> }) 
         <>
           <SeverityBadge severity={inc.severity} />
           <Badge variant="outline">{responseLabel(inc.routing_path, inc.severity)}</Badge>
-          <IncidentBadge status={inc.status} />
+          <IncidentBadge status={inc.status} forceClosed={!!inc.force_closed_at} />
         </>
       }
     />

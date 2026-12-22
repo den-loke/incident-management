@@ -96,6 +96,8 @@ interface PostUpdateCommand {
 interface ResolveCommand {
   cmd: "resolve";
   body?: string;
+  /** A force close (#557): its own channel wording, and nothing proposed to Statuspage. */
+  forced?: boolean;
 }
 interface MessageCommand {
   cmd: "message";
@@ -256,8 +258,8 @@ export class Incident implements DurableObject {
         );
       }
       case "resolve": {
-        const { body } = command;
-        return json(await this.exclusive(() => this.resolve(body)));
+        const { body, forced } = command;
+        return json(await this.exclusive(() => this.resolve(body, forced === true)));
       }
       case "message":
         // Inbound human channel activity — capture it into the unified transcript
@@ -401,7 +403,7 @@ export class Incident implements DurableObject {
   }
 
   /** Resolve the incident, post a final update, and stop the alarm loop. */
-  private async resolve(body?: string): Promise<{ ok: true; already?: true }> {
+  private async resolve(body?: string, forced = false): Promise<{ ok: true; already?: true }> {
     // Idempotent: a second resolve (a duplicate confirm, a retry) must not post
     // "Incident resolved" again or add another Resolved timeline entry.
     if (await this.isResolved()) return { ok: true, already: true };
@@ -417,8 +419,13 @@ export class Incident implements DurableObject {
     await this.state.storage.put(KEY.status, "resolved");
 
     const slack = this.buildSlack();
-    await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
-    await this.proposeStatuspage(slack, incidentId, body ?? "This incident has been resolved.", "resolved");
+    if (forced) {
+      // A force close (#557) says so, and never goes to Statuspage: it was not a real incident.
+      await this.postAndRecord(slack, incidentId, channelId, `:no_entry_sign: ${body ?? "This incident was force closed."}`);
+    } else {
+      await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
+      await this.proposeStatuspage(slack, incidentId, body ?? "This incident has been resolved.", "resolved");
+    }
 
     // Stop the loop: cancel any pending alarm so alarm() never reschedules.
     await this.state.storage.deleteAlarm();

@@ -28,7 +28,7 @@ export function commandRequest(command: unknown): Request {
 }
 
 // One DO per incident, named by the incident id (see slack/eventRouter.ts: doId = incidentId).
-function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
+export function stubForIncident(env: Env, incidentId: string): DurableObjectStub {
   return env.INCIDENT.get(env.INCIDENT.idFromName(incidentId));
 }
 
