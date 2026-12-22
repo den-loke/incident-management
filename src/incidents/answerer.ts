@@ -316,14 +316,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline (the official posted updates):\n${timeline}`,
-    ...(ctx.chat
-      ? [
-          "Recent channel chat (people talking in the incident channel, newest last; discussion, NOT official updates and not verified):\n" +
-            (ctx.chat.lines.length
-              ? ctx.chat.lines.map((l) => `  [${t(l.at)}] <@${l.user}>: ${l.text}`).join("\n")
-              : "  (nothing recent)"),
-        ]
-      : []),
+    ...(ctx.chat ? renderChat(ctx, t) : []),
     `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem, t)}`,
   ];
   const home = ctx.askedFrom;
@@ -368,6 +361,28 @@ function nextSteps(ctx: IncidentContext): string {
     : "Ask me to post an update, change status/severity, escalate, summarize, or resolve.";
 }
 
+/**
+ * Recent channel chat (#554), split at the latest timeline update or summary:
+ * what was said since then is newer than anything on the timeline and must be
+ * factored in, even though it isn't official (#559).
+ */
+function renderChat(ctx: IncidentContext, t: (iso: string) => string): string[] {
+  const lines = ctx.chat?.lines ?? [];
+  const fmt = (l: { at: string; user: string; text: string }) => `  [${t(l.at)}] <@${l.user}>: ${l.text}`;
+  const latest = ctx.timeline.length ? ctx.timeline[ctx.timeline.length - 1].at : undefined;
+  const since = latest ? lines.filter((l) => l.at > latest) : lines;
+  const before = latest ? lines.filter((l) => l.at <= latest) : [];
+  const header = "people talking in the incident channel, newest last; discussion, not official updates and not verified";
+  if (!latest) {
+    return [`Recent channel chat (${header}):\n${lines.length ? lines.map(fmt).join("\n") : "  (nothing recent)"}`];
+  }
+  return [
+    `Channel chat SINCE the latest timeline update (${header}; NEWER than every update above, so it must be factored into the answer):\n` +
+      (since.length ? since.map(fmt).join("\n") : "  (nothing since the latest update)"),
+    `Earlier channel chat (before the latest timeline update):\n${before.length ? before.map(fmt).join("\n") : "  (none)"}`,
+  ];
+}
+
 /** The answerer's system prompt for this incident. */
 export function answerSystemPrompt(ctx: IncidentContext): string {
   const canDo =
@@ -392,14 +407,22 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "the status?\", \"is it resolved?\", \"where are we?\"), lead with " +
     "them, then add the latest timeline update if useful. Never say the " +
     "current status is unknown or not in the context. " +
-    "The timeline holds the official posted updates. The recent channel " +
-    "chat, when present, is what people have said in the channel: use it, " +
-    "but attribute it (\"<@U123> said the restart fixed it\") and never " +
-    "present it as the official status, which only the Status line and " +
-    "updates set. When asked for the latest (\"what's the latest?\", " +
-    "\"any news?\"), lead with the official status and latest update, then " +
-    "mention anything newer said in the chat. If no chat is listed, never " +
-    "claim that nothing new has been said in the channel. " +
+    "The timeline holds the official posted updates (including the " +
+    "automatic summaries). The channel chat, when present, is what people " +
+    "have said in the channel: attribute it (\"<@U123> said the restart " +
+    "fixed it\") and never present it as the official status, which only " +
+    "the Status line and updates set. Chat listed SINCE the latest timeline " +
+    "update is the newest information there is: always factor it in. When " +
+    "it changes or contradicts the latest update or summary (the update says " +
+    "a restart fixed it, and someone has since said it didn't), say so " +
+    "plainly, as the main point, e.g. \"Status is still investigating. The " +
+    "last update said the restart fixed it, but since then <@U123> said it " +
+    "didn't.\" Never repeat an older claim as current when newer chat " +
+    "contradicts it, and never say there's nothing new when there is chat " +
+    "since the latest update. When asked for the latest (\"what's the " +
+    "latest?\", \"any news?\"), give the official status, then what has " +
+    "changed since the latest update. If no chat is listed, never claim " +
+    "that nothing new has been said in the channel. " +
     "Every time in the context has its date and time zone; when you give " +
     "a time, keep the date and zone as written (e.g. \"13 Dec 2026, 02:21 " +
     "UTC\"), never a bare clock time. " +
