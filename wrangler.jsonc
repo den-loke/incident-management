@@ -97,11 +97,16 @@
       "name": "incident-management",
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
-        "APP_BASE_URL": "https://incident-management.lokeglobal.workers.dev",
-        "OPENAI_MODEL": "gpt-5.6-terra",
+        "APP_BASE_URL": "https://incidents.loke.tools/",
+        "SLACK_CLIENT_ID": "TBD",
+        "SLACK_TEAM_ID": "T02A0FCHA",
+        "OPENAI_MODEL": "gpt-6.2-sol",
         "ONCALL_TZ": "Australia/Melbourne",
         "ONCALL_ROTATION_DAYS": "7",
-        "ONCALL_ACK_TIMEOUT_MIN": "10"
+        "ONCALL_ACK_TIMEOUT_MIN": "10",
+        "TEAM_ENGINEERING_USERGROUP": "S0E3VNXA8",
+        "TEAM_SUPPORT_USERGROUP": "S8RRTL5PX",
+        "TEAM_STAKEHOLDERS_USERGROUP": "S0CUKSZP5RB"
       },
       "durable_objects": {
         "bindings": [
@@ -123,7 +128,7 @@
         {
           "binding": "DB",
           "database_name": "incident-management-prod",
-          "database_id": "PLACEHOLDER_CREATE_WITH_wrangler_d1_create",
+          "database_id": "cd1f0b96-1f47-43c4-8bc4-07ce6246019b",
           "migrations_dir": "migrations"
         }
       ]
