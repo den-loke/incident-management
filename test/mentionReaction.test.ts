@@ -120,3 +120,64 @@ describe("@mention working reaction (#456)", () => {
     expect(slack.reactionLog.filter((r) => r.emoji === WORKING_REACTION)).toEqual([]);
   });
 });
+
+// "Also send to channel" on a thread reply delivers subtype thread_broadcast (#542).
+describe("thread replies also sent to the channel (#542)", () => {
+  let slack: FakeSlackClient;
+  beforeEach(() => {
+    slack = new FakeSlackClient();
+    __setIncidentClientOverrides({ slack: () => slack, summarizer: () => new FakeSummarizer() });
+    __setRouterSlackClient(() => slack);
+    __setStakeholderSlackClient(() => slack);
+    __setIntentClassifier(() => new FakeIntentClassifier());
+    __setIncidentAnswerer(() => new FakeIncidentAnswerer());
+  });
+  afterEach(() => {
+    __resetIncidentClientOverrides();
+    __setRouterSlackClient(undefined);
+    __setStakeholderSlackClient(undefined);
+    __setIntentClassifier(undefined);
+    __setIncidentAnswerer(undefined);
+  });
+
+  function reply(type: "message" | "app_mention", channel: string, text: string, ts: string, subtype = "thread_broadcast") {
+    return {
+      type: "event_callback",
+      api_app_id: "A_OURS",
+      authorizations: [{ user_id: "U_BOT", is_bot: true }],
+      event: { type, subtype, channel, user: "U_DEN", text, ts, thread_ts: "1700000542.000001" },
+    } as Parameters<typeof routeSlackEvent>[0];
+  }
+
+  it("posts an @mention update and shows it was picked up", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "TB update");
+    const res = await routeSlackEvent(reply("app_mention", channelId, "<@U_BOT> update: replica lag back to normal", "542.1"), env as any);
+    expect(res).toMatchObject({ action: "mention-actioned", intent: "update" });
+    const { results } = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ?").bind(incidentId).all<{ body: string }>();
+    expect(results.filter((u) => u.body.includes("replica lag back to normal"))).toHaveLength(1);
+    expect(slack.reactionLog.filter((r) => r.ts === "542.1" && r.emoji === WORKING_REACTION).map((r) => r.op)).toEqual(["add", "remove"]);
+  });
+
+  it("answers an @mention question in the same thread", async () => {
+    const { channelId } = await declareIncident(env as any, "TB question");
+    const res = await routeSlackEvent(reply("app_mention", channelId, "<@U_BOT> what's the severity?", "542.2"), env as any);
+    expect(res).toMatchObject({ action: "answered", intent: "answer" });
+    expect(slack.posted.some((m: any) => m.channel === channelId && m.threadTs === "1700000542.000001" && m.text.startsWith("<@U_DEN>"))).toBe(true);
+  });
+
+  it("keeps an ordinary broadcast reply in the transcript", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "TB chat");
+    const res = await routeSlackEvent(reply("message", channelId, "failover finished on the replica", "542.3"), env as any);
+    expect(res.action).toBe("routed");
+    const { results } = await env.DB.prepare("SELECT text FROM incident_messages WHERE incident_id = ? AND kind = 'human'").bind(incidentId).all<{ text: string }>();
+    expect(results.map((m) => m.text)).toEqual(["failover finished on the replica"]);
+  });
+
+  it("still ignores edits, deletes and joins", async () => {
+    const { channelId } = await declareIncident(env as any, "TB system");
+    for (const subtype of ["message_changed", "message_deleted", "channel_join"]) {
+      const res = await routeSlackEvent(reply("message", channelId, "system text", "542.4", subtype), env as any);
+      expect(res).toEqual({ action: "ignored" });
+    }
+  });
+});

@@ -102,6 +102,16 @@ export function isBotEcho(envelope: SlackEventEnvelope, event: SlackEvent): bool
   return false;
 }
 
+/**
+ * True for subtypes the router skips: edits, deletes, joins and other system
+ * messages. A thread reply with "Also send to channel" ticked carries
+ * `thread_broadcast`, but it is a person talking, so it is handled like any
+ * other reply (#542).
+ */
+function isIgnoredSubtype(subtype: string | undefined): boolean {
+  return Boolean(subtype) && subtype !== "thread_broadcast";
+}
+
 const DECLARE_RE = /^(?:\/incident\s+)?declare\b[\s:,.\-–—]*/i;
 
 export interface RouteResult {
@@ -220,7 +230,7 @@ export async function routeSlackEvent(
 /** The message to react to: a human's @mention the router will handle, or nothing. */
 function workingReactionTarget(envelope: SlackEventEnvelope): { channel: string; ts: string } | undefined {
   const event = envelope.type === "event_callback" ? envelope.event : undefined;
-  if (!event || event.type !== "app_mention" || event.subtype) return undefined;
+  if (!event || event.type !== "app_mention" || isIgnoredSubtype(event.subtype)) return undefined;
   if (!event.channel || !event.ts || isBotEcho(envelope, event)) return undefined;
   return { channel: event.channel, ts: event.ts };
 }
@@ -271,7 +281,7 @@ async function routeEvent(
   if (event.type !== "message" && event.type !== "app_mention") {
     return { action: "ignored" };
   }
-  if (event.subtype || isBotEcho(envelope, event)) {
+  if (isIgnoredSubtype(event.subtype) || isBotEcho(envelope, event)) {
     // Skip our own bot echoes and edited/joined/left system subtypes.
     return { action: "ignored" };
   }
