@@ -106,7 +106,7 @@
       "triggers": { "crons": ["0 0 * * *", "* * * * *"] },
       "vars": {
         "APP_BASE_URL": "https://incidents.loke.tools",
-        "SLACK_CLIENT_ID": "TBD",
+        "SLACK_CLIENT_ID": "2340522588.13005619047728",
         "SLACK_TEAM_ID": "T02A0FCHA",
         "DEPLOYMENT_ENV": "production",
         // Drills only for now (#547, #100): production is temporary on this
