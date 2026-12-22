@@ -317,6 +317,12 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       const target = val(sub, ESCALATE_USER_BLOCK, ESCALATE_USER_ACTION)?.selected_user;
       const msg = val(sub, ESCALATE_MSG_BLOCK, ESCALATE_MSG_ACTION)?.value?.trim();
       if (target) {
+        // The modal may have been opened before the resolve (#540).
+        const { isIncidentResolved } = await import("./openGuard");
+        if (await isIncidentResolved(env, incidentId)) {
+          await tellResolved(env, incidentId, userId);
+          return true;
+        }
         const slack = buildSlack(env);
         const chan = await new D1Db(env.DB).get<{ channel: string }>(
           "SELECT channel FROM incident_channels WHERE incident_id = ?",

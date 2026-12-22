@@ -402,6 +402,26 @@ describe("conversational control — router dispatch", () => {
     expect(reply?.text).toContain("declare a new incident");
   });
 
+  it("escalating from a resolved incident pages nobody and gets a visible reply (#540)", async () => {
+    const r = await declareResolved("CV escalate after resolve");
+    const { applyIntent } = await import("../src/incidents/intent");
+    const tries = [
+      async () => (await routeSlackEvent(mention(r.channelId, "<@U_BOT> escalate to <@U_ALICE> can you look", "U_MGR"), env as any)).intent,
+      // The model can return escalate with nobody named: still "resolved", not "who should I page?".
+      async () => (await applyIntent(env as any, r.incidentId, r.channelId, "U_MGR", { action: "escalate" })).applied,
+    ];
+    for (const attempt of tries) {
+      slack.posted.length = 0;
+      expect(await attempt()).toBe("refused_resolved");
+      expect(slack.posted).toHaveLength(1);
+      expect(slack.posted[0].channel).toBe(r.channelId);
+      expect(slack.posted[0].text).toContain("<@U_MGR>");
+      expect(slack.posted[0].text).toContain("already resolved");
+    }
+    const logged = await new D1Db(env.DB).all("SELECT id FROM audit_log WHERE target_id = ? AND action = 'incident.escalate'", [r.incidentId]);
+    expect(logged).toEqual([]);
+  });
+
   it("'resolve again' in a resolved incident's channel gets a visible reply (#157)", async () => {
     const r = await declareResolved("CV resolve again");
     const res = await routeSlackEvent(

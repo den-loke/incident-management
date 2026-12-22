@@ -190,6 +190,19 @@ describe("incident controls panel", () => {
     expect(fake.posted.some((p) => p.channel === channelId && p.text.includes("<@U_DEV>"))).toBe(true);
   });
 
+  it("escalate modal submitted after the resolve pages nobody and tells the sender (#540)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "CTL escalate resolved");
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    fake.posted.length = 0;
+    const handled = await submitControlModal(
+      env as any,
+      submission(ESCALATE_MODAL_CALLBACK, incidentId, { e_user_b: { e_user_a: { selected_user: "U_DEV" } } }),
+    );
+    expect(handled).toBe(true);
+    expect(fake.posted).toEqual([]);
+    expect(fake.ephemeral.some((e) => e.channel === channelId && e.user === "U_ACTOR" && e.text.includes("already resolved"))).toBe(true);
+  });
+
   it("submitControlModal ignores a foreign callback_id", async () => {
     const handled = await submitControlModal(
       env as any,

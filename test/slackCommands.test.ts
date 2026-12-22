@@ -229,6 +229,16 @@ describe("channel-scoped commands", () => {
     }
   });
 
+  it("escalate in a resolved incident's channel is refused and pages nobody (#540)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s escalate resolved");
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    fake.posted.length = 0;
+    const res = await runCommand({ text: "escalate <@U_ALICE> <@U_CAROL> can you look", user_id: "U_BOB", channel_id: channelId });
+    expect(res.text).toContain(`${incidentId} is already resolved`);
+    expect(res.text).not.toContain("Paging");
+    expect(fake.posted).toEqual([]);
+  });
+
   /** Resolve the incident inside its DO only, as if a resolve landed after the slash check (#495). */
   async function resolveInDoOnly(incidentId: string) {
     const stub = (env as any).INCIDENT.get((env as any).INCIDENT.idFromName(incidentId));
