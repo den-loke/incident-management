@@ -343,6 +343,11 @@ stored as the author of channel messages.
 | `POST /api/practice/incidents/:id/messages` | `persona`, `text` | Posts in the incident channel as `[practice:<persona>]` and records it in the transcript |
 | `POST /api/practice/incidents/:id/resolve` | `persona`, optional `body` | Requests resolution |
 | `POST /api/practice/incidents/:id/resolve/confirm` | `persona` | Confirms; `409 same_person` if it is the requesting persona |
+| `GET /api/practice/home/:userId` | none | The last App Home view published for that Slack user, `{blocks, drills_only, published_at}` (#552). Captured only on the test env, since Slack can't read a Home tab back; `404` before the first one |
+
+Any request (Slack-signed ones included) can run in drills-only mode on the
+test env by sending `x-practice-drills-only: 1` and the token in
+`x-practice-token`. It's ignored everywhere else. See `docs/E2E.md`.
 
 Errors: `401 unauthorized` (missing/wrong token), `400 invalid_persona` (lists
 the valid set), `404 not_found` (unknown incident). Responses never echo the

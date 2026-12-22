@@ -11,17 +11,70 @@ function slackSignature(secret: string, ts: string, body: string): string {
   return `v0=${createHmac("sha256", secret).update(`v0:${ts}:${body}`).digest("hex")}`;
 }
 
-async function signedSlackPost(cfg: E2EConfig, path: string, body: string): Promise<Response> {
+async function signedSlackPost(
+  cfg: E2EConfig,
+  path: string,
+  body: string,
+  extra: Record<string, string> = {},
+  contentType = "application/x-www-form-urlencoded",
+): Promise<Response> {
   const ts = String(Math.floor(Date.now() / 1000));
   return fetch(`${cfg.baseUrl}${path}`, {
     method: "POST",
     headers: {
-      "content-type": "application/x-www-form-urlencoded",
+      "content-type": contentType,
       "x-slack-request-timestamp": ts,
       "x-slack-signature": slackSignature(cfg.signingSecret, ts, body),
+      ...extra,
     },
     body,
   });
+}
+
+/**
+ * Headers that run one request in drills-only mode on the test Worker (#552).
+ * The Worker honours them only on the test env and only with the practice token,
+ * so the shared test install stays in normal mode for everyone else.
+ */
+export function drillsOnlyHeaders(cfg: E2EConfig): Record<string, string> {
+  return { "x-practice-drills-only": "1", "x-practice-token": cfg.practiceToken };
+}
+
+/** Emulate Slack's app_home_opened event (a person opening the app's Home tab). */
+export async function homeOpened(cfg: E2EConfig, userId: string, opts: { drillsOnly?: boolean } = {}): Promise<Response> {
+  const body = JSON.stringify({
+    type: "event_callback",
+    event_id: `EvE2E${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+    event: { type: "app_home_opened", user: userId, tab: "home" },
+  });
+  return signedSlackPost(cfg, "/slack/events", body, opts.drillsOnly ? drillsOnlyHeaders(cfg) : {}, "application/json");
+}
+
+export interface HomeCapture {
+  blocks: unknown[];
+  drills_only: boolean;
+  published_at: string;
+}
+
+/** The last Home tab the app published for a user (test env only, #552). Null when none yet. */
+export async function getHomeView(cfg: E2EConfig, userId: string): Promise<HomeCapture | null> {
+  const res = await fetch(`${cfg.baseUrl}/api/practice/home/${encodeURIComponent(userId)}`, {
+    headers: { authorization: `Bearer ${cfg.practiceToken}` },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`GET practice home ${userId}: HTTP ${res.status}`);
+  return (await res.json()) as HomeCapture;
+}
+
+/** Declare a drill through the practice API (always a drill, purgeable). */
+export async function declareDrill(cfg: E2EConfig, name: string): Promise<{ incidentId: string; channelId: string }> {
+  const res = await fetch(`${cfg.baseUrl}/api/practice/incidents`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${cfg.practiceToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ persona: "incident_commander", name }),
+  });
+  if (!res.ok) throw new Error(`practice declare: HTTP ${res.status} ${await res.text()}`);
+  return (await res.json()) as { incidentId: string; channelId: string };
 }
 
 /** Emulate a button click. No trigger_id, so buttons that open a modal can't be tested this way. */
@@ -43,7 +96,7 @@ export async function click(
 /** Emulate a slash command. Returns the app's immediate (ephemeral) response. */
 export async function slash(
   cfg: E2EConfig,
-  o: { userId: string; channelId: string; command?: string; text: string },
+  o: { userId: string; channelId: string; command?: string; text: string; drillsOnly?: boolean },
 ): Promise<Response> {
   const body = new URLSearchParams({
     command: o.command ?? "/incident",
@@ -52,7 +105,7 @@ export async function slash(
     channel_id: o.channelId,
     team_id: "",
   }).toString();
-  return signedSlackPost(cfg, "/slack/commands", body);
+  return signedSlackPost(cfg, "/slack/commands", body, o.drillsOnly ? drillsOnlyHeaders(cfg) : {});
 }
 
 export interface PracticeIncident {

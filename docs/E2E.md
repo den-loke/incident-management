@@ -37,6 +37,7 @@ offline. This harness is the opposite: it uses real Slack and the real worker.
 | `mcp-raise` | Engineer mints an MCP agent token, the agent raises an incident, the token is revoked and stops working |
 | `partner-outage` | A partner status page reports a major outage (simulated with `POST /api/practice/partners/status`, same path as the cron poll): one external notice, Support clicks Create incident, the incident opens on the external path at SEV2, recovery closes the alert |
 | `maintenance` | Manager schedules a short window; the 1-minute cron activates it, then completes it (about 3 minutes) |
+| `app-home` | Opens the App Home tab with a signed `app_home_opened` event and checks what the app published, through the test-only capture `GET /api/practice/home/:userId`. **Normal mode:** Declare incident, Recent incidents and the stakeholder button, and no drills listed. **Drills-only mode:** the drill-mode notice, Start a drill, and the open drill under Recent drills, with no stakeholder button. Also checks that `/drill help` works and `/incident` is refused. Drills-only is switched on per request (see below) |
 
 ## Running it
 
@@ -114,6 +115,23 @@ passing-scenario cleanup using `--keep`. That flag alone only skips end-of-run
 cleanup; call `keepDrills` to protect drills from subsequent nightly runs.
 Slack channels are left intact while the drill is kept. The nullable
 `incidents.keep_until` column requires migration `0026_incident_keep_until.sql`.
+
+## Drills-only mode in E2E
+
+The test Worker runs with `DRILLS_ONLY` off, because everyone shares it. A
+scenario that needs drills-only mode (`app-home`) sends two headers on that one
+request:
+- `x-practice-drills-only: 1`;
+- `x-practice-token: <PRACTICE_API_TOKEN>`.
+
+The `drillsOnlyHeaders(cfg)` helper in `scripts/e2e/app.ts` adds them. The Worker
+honours them only when `DEPLOYMENT_ENV` is `test` and the token matches, the same
+gate as the practice API, so production can't be switched this way. A separate
+Token header is used because Slack-signed requests have no Authorization header
+to carry the practice token.
+
+This avoids a second test Worker, with its own D1, Slack app and URLs, just to
+flip one flag.
 
 ## Adding a scenario
 

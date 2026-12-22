@@ -141,6 +141,22 @@ const PARTNER_PATH = "/api/practice/partners/status";
 const PARTNER_INDICATORS = ["none", "minor", "major", "critical"];
 
 /**
+ * Test-only, per-request drills-only switch (#552). The scheduled E2E run checks
+ * the drills-only Slack surfaces (Home tab, /drill) against the shared test
+ * Worker without turning DRILLS_ONLY on for everyone using it. A request sends
+ * `x-practice-drills-only: 1` and the practice token in `x-practice-token`
+ * (Slack-signed requests can't use the Authorization header for it). Ignored
+ * unless DEPLOYMENT_ENV is "test" and the token matches, so production can't be
+ * switched this way.
+ */
+export function withPracticeOverrides(env: Env, headers: Headers): Env {
+  if (headers.get("x-practice-drills-only") !== "1") return env;
+  if (env.DEPLOYMENT_ENV !== "test" || !env.PRACTICE_API_TOKEN) return env;
+  if (!timingSafeEqual(headers.get("x-practice-token") ?? "", env.PRACTICE_API_TOKEN)) return env;
+  return { ...env, DRILLS_ONLY: "true" };
+}
+
+/**
  * Handle a request under /api/practice/. Returns null when the path is not a
  * practice route, so the main router can carry on.
  */
@@ -148,10 +164,23 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
   const isPurge = url.pathname === PURGE_PATH;
   const isKeep = url.pathname === KEEP_PATH;
   const isPartner = url.pathname === PARTNER_PATH;
-  if (!isPurge && !isKeep && !isPartner && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
+  const homeMatch = url.pathname.match(/^\/api\/practice\/home\/([^/]+)$/);
+  if (!isPurge && !isKeep && !isPartner && !homeMatch && url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
 
   const gate = practiceGate(env, request.headers);
   if (!gate.ok) return json({ error: gate.error }, gate.status);
+
+  // GET /api/practice/home/:userId — the last App Home view published for that
+  // user on the test env (#552), so E2E can assert what the Home tab shows.
+  if (homeMatch) {
+    if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+    const row = await new D1Db(env.DB).get<{ blocks: string; drills_only: number; published_at: string }>(
+      "SELECT blocks, drills_only, published_at FROM home_view_captures WHERE slack_user_id = ?",
+      [pathParam(homeMatch[1])],
+    );
+    if (!row) return json({ error: "not_found" }, 404);
+    return json({ blocks: JSON.parse(row.blocks), drills_only: row.drills_only === 1, published_at: row.published_at });
+  }
 
   // POST /api/practice/drills/keep — preserve selected drills across nightly
   // purge-all. Unknown/non-drill ids are reported without changing real incidents.

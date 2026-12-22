@@ -3,6 +3,7 @@
 // (one file per feature area, #421); whatever no route takes falls through to
 // the legacy redirect, the JSON 404 for /api, then the static SPA. Time-driven
 // work runs from the cron triggers.
+import { withPracticeOverrides } from "./practice/api";
 import { configureSeverityScheme } from "./status/severityScheme";
 import { refreshSeverityDefinitions } from "./status/severityDefinitions";
 import { refreshRegions } from "./incidents/regions";
@@ -18,6 +19,8 @@ export { Incident } from "./incident";
 export { IncidentCounter } from "./counter";
 
 async function handleFetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  // Test env only: a token-carrying E2E request may run in drills-only mode (#552).
+  env = withPracticeOverrides(env, request.headers);
   configureSeverityScheme(env); // labels in the workspace's severity scheme (#381)
   const url = new URL(request.url);
 

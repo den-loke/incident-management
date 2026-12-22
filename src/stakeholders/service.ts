@@ -273,7 +273,17 @@ export async function publishHomeView(env: Env, userId: string, notice?: string)
     recentIncidents(db, 10, isDrillsOnly(env)),
     isStakeholderNow(env, userId),
   ]);
-  const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice, isDrillsOnly(env));
+  const drillsOnly = isDrillsOnly(env);
+  const blocks = homeBlocks(incidents, isStakeholder, env.APP_BASE_URL, notice, drillsOnly);
+  // Test env only (#552): keep what was published, so the E2E run can check
+  // the Home tab (Slack can't read it back). Never written in production.
+  if (env.DEPLOYMENT_ENV === "test") {
+    await db.run(
+      "INSERT INTO home_view_captures (slack_user_id, blocks, drills_only, published_at) VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) " +
+        "ON CONFLICT(slack_user_id) DO UPDATE SET blocks = excluded.blocks, drills_only = excluded.drills_only, published_at = excluded.published_at",
+      [userId, JSON.stringify(blocks), drillsOnly ? 1 : 0],
+    ).catch(() => {});
+  }
   await buildSlack(env).viewsPublish(userId, blocks);
 }
 
