@@ -428,9 +428,7 @@ async function routeEvent(
       const reply = await answerMention(env, row.incident_id, question, { channelId: event.channel, questionTs: event.ts });
       // Answers go in a thread under the question, so Q&A doesn't clutter the
       // incident's channel timeline. Commands stay channel-visible.
-      await buildRouterSlack(env)
-        .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event))
-        .catch(() => {});
+      await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> ${reply}`);
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "answer" };
     }
     // A command that names a DIFFERENT, known incident was most likely typed in
@@ -458,9 +456,7 @@ async function routeEvent(
       // no value) changed nothing. Say so, rather than stay silent (#453).
       const { missingFieldReply, stripMention } = await import("../incidents/intent");
       const reply = missingFieldReply(intent.action) ?? (await answerMention(env, row.incident_id, stripMention(event.text ?? "") || "what's the status?", { channelId: event.channel, questionTs: event.ts }));
-      await buildRouterSlack(env)
-        .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event))
-        .catch(() => {});
+      await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> ${reply}`);
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: `${intent.action}-missing` };
     }
     const MENTION_ACTION: Record<string, string> = {
@@ -698,6 +694,18 @@ async function answerAboutOtherIncident(
  * question that names a known incident ("what's the status of INC-43?") is
  * answered from that incident's record, with a pointer to its channel.
  */
+/**
+ * Post the bot's threaded answer to an @mention and keep it in the incident's
+ * transcript (#559), like every other bot post, so the web detail page and the
+ * report show the whole conversation. Best-effort.
+ */
+async function postRecordedAnswer(env: Env, incidentId: string, event: SlackEvent, text: string): Promise<void> {
+  const ts = await buildRouterSlack(env).postMessage(event.channel as string, text, answerThreadTs(event)).catch(() => undefined);
+  if (ts === undefined) return;
+  const { recordIncidentMessage } = await import("../incidents/messages");
+  await recordIncidentMessage(new D1Db(env.DB), incidentId, { kind: "bot", text, ts });
+}
+
 async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Promise<RouteResult> {
   const channel = event.channel as string;
   const who = `<@${event.user ?? "there"}>`;

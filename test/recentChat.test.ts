@@ -16,6 +16,8 @@ import {
 } from "../src/incidents/answerer";
 import { toSlackMessage, type SlackClient } from "../src/clients/slack";
 import type { Env } from "../src/env";
+import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
+import { __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 
 // The @mention answerer sees recent channel chat (#554).
 const E = env as unknown as Env;
@@ -121,7 +123,56 @@ describe("recent channel chat for the answerer (#554)", () => {
     expect(rendered).not.toContain("whats the latest?");
     const prompt = answerSystemPrompt(seen!);
     expect(prompt).toContain("attribute it");
-    expect(prompt).toContain("lead with the official status and latest update, then");
+    expect(prompt).toContain("give the official status, then what has changed since the latest update");
+  });
+
+  it("chat since the latest update is set apart, and the prompt says to lead with what changed (#559)", async () => {
+    const { incidentId, channelId } = await declare("recent chat since update");
+    let seen: IncidentContext | undefined;
+    __setIncidentAnswerer(() => ({ answer: async (_q, ctx) => { seen = ctx; return "ok"; } }));
+    await answerMention(E, incidentId, "whats the latest?", { channelId });
+    const ctx = seen!;
+    const latestAt = new Date(Date.now() - 10 * 60_000).toISOString();
+    ctx.timeline = [{ at: latestAt, status: "investigating", body: "Checkout appears to be working again after a restart." }];
+    const after = new Date(Date.parse(latestAt) + 60_000).toISOString();
+    const before = new Date(Date.parse(latestAt) - 60_000).toISOString();
+    ctx.chat = {
+      source: "slack",
+      lines: [
+        { at: before, user: PERSON, text: "Looks like this just needed a restart - all good now" },
+        { at: after, user: PERSON, text: "restart didnt fix it" },
+      ],
+    };
+    const rendered = renderContext(ctx);
+    const since = rendered.slice(rendered.indexOf("Channel chat SINCE the latest timeline update"));
+    expect(since.indexOf("restart didnt fix it")).toBeGreaterThan(0);
+    expect(since.indexOf("restart didnt fix it")).toBeLessThan(since.indexOf("Earlier channel chat"));
+    expect(since.indexOf("all good now")).toBeGreaterThan(since.indexOf("Earlier channel chat"));
+    const prompt = answerSystemPrompt(ctx);
+    expect(prompt).toContain("always factor it in");
+    expect(prompt).toContain("Never repeat an older claim as current when newer chat contradicts it");
+  });
+
+  it("an @mention answer is posted in the thread and kept in the incident transcript (#559)", async () => {
+    const { incidentId, channelId } = await declare("recent chat answer recorded");
+    __setRouterSlackClient(() => slack);
+    __setIntentClassifier(() => new FakeIntentClassifier());
+    __setIncidentAnswerer(() => ({ answer: async () => "Status is investigating; since the last update someone said the restart didn't fix it." }));
+    try {
+      const out = await routeSlackEvent(
+        { type: "event_callback", event: { type: "app_mention", channel: channelId, user: ASKER, text: "<@UBOT> whats the latest?", ts: "1800000001.000100" } } as never,
+        E,
+      );
+      expect(out.action).toBe("answered");
+      const posted = slack.posted.find((p) => p.channel === channelId && p.threadTs === "1800000001.000100");
+      expect(posted?.text).toContain("restart didn't fix it");
+      const row = await env.DB.prepare("SELECT kind, text FROM incident_messages WHERE incident_id = ? AND kind = 'bot' AND text LIKE '%restart didn''t fix it%'")
+        .bind(incidentId).first<{ kind: string; text: string }>();
+      expect(row?.text).toBe(posted?.text);
+    } finally {
+      __setRouterSlackClient(undefined);
+      __setIntentClassifier(undefined);
+    }
   });
 
   it("an answer still works when there is no chat, and says so in the context", async () => {
