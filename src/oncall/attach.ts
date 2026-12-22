@@ -8,6 +8,7 @@
 // re-fires are noted in the incident channel without paging, recovery is noted
 // there, and the page says "Handled in #inc-n".
 
+import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { escapeMrkdwn } from "../slack/escape";
@@ -104,7 +105,7 @@ export async function attachAlertToIncident(
   if (!(await attachAlert(env, alertId, incidentId, by))) return refusalFor(env, db, alertId, incidentId);
 
   const alert = (await getAlert(env, alertId)) as AlertRow;
-  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const sev = alert.severity ? ` (${sevCode(alert.severity)})` : "";
 
   // On the incident timeline, with the incident's status unchanged.
   const inc = await db.get<{ status: string; channel: string | null }>(

@@ -117,3 +117,41 @@ export function severitySchemeView() {
     })),
   };
 }
+
+// --- Scheme-aware wording (#564): no "SEV1" in a P0–P3 workspace -----------
+
+/** A stored severity (`sev1`…`sev4`) as the scheme's code ("P0"); any other value upper-cased. */
+export function sevCode(v: string | null | undefined): string {
+  if (!v) return "";
+  return (INCIDENT_SEVERITIES as readonly string[]).includes(v) ? severityCode(v as IncidentSeverity) : v.toUpperCase();
+}
+
+/**
+ * Rewrite stored-rank labels in fixed wording ("SEV1", "SEV2/SEV3") to the
+ * active scheme's codes ("P0", "P1/P2"). For text written once, in SEV terms,
+ * that a P-scheme workspace must still read in its own terms.
+ */
+export function schemeText(text: string): string {
+  if (current === "sev") return text;
+  return text.replace(/\bSEV([1-4])\b/g, (_m, n: string) => severityCode(`sev${n}` as IncidentSeverity));
+}
+
+/** The tiers that always get a Full response, e.g. "SEV1 and SEV2" or "P0 and P1". */
+export function topTiersText(): string {
+  return selectableSeverities().filter((s) => needsFullResponse(s)).map(severityCode).join(" and ");
+}
+
+/** The tiers where Support-led is allowed, e.g. "SEV3" or "P2 or P3". */
+export function lowTiersText(): string {
+  return selectableSeverities().filter((s) => !needsFullResponse(s)).map(severityCode).join(" or ");
+}
+
+/** "SEV1 and SEV2 always get a Full response.", in the active scheme's codes. */
+export function fullResponseRequired(): string {
+  return `${topTiersText()} always get a Full response.`;
+}
+
+/** Why a Support-led route was refused, and what to do instead. */
+export function lowerToSupportLedText(): string {
+  return `${fullResponseRequired()} Lower the severity to ${lowTiersText()} first if this really needs no Engineering.`;
+}

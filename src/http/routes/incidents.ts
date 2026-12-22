@@ -202,8 +202,8 @@ export const incidentRoutes: Route[] = [
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
     if (outcome === "full_required") {
-      const { FULL_RESPONSE_REQUIRED } = await import("../../status/types");
-      return json({ error: "full_response_required", message: FULL_RESPONSE_REQUIRED }, 409);
+      const { fullResponseRequired } = await import("../../status/severityScheme");
+      return json({ error: "full_response_required", message: fullResponseRequired() }, 409);
     }
     if (outcome === "changed") {
       await recordAudit(env, {

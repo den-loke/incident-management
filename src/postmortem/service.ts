@@ -3,6 +3,7 @@
 // summarizer for a structured draft, and persists it via PostmortemStore.
 // Shared by the resolve auto-draft hook and the "regenerate" API route.
 
+import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import type { Incident, IncidentUpdate } from "../status/types";
@@ -144,7 +145,7 @@ export async function declaredEntry(db: D1Db, incident: Incident): Promise<Timel
   // Opened with Create incident on an alert page (#460): say so.
   const fromAlert = detail.via === "alert" ? " from an alert" : "";
   return {
-    body: `Incident declared${fromAlert}${who ? ` by ${who}` : ""} as ${severity.toUpperCase()} (${responseLabel(route, severity)}).`,
+    body: `Incident declared${fromAlert}${who ? ` by ${who}` : ""} as ${sevCode(severity)} (${responseLabel(route, severity)}).`,
     status: "declared",
     created_at: incident.created_at,
   };

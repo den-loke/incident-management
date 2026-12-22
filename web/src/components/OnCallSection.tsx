@@ -9,6 +9,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/form";
 import { EmptyState, Field, Section } from "@/components/ui/page";
 import * as api from "@/lib/api";
+import { sevCode } from "@/types";
 import type { OncallSection, OncallOpenAlert, OncallEscalationPath, OncallEscalationEvent } from "@/types";
 import { RosterEditor } from "@/components/RosterEditor";
 import { fmtDuration } from "@/components/incidentUi";
@@ -49,7 +50,7 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
       title={alert.title}
       titleExtra={
         <>
-          {alert.severity ? <Badge variant="outline">{alert.severity.toUpperCase()}</Badge> : null}
+          {alert.severity ? <Badge variant="outline">{sevCode(alert.severity)}</Badge> : null}
           <AlertStatusBadge status={alert.status} />
         </>
       }

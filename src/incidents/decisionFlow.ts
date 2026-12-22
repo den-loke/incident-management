@@ -13,6 +13,7 @@
 // GUIDANCE that explains the criteria at the point of choosing, plus a reference page.
 
 import type { IncidentSeverity, RoutingPath } from "../status/types";
+import { schemeText, selectableSeverities, severityCode } from "../status/severityScheme";
 
 export interface SeverityCriterion {
   severity: IncidentSeverity;
@@ -121,15 +122,21 @@ export interface DecisionFlow {
 
 /** The whole decision flow as structured data (for the API + reference page). */
 export function buildDecisionFlow(): DecisionFlow {
-  return {
-    severity: SEVERITY_CRITERIA,
+  // The criteria are written in SEV terms; a P-scheme workspace reads its own
+  // codes in every field (#564).
+  const flow: DecisionFlow = {
+    severity: SEVERITY_CRITERIA.filter((c) => selectableSeverities().includes(c.severity)).map((c) => ({
+      ...c,
+      label: severityCode(c.severity),
+    })),
     routing: ROUTING_CRITERIA,
     escalation_triggers: ESCALATION_TRIGGERS,
     external_comms_threshold: EXTERNAL_COMMS_THRESHOLD,
   };
+  return JSON.parse(JSON.stringify(flow), (_k, v) => (typeof v === "string" ? schemeText(v) : v)) as DecisionFlow;
 }
 
 /** One-line severity headline for inline pickers (Slack modal / web declare). */
 export function severityHeadline(severity: IncidentSeverity): string {
-  return SEVERITY_CRITERIA.find((c) => c.severity === severity)?.headline ?? "";
+  return schemeText(SEVERITY_CRITERIA.find((c) => c.severity === severity)?.headline ?? "");
 }

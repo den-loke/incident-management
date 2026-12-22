@@ -5,6 +5,7 @@
 // HOW they're reached. Slack is always on; Twilio (SMS/voice) is added in slice 4
 // behind this same interface, config-gated so it never breaks the Slack path.
 
+import { sevCode } from "../status/severityScheme";
 import { responseLabel, type RoutingPath } from "../status/types";
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
@@ -96,7 +97,7 @@ export interface PageResult {
 
 /** Ack / Create-incident buttons for a level 0/1 page. */
 function pageBlocks(alert: AlertRow, level: number, mention: string): unknown[] {
-  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const sev = alert.severity ? ` (${sevCode(alert.severity)})` : "";
   if (alert.is_drill === 1) {
     // A drill page (#317): says so first, and only offers Ack (it already belongs to its drill).
     return [
@@ -187,7 +188,7 @@ export async function pageViaSlack(
 
 /** SMS body for a page — short, with the ack instruction. */
 function smsBody(alert: AlertRow, level: number): string {
-  const sev = alert.severity ? ` [${alert.severity.toUpperCase()}]` : "";
+  const sev = alert.severity ? ` [${sevCode(alert.severity)}]` : "";
   if (alert.is_drill === 1) return `DRILL, not a real alert${sev} (L${level}): ${alert.title}. Reply Y or ACK to acknowledge.`;
   return `ALERT${sev} (L${level}): ${alert.title}. Reply Y or ACK to acknowledge.`;
 }
@@ -200,7 +201,7 @@ function smsBody(alert: AlertRow, level: number): string {
 function voiceTwiml(env: Env, alert: AlertRow, level: number): string {
   const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
   const action = `${base}/api/twilio/voice`;
-  const sev = alert.severity ? ` severity ${alert.severity.toUpperCase()}` : "";
+  const sev = alert.severity ? ` severity ${sevCode(alert.severity)}` : "";
   const say =
     alert.is_drill === 1
       ? `This is a drill, not a real alert. Drill page level ${level}.${sev}. ${alert.title}. Press 1 to acknowledge.`
@@ -290,7 +291,7 @@ export function partnerOpensAs(severity: string | null | undefined, path: Routin
   const label = responseLabel(path, sev);
   return sev === "sev3"
     ? `Create incident opens it as ${label}, nobody paged.`
-    : `Create incident opens it as ${label}: ${sev.toUpperCase()} needs an Engineering Lead.`;
+    : `Create incident opens it as ${label}: ${sevCode(sev)} needs an Engineering Lead.`;
 }
 
 /**
@@ -306,7 +307,7 @@ export function externalRoutedNote(severity: string | null | undefined, path: Ro
  * alert, so it doesn't say so (#498). Shared by the first post and the refresh.
  */
 export function externalNoticeHeading(alert: Pick<AlertRow, "route" | "source" | "severity" | "title">): string {
-  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const sev = alert.severity ? ` (${sevCode(alert.severity)})` : "";
   return incidentPathForAlert(alert) === "support"
     ? `:ticket: *Customer ticket${sev}* — ${escapeMrkdwn(alert.title)}`
     : `:satellite_antenna: *Upstream/partner alert${sev}* — ${escapeMrkdwn(alert.title)}`;
@@ -467,7 +468,7 @@ async function rewriteAlertMessages(env: Env, alertId: string, text: string, blo
  */
 export async function markAlertMessagesRecovered(env: Env, alert: AlertRow, recoveredAt: string): Promise<void> {
   const inc = await promotedIncident(env, alert);
-  const sev = !inc && alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const sev = !inc && alert.severity ? ` (${sevCode(alert.severity)})` : "";
   // Someone acked it and it cleared on its own: nothing to declare (#227).
   const ack = inc ? null : await ackOf(env, alert.id);
   const tail = inc
@@ -503,7 +504,7 @@ export async function refreshAlertMessages(
 ): Promise<void> {
   if (alert.status === "resolved") return;
   const inc = await promotedIncident(env, alert);
-  const sev = alert.severity ? ` (${alert.severity.toUpperCase()})` : "";
+  const sev = alert.severity ? ` (${sevCode(alert.severity)})` : "";
   const lines: string[] = [];
   const external = alert.route === "external";
   if (ack) {

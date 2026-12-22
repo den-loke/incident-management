@@ -12,6 +12,7 @@
 // dispatches them — no new wiring there. Roles/controls are folded INTO this
 // one card, replacing the two separate panels that used to be re-posted.
 
+import { sevCode } from "../status/severityScheme";
 import { readRegions, refreshRegions, regionsMrkdwn, type RegionId } from "./regions";
 import { readComponentIds } from "./incidentComponents";
 import type { Env } from "../env";
@@ -306,7 +307,7 @@ function cutMrkdwn(text: string, max: number): string {
  */
 export function topicText(s: DashboardState): string {
   const status = statusText(s);
-  const sev = s.severity.toUpperCase();
+  const sev = sevCode(s.severity);
   if (s.status === "resolved") {
     const url = s.appBaseUrl ? `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}` : undefined;
     return cutMrkdwn([status, sev, ...(url ? [`Details and post-mortem: ${url}`] : [])].join(" · "), TOPIC_MAX);

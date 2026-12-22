@@ -125,8 +125,8 @@ export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
   external: `${RESPONSE_LABEL.support_led} · ${ROUTE_REASON_LABEL.external}`,
   support: `${RESPONSE_LABEL.support_led} · ${ROUTE_REASON_LABEL.support}`,
 };
-/** Refusal for choosing a Support-led route at SEV1/SEV2. */
-export const FULL_RESPONSE_REQUIRED = "SEV1 and SEV2 always get a Full response.";
+// The refusal for a Support-led route at the top tiers is fullResponseRequired()
+// in status/severityScheme.ts, in the active scheme's codes (#564).
 
 export interface Component {
   id: string;

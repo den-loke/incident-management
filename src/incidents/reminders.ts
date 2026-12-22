@@ -11,6 +11,7 @@
 // re-nudging every minute once overdue, we stamp last_reminded_at (migration 0018)
 // and require a full threshold window since the last nudge too.
 
+import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
 import { auditSystem } from "../audit/log";
@@ -51,7 +52,7 @@ function thresholdMs(env: Env, severity: IncidentSeverity): number {
  */
 export function thresholdLabel(severity: IncidentSeverity, effectiveMs: number): string {
   const nominal = REMINDER_THRESHOLD_MIN[severity] ?? 60;
-  const sev = severity.toUpperCase();
+  const sev = sevCode(severity);
   if (Math.abs(effectiveMs - nominal * 60_000) < 1_000) return `${sev} threshold ${nominal} min`;
   const secs = Math.round(effectiveMs / 1_000);
   const effective = secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`;

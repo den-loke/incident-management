@@ -9,6 +9,7 @@
 // endpoint — no SDK dependency (single-tenant, opinionated). Agents authenticate
 // with individual, revocable tokens; no resolve or close action is exposed.
 
+import { schemeText } from "../status/severityScheme";
 import { parseSeverity, selectableSeverities, severityCode, severityScheme, tierMarker } from "../status/severityScheme";
 import { definitionsForAgents } from "../status/severityDefinitions";
 import { activeRegions, isRegionId, parseRegions, regionsLabel, setIncidentRegions, type RegionId } from "../incidents/regions";
@@ -567,6 +568,11 @@ export const MCP_TOOLS: ToolDef[] = [
   },
 ];
 
+/** An input schema with every description in the team's severity scheme. */
+function schemeInputSchema<T>(schema: T): T {
+  return JSON.parse(JSON.stringify(schema), (k, v) => (k === "description" && typeof v === "string" ? schemeText(v) : v)) as T;
+}
+
 const TOOL_BY_NAME = new Map(MCP_TOOLS.map((t) => [t.name, t]));
 
 function rpcResult(id: JsonRpcRequest["id"], result: unknown) {
@@ -609,7 +615,8 @@ async function answerMcp(env: Env, req: JsonRpcRequest, caller: McpCaller): Prom
       return rpcResult(req.id, {});
     case "tools/list":
       return rpcResult(req.id, {
-        tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+        // Descriptions are written in SEV terms; list them in the team's scheme (#564).
+        tools: MCP_TOOLS.map((t) => ({ name: t.name, description: schemeText(t.description), inputSchema: schemeInputSchema(t.inputSchema) })),
       });
     case "tools/call": {
       const name = typeof req.params?.name === "string" ? req.params.name : "";
