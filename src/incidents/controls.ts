@@ -327,6 +327,20 @@ function val(sub: ViewSubmission, block: string, action: string) {
 }
 
 /**
+ * What is wrong with a submitted controls modal, as Slack's block_id → message
+ * map, or undefined when it can go ahead. Answered in the ack itself, so the
+ * modal stays open with the note still in it (#544). No I/O: Slack waits on it.
+ */
+export async function controlModalErrors(sub: ViewSubmission): Promise<Record<string, string> | undefined> {
+  if (sub.view?.callback_id !== STATUS_MODAL_CALLBACK) return undefined;
+  if (val(sub, STATUS_SELECT_BLOCK, STATUS_SELECT_ACTION)?.selected_option?.value !== "monitoring") return undefined;
+  const { isUnreadableSoak, SOAK_UNREADABLE_TEXT } = await import("./soak");
+  const note = visibleText(val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value);
+  // Modal errors are plain text, so no backticks.
+  return isUnreadableSoak(note) ? { [STATUS_NOTE_BLOCK]: SOAK_UNREADABLE_TEXT.replaceAll("`", "") } : undefined;
+}
+
+/**
  * Handle a controls modal submission. Returns true if it was one of ours.
  * All work routes through the shared command functions (parity with slash/web).
  */
@@ -355,12 +369,19 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
         | undefined;
       const note = visibleText(val(sub, STATUS_NOTE_BLOCK, STATUS_NOTE_ACTION)?.value);
       if (status && SETTABLE_STATUSES.includes(status as Exclude<IncidentStatus, "resolved">)) {
-        const body = note || `Status set to *${status}* by <@${userId}>.`;
-        if (!(await postIncidentUpdate(env, incidentId, body, status, { by: `<@${userId}>` }))) {
+        // "until 24h: fix deployed" starts a soak, as in the slash command (#544).
+        // A time we can't read never gets here: controlModalErrors refused it.
+        const { parseSoakNote } = await import("./soak");
+        const soak = status === "monitoring" ? parseSoakNote(note) : undefined;
+        const body = (soak ? soak.rest : note) || `Status set to *${status}* by <@${userId}>.`;
+        if (!(await postIncidentUpdate(env, incidentId, body, status, { by: `<@${userId}>`, soakMs: soak?.durationMs }))) {
           await tellResolved(env, incidentId, userId);
           return true;
         }
-        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status });
+        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, {
+          status,
+          ...(soak ? { soak_ms: soak.durationMs } : {}),
+        });
       }
       return true;
     }
