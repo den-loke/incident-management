@@ -10,7 +10,8 @@ import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { ROUTE_ACTION_PREFIX, setRoutingPath } from "../incidents/routing";
 import { DASH_MORE_ACTION } from "../incidents/dashboard";
-import { FULL_RESPONSE_REQUIRED, isRoutingPath } from "../status/types";
+import { isRoutingPath } from "../status/types";
+import { fullResponseRequired } from "../status/severityScheme";
 import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, FULL_AND_TAKE_EL_ACTION, claimRole } from "../roles/service";
@@ -407,7 +408,7 @@ async function applyBlockActions(
     if (outcome === "changed") {
       await auditSlack(env, userId, "incident.route.set", { type: "incident", id: row.incident_id }, { routing_path: to, via: "button" });
     } else if (outcome === "full_required") {
-      await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, FULL_RESPONSE_REQUIRED)).catch(() => {});
+      await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, fullResponseRequired())).catch(() => {});
     }
     return;
   }

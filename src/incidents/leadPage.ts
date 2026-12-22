@@ -13,6 +13,7 @@
 // A drill's page is flagged is_drill, so the ladder pages the drill on-call,
 // never the real rotation (#317). Internal incidents and SEV3 are untouched.
 
+import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { auditSystem } from "../audit/log";
@@ -97,7 +98,7 @@ async function pageForLead(env: Env, r: Candidate, nowIso: string): Promise<bool
     .run();
   if (claim.meta.changes !== 1) return false;
 
-  const sev = r.severity.toUpperCase();
+  const sev = sevCode(r.severity);
   const minutes = LEAD_PAGE_MIN[r.severity];
   await insertIncidentPage(env, {
     id: alertId,

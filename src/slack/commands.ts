@@ -40,7 +40,8 @@ import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
 import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
-import { FULL_RESPONSE_REQUIRED, ROUTING_PATH_LABEL } from "../status/types";
+import { ROUTING_PATH_LABEL } from "../status/types";
+import { lowTiersText, lowerToSupportLedText, schemeText } from "../status/severityScheme";
 import type { SlackClient } from "../clients/slack";
 import {
   INCIDENT_STATUSES,
@@ -89,12 +90,21 @@ const USAGE = [  "*/incident* — incident commands:",
   "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
   "• `/incident escalate <@user> [<@user>…] [message]` — page people for more hands on this incident",
-  "• `/incident route <full|partner|minor>` — Full response, or Support-led (partner outage / minor; SEV3 only)",
+  "• `/incident route <full|partner|minor>` — Full response, or Support-led (partner outage / minor; {LOW_TIERS} only)",
   "• `/incident drill <title>` — start a drill: a practice incident that only involves the drill teams",
   "• `/incident drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
   "• `/incident force-close <accidental|not-real|duplicate|other> [details]` — close an accidental incident without a second person (lowest severity only; left out of metrics)",
   "• `/incident request <idea>` — suggest a feature or improvement on the request board (works in any channel)",
 ].join("\n");
+
+/**
+ * Help text in the active severity scheme (#563): "{LOW_TIERS}" becomes the
+ * tiers where Support-led is allowed ("SEV3", or "P2 or P3"), and any SEV label
+ * becomes the scheme's code.
+ */
+function schemeUsage(text: string): string {
+  return schemeText(text.replaceAll("{LOW_TIERS}", lowTiersText()));
+}
 
 /** `/drill help` (#547): the drill commands, which work in any install. */
 const DRILL_USAGE = [
@@ -105,7 +115,7 @@ const DRILL_USAGE = [
   "• `/drill status <investigating|identified|monitoring> [note]` — advance this drill's status",
   "• `/drill resolve [note]` — request resolution (a different person confirms)",
   "• `/drill escalate <@user> [<@user>…] [message]` — pull people into this drill",
-  "• `/drill route <full|partner|minor>` — Full response, or Support-led (SEV3 only)",
+  "• `/drill route <full|partner|minor>` — Full response, or Support-led ({LOW_TIERS} only)",
   "• `/drill force-close <accidental|not-real|duplicate|other> [details]` — close this drill without a second person (lowest severity only)",
   "• `/drill request <idea>` — suggest a feature or improvement (works in any channel)",
 ].join("\n");
@@ -267,9 +277,9 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
       // Zero-width characters alone are not an idea (#537).
       return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
     case "help":
-      return ephemeral(USAGE);
+      return ephemeral(schemeUsage(USAGE));
     default:
-      return ephemeral(`Unknown subcommand \`${sub}\`.\n\n${USAGE}`);
+      return ephemeral(`Unknown subcommand \`${sub}\`.\n\n${schemeUsage(USAGE)}`);
   }
 }
 
@@ -285,7 +295,7 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
   let sub = (subRaw ?? "").toLowerCase();
   const arg = rest.join(" ").trim();
   if (sub === "" || sub === "help") {
-    return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${DRILL_USAGE}` : DRILL_USAGE);
+    return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${schemeUsage(DRILL_USAGE)}` : schemeUsage(DRILL_USAGE));
   }
   if (sub === "start") return handleDrill(payload, visibleText(unescapeSlackText(arg)), env, ctx);
   if (sub === "page") return handleDrill(payload, "page", env, ctx);
@@ -529,7 +539,7 @@ async function handleStatus(
 /** Usage line for `/incident route`, in the response names (#366). Exported for tests. */
 export const ROUTE_USAGE =
   "Usage: `/incident route <full|partner|minor>`. *Full response* = Engineering Lead and Support Lead; " +
-  "*Support-led* (`partner` for a partner outage, `minor` otherwise) = Support Lead only, nobody paged, SEV3 only. " +
+  "*Support-led* (`partner` for a partner outage, `minor` otherwise) = Support Lead only, nobody paged, {LOW_TIERS} only. " +
   "`internal`, `external`, `support` and `support-led` also work.";
 
 /** `/incident route <full|partner|minor>` — change the response (#202, #366). */
@@ -537,7 +547,7 @@ async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promis
   const { setRoutingPath, parseRoute } = await import("../incidents/routing");
   const [want = "", ...restWords] = arg.trim().split(/\s+/);
   const to = parseRoute(want === "support-only" ? "support" : want);
-  if (!to) return ephemeral(ROUTE_USAGE);
+  if (!to) return ephemeral(schemeUsage(ROUTE_USAGE));
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   // "route minor INC-<other> is support only" typed here was meant for the other incident (#471).
@@ -546,7 +556,7 @@ async function handleRoute(payload: SlashPayload, arg: string, env: Env): Promis
   const outcome = await setRoutingPath(env, incidentId, to, payload.user_id);
   if (outcome === "resolved") return ephemeral(resolvedNotice(incidentId));
   if (outcome === "full_required") {
-    return ephemeral(`${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`);
+    return ephemeral(lowerToSupportLedText());
   }
   if (outcome === "changed") {
     await auditSlack(env, payload.user_id, "incident.route.set", { type: "incident", id: incidentId }, { routing_path: to, via: "slash" });

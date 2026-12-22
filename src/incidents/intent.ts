@@ -523,9 +523,9 @@ export async function applyIntent(
       const outcome = await setRoutingPath(env, incidentId, intent.routing_path, userId);
       if (outcome === "resolved") return refuse();
       if (outcome === "full_required") {
-        const { FULL_RESPONSE_REQUIRED } = await import("../status/types");
+        const { lowerToSupportLedText } = await import("../status/severityScheme");
         const { buildRouterSlack } = await import("../slack/eventRouter");
-        await buildRouterSlack(env).postEphemeral(channelId, userId, `${FULL_RESPONSE_REQUIRED} Lower the severity to SEV3 first if this really needs no Engineering.`).catch(() => {});
+        await buildRouterSlack(env).postEphemeral(channelId, userId, lowerToSupportLedText()).catch(() => {});
         return { applied: "refused_route" };
       }
       return { applied: "route" };

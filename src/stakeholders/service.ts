@@ -12,6 +12,7 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
+import { fullResponseRequired, schemeText } from "../status/severityScheme";
 import { DRILLS_ONLY_NOTICE, isDrillsOnly } from "../incidents/drillsOnly";
 import { selectableSeverities } from "../status/severityScheme";
 import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
@@ -405,7 +406,7 @@ export function declareModalView(drillsOnly = false): unknown {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,
         label: { type: "plain_text", text: "Response" },
-        hint: { type: "plain_text", text: "Support-led is Support Lead only, nobody paged. SEV1 and SEV2 always get a Full response." },
+        hint: { type: "plain_text", text: `Support-led is Support Lead only, nobody paged. ${fullResponseRequired()}` },
         element: {
           type: "static_select",
           action_id: DECLARE_PATH_ACTION,
@@ -424,7 +425,7 @@ export function declareModalView(drillsOnly = false): unknown {
         elements: [
           {
             type: "mrkdwn",
-            text: ROUTING_CRITERIA.map((c) => `*${c.label}:* ${c.headline}`).join("\n"),
+            text: schemeText(ROUTING_CRITERIA.map((c) => `*${c.label}:* ${c.headline}`).join("\n")),
           },
         ],
       },

@@ -8,6 +8,7 @@
 // Distinct from postmortem/jiraExport.ts, which exports ACTION ITEMS on publish.
 // This links the INCIDENT itself. Both share the JIRA_* config via buildIssueTracker.
 
+import { sevCode } from "../status/severityScheme";
 import { mayReach } from "./drillPolicy";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -65,7 +66,7 @@ export async function createJiraForIncident(
 
   const summary = `[${incident.id}] ${incident.name}`;
   const description =
-    `Incident ${incident.id} (${incident.severity.toUpperCase()}, ${incident.routing_path}).\n` +
+    `Incident ${incident.id} (${sevCode(incident.severity)}, ${incident.routing_path}).\n` +
     `Status: ${incident.status}. Declared: ${incident.created_at}.`;
   const issue = await tracker.createIssue(summary, description);
 

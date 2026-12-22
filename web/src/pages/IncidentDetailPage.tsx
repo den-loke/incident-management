@@ -22,6 +22,7 @@ import { SlackText } from "@/components/SlackText";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import * as api from "@/lib/api";
+import { sevCode } from "@/types";
 import { UpdatedAgo } from "@/lib/live";
 import { useState, type ReactNode } from "react";
 import {
@@ -530,7 +531,7 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
               <p className="text-sm text-muted-foreground">
                 {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
                 {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
-                {incident.declared_severity ? ` as ${incident.declared_severity.toUpperCase()}` : ""}.
+                {incident.declared_severity ? ` as ${sevCode(incident.declared_severity)}` : ""}.
                 {items.length === 0 ? " No updates posted yet." : ""}
               </p>
             </li>

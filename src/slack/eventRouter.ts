@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { sevCode } from "../status/severityScheme";
 import { DRILLS_ONLY_REFUSAL, DrillsOnlyError } from "../incidents/drillsOnly";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -649,7 +650,7 @@ export async function openIncidentsAnswer(env: Env, db: D1Db, opts: { otherThan?
   }
   const SHOWN = 10;
   const lines = open.slice(0, SHOWN).map((r) => {
-    const sev = r.severity ? `${r.severity.toUpperCase()} ` : "";
+    const sev = r.severity ? `${sevCode(r.severity)} ` : "";
     const where = r.channel ? ` in <#${r.channel}>` : "";
     const name = escapeMrkdwn(r.name);
     const label = base ? `<${base}/incidents/${r.id}|${r.id}>` : r.id;
