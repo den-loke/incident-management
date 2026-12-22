@@ -8,7 +8,7 @@ import { declareIncident, __setDeclareSlackClient } from "../src/incidents/comma
 import { DRILLS_ONLY_NOTICE, DRILLS_ONLY_REFUSAL, DrillsOnlyError, isDrillsOnly, slashText } from "../src/incidents/drillsOnly";
 import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
-import { declareModalView, homeBlocks, toggleStakeholder, __setStakeholderSlackClient } from "../src/stakeholders/service";
+import { declareModalView, homeBlocks, publishHomeView, toggleStakeholder, __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { __setUsergroupClient } from "../src/teams/service";
 import { dispatchMcp } from "../src/mcp/server";
 import { __setPartnerFetch } from "../src/oncall/partnerMonitor";
@@ -277,6 +277,21 @@ describe("drills-only mode (#547)", () => {
     __setUsergroupClient({ listUsers: async () => [USER], setUsers });
     await toggleStakeholder({ ...DE, TEAM_STAKEHOLDERS_USERGROUP: "S_STAKE" } as Env, USER, false);
     expect(setUsers).not.toHaveBeenCalled();
+  });
+
+  it("the Home tab lists open drills under Recent drills when on, and hides them when off (#550)", async () => {
+    const d = await declareIncident(DE, "drills-only test home tab", undefined, undefined, undefined, { drill: true });
+    opened.push(d.incidentId);
+    await publishHomeView(DE, USER);
+    const on = JSON.stringify(slack.publishedViews.at(-1)?.blocks);
+    expect(on).toContain("Recent drills");
+    expect(on).toContain("drills-only test home tab");
+    expect(on).not.toContain("No drills yet");
+    await publishHomeView(E, USER);
+    expect(JSON.stringify(slack.publishedViews.at(-1)?.blocks)).not.toContain("drills-only test home tab");
+    // Nothing to list: the empty state talks about drills.
+    expect(JSON.stringify(homeBlocks([], false, undefined, undefined, true))).toContain("No drills yet");
+    expect(JSON.stringify(homeBlocks([], false))).toContain("No incidents yet");
   });
 
   it("the drills-only manifest registers /drill only and drops the user-group scopes", async () => {
