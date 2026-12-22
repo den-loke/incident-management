@@ -425,7 +425,7 @@ async function routeEvent(
       // assistant in-channel, not a command parser with a canned help string.
       const { stripMention } = await import("../incidents/intent");
       const question = stripMention(event.text ?? "") || "what's the status?";
-      const reply = await answerMention(env, row.incident_id, question);
+      const reply = await answerMention(env, row.incident_id, question, { channelId: event.channel, questionTs: event.ts });
       // Answers go in a thread under the question, so Q&A doesn't clutter the
       // incident's channel timeline. Commands stay channel-visible.
       await buildRouterSlack(env)
@@ -457,7 +457,7 @@ async function routeEvent(
       // A command missing what it needs (escalate with no person, a status with
       // no value) changed nothing. Say so, rather than stay silent (#453).
       const { missingFieldReply, stripMention } = await import("../incidents/intent");
-      const reply = missingFieldReply(intent.action) ?? (await answerMention(env, row.incident_id, stripMention(event.text ?? "") || "what's the status?"));
+      const reply = missingFieldReply(intent.action) ?? (await answerMention(env, row.incident_id, stripMention(event.text ?? "") || "what's the status?", { channelId: event.channel, questionTs: event.ts }));
       await buildRouterSlack(env)
         .postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event))
         .catch(() => {});

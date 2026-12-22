@@ -72,7 +72,7 @@ export class FakeSlackClient implements SlackClient {
     // leaves thread replies out), so it is only recorded in `posted`.
     if (!threadTs) {
       const msgs = this.channels.get(channel) ?? [];
-      msgs.push({ user: "incident-bot", text, ts });
+      msgs.push({ user: "incident-bot", text, ts, bot: true });
       this.channels.set(channel, msgs);
     }
     this.posted.push(threadTs ? { channel, text, ts, threadTs } : { channel, text, ts });

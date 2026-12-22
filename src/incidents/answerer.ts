@@ -12,6 +12,7 @@
 // help string. Injectable like the Summarizer/Classifier so tests are offline
 // and deterministic.
 
+import { loadRecentChat, type RecentChat } from "./recentChat";
 import type { Env } from "../env";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
@@ -47,6 +48,12 @@ export interface IncidentContext {
     time_to_resolve_seconds: number | null;
   };
   timeline: { at: string; status: string; body: string }[];
+  /**
+   * What people have said in the incident channel recently (#554), newest last.
+   * Discussion, not official updates. Undefined when it wasn't loaded (e.g. the
+   * other incident in a two-incident question).
+   */
+  chat?: RecentChat;
   /**
    * IANA time zone the context's times are shown in (#458): the workspace's
    * ONCALL_TZ, else UTC. Every time carries its date and zone, so the model
@@ -308,7 +315,15 @@ export function renderContext(ctx: IncidentContext): string {
     `Total duration: ${fmtDuration(ctx.durations.total_seconds)}`,
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
-    `Timeline:\n${timeline}`,
+    `Timeline (the official posted updates):\n${timeline}`,
+    ...(ctx.chat
+      ? [
+          "Recent channel chat (people talking in the incident channel, newest last; discussion, NOT official updates and not verified):\n" +
+            (ctx.chat.lines.length
+              ? ctx.chat.lines.map((l) => `  [${t(l.at)}] <@${l.user}>: ${l.text}`).join("\n")
+              : "  (nothing recent)"),
+        ]
+      : []),
     `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem, t)}`,
   ];
   const home = ctx.askedFrom;
@@ -377,9 +392,14 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "the status?\", \"is it resolved?\", \"where are we?\"), lead with " +
     "them, then add the latest timeline update if useful. Never say the " +
     "current status is unknown or not in the context. " +
-    "Separately, the timeline holds the incident's posted updates only, " +
-    "not other chat messages in the channel, so never claim that nothing " +
-    "new has been said there. " +
+    "The timeline holds the official posted updates. The recent channel " +
+    "chat, when present, is what people have said in the channel: use it, " +
+    "but attribute it (\"<@U123> said the restart fixed it\") and never " +
+    "present it as the official status, which only the Status line and " +
+    "updates set. When asked for the latest (\"what's the latest?\", " +
+    "\"any news?\"), lead with the official status and latest update, then " +
+    "mention anything newer said in the chat. If no chat is listed, never " +
+    "claim that nothing new has been said in the channel. " +
     "Every time in the context has its date and time zone; when you give " +
     "a time, keep the date and zone as written (e.g. \"13 Dec 2026, 02:21 " +
     "UTC\"), never a bare clock time. " +
@@ -508,12 +528,16 @@ export async function answerMention(
   env: Env,
   incidentId: string,
   question: string,
-  opts: { askedFromIncidentId?: string; alsoNamedIncidentId?: string } = {},
+  opts: { askedFromIncidentId?: string; alsoNamedIncidentId?: string; channelId?: string; questionTs?: string } = {},
 ): Promise<string> {
   const ctx = await buildIncidentContext(env, incidentId);
   if (!ctx) {
     return "I couldn't find this incident's details right now — try again in a moment.";
   }
+  // What people have been saying in the incident's channel (#554), read live
+  // so a message posted just before the question is included. Best-effort.
+  ctx.chat = await loadRecentChat(env, incidentId, { channelId: opts.channelId, excludeTs: opts.questionTs })
+    .catch(() => undefined);
   // Asked in another incident's channel: give the model that incident too, so
   // a question comparing the two is not answered from one record only (#300).
   // Asked outside any channel and naming a second incident: give it too (#479).
