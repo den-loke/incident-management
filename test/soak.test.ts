@@ -16,7 +16,7 @@ import { declareIncident, postIncidentUpdate, statusChangeNotice } from "../src/
 import { applyIntent, ruleClassify } from "../src/incidents/intent";
 import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/incidents/reminders";
 import { dashboardBlocks, __setDashboardSlackClient } from "../src/incidents/dashboard";
-import { CONTROL_RESOLVE_ACTION } from "../src/incidents/controls";
+import { CONTROL_RESOLVE_ACTION, STATUS_MODAL_CALLBACK } from "../src/incidents/controls";
 import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
 import { __setJointResolveSlackClient, confirmResolve, requestResolve } from "../src/incidents/jointResolve";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
@@ -66,6 +66,42 @@ async function click(channel: string, user: string, actionId: string): Promise<R
     trigger_id: "trig_soak",
     container: { type: "message", message_ts: "1.1", channel_id: channel },
     actions: [{ action_id: actionId }],
+  };
+  const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+  const ts = String(Math.floor(Date.now() / 1000));
+  const ctx = createExecutionContext();
+  const res = await handleSlackInteractivity(
+    new Request("https://example.com/slack/interactivity", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "X-Slack-Request-Timestamp": ts,
+        "X-Slack-Signature": await sign(raw, ts),
+      },
+      body: raw,
+    }),
+    env as any,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+/** A signed Change status modal submission. */
+async function submitStatus(incidentId: string, status: string, note?: string): Promise<Response> {
+  const payload = {
+    type: "view_submission",
+    user: { id: "U_SOAK" },
+    view: {
+      callback_id: STATUS_MODAL_CALLBACK,
+      private_metadata: incidentId,
+      state: {
+        values: {
+          s_sel_b: { s_sel_a: { selected_option: { value: status } } },
+          s_note_b: { s_note_a: { value: note ?? null } },
+        },
+      },
+    },
   };
   const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
   const ts = String(Math.floor(Date.now() / 1000));
@@ -277,6 +313,52 @@ describe("monitoring soak: end to end (#280)", () => {
     expect(outcome).toEqual({ applied: "refused_soak" });
     expect(fake.ephemeral.some((e) => e.user === "U_EVE" && e.text.includes("couldn't read"))).toBe(true);
     expect((await soakRow(incidentId))?.status).not.toBe("monitoring");
+  });
+
+  it("the Change status modal's note starts a soak and keeps the phrase out of the note (#544)", async () => {
+    for (const [note, ms, rest] of [
+      ["until 24h: fix deployed", 24 * H, "fix deployed"],
+      ["for 2 days, watching error rate", 48 * H, "watching error rate"],
+      ["until 12h", 12 * H, "Status set to *monitoring* by <@U_SOAK>."],
+    ] as const) {
+      const { incidentId } = await declareIncident(env as any, `SOAK modal ${note}`);
+      const before = Date.now();
+      const res = await submitStatus(incidentId, "monitoring", note);
+      expect(await res.text()).toBe("");
+      const row = await soakRow(incidentId);
+      expect(row?.status).toBe("monitoring");
+      const until = Date.parse(row!.monitoring_until!);
+      expect(until).toBeGreaterThanOrEqual(before + ms);
+      expect(until).toBeLessThanOrEqual(Date.now() + ms);
+      const upd = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'monitoring'")
+        .bind(incidentId)
+        .first<{ body: string }>();
+      expect(upd?.body).toBe(rest);
+    }
+  });
+
+  it("the Change status modal refuses an unreadable time and stays open (#544)", async () => {
+    const { incidentId } = await declareIncident(env as any, "SOAK modal unreadable");
+    for (const note of ["until banana", "for 3 months: x"]) {
+      const res = await submitStatus(incidentId, "monitoring", note);
+      expect(res.status).toBe(200);
+      const ack = (await res.json()) as { response_action: string; errors: Record<string, string> };
+      expect(ack.response_action).toBe("errors");
+      expect(ack.errors.s_note_b).toContain("The status was not changed.");
+      expect(await soakRow(incidentId)).toMatchObject({ status: "investigating", monitoring_until: null });
+    }
+  });
+
+  it("the Change status modal leaves ordinary notes and other statuses alone (#544)", async () => {
+    const { incidentId } = await declareIncident(env as any, "SOAK modal ordinary");
+    for (const [status, note] of [["identified", "until banana"], ["monitoring", "for 3 customers, still checking"]] as const) {
+      expect(await (await submitStatus(incidentId, status, note)).text()).toBe("");
+      const upd = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND status = ?")
+        .bind(incidentId, status)
+        .first<{ body: string }>();
+      expect(upd?.body).toBe(note);
+    }
+    expect((await soakRow(incidentId))?.monitoring_until).toBeNull();
   });
 
   it("a plain Monitoring status sets no check-back time", async () => {
