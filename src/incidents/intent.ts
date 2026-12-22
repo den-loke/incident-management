@@ -448,6 +448,10 @@ export async function applyIntent(
       return { applied: "severity" };
     }
     case "escalate": {
+      // Nobody is pulled into a closed incident (#540). Checked before the
+      // target, so the asker isn't sent off to pick a person first.
+      const { isIncidentResolved } = await import("./openGuard");
+      if (await isIncidentResolved(env, incidentId)) return refuse();
       if (!intent.target) return { applied: "unknown" };
       const { buildRouterSlack } = await import("../slack/eventRouter");
       const slack = buildRouterSlack(env);

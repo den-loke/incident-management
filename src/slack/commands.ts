@@ -467,6 +467,8 @@ async function handleEscalate(
   // A note naming another open incident means the page was meant for that one (#471).
   const elsewhere = await wrongIncidentNamed(env, note, incidentId);
   if (elsewhere) return ephemeral(elsewhere);
+  // Nobody is pulled into a closed incident (#540).
+  if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
   // Everyone mentioned up front is paged (#335), not only the first; yourself
   // and the incident app are refused with a reason instead of "paged".
   const slack = buildSlack(env);
