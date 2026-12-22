@@ -239,6 +239,12 @@ function regionsArg(v: unknown): RegionId[] {
   return parseRegions(v);
 }
 
+/** A set_* tool replaces the whole list, so leaving it out must not read as "clear it" (#568). */
+function requireList(args: Record<string, unknown>, key: "regions" | "components"): void {
+  if (args[key] !== undefined && args[key] !== null) return;
+  throw new Error(`${key} is required: pass a list, or [] for ${key === "regions" ? "all regions" : "none"}`);
+}
+
 export const MCP_TOOLS: ToolDef[] = [
   {
     name: "raise_incident",
@@ -420,6 +426,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id", "regions"],
     },
     handler: async (env, args, caller) => {
+      requireList(args, "regions");
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
       const outcome = await setIncidentRegions(env, id, regions, undefined, { agent: callerBy(caller) });
@@ -447,6 +454,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id", "components"],
     },
     handler: async (env, args, caller) => {
+      requireList(args, "components");
       const components = await parseComponentIds(env, args.components, true);
       const id = await requireOpenIncident(env, args);
       const outcome = await setIncidentComponents(env, id, components, callerBy(caller));

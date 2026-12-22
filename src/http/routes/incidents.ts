@@ -133,7 +133,12 @@ export const incidentRoutes: Route[] = [
 
   // PUT /api/incidents/:id/components {components: ["cmp_…"]} — [] = none marked (#231). Open incidents only.
   authed("PUT", /^\/api\/incidents\/([^/]+)\/components$/, async ({ request, env, session, params }) => {
-    const components = await componentsOf(env, await Body.from(request));
+    const b = await Body.from(request);
+    // Only an explicit [] clears the list; a missing or null one is a malformed request (#568).
+    if (b.raw.components === undefined || b.raw.components === null) {
+      refuse("invalid_components", { message: "components must be a list of component ids" });
+    }
+    const components = await componentsOf(env, b);
     const id = pathParam(params[1]);
     const outcome = await setIncidentComponents(env, id, components);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
