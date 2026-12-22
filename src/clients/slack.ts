@@ -10,6 +10,10 @@ export interface SlackMessage {
   bot?: boolean;
   /** Slack's message subtype, e.g. "channel_join" or "bot_message", when it has one. */
   subtype?: string;
+  /** Replies in this message's thread (top-level messages only). */
+  replyCount?: number;
+  /** The thread this message belongs to, when it's a reply. */
+  threadTs?: string;
 }
 
 export interface SlackClient {
@@ -32,8 +36,10 @@ export interface SlackClient {
   /** Pin a message to a channel (pins.add) — pins the incident dashboard so it
    * stays at the top of the channel's pinned items. Idempotent (already_pinned). */
   pin(channel: string, ts: string): Promise<void>;
-  /** Read recent messages from a channel (newest last). */
+  /** Read recent messages from a channel (newest last). Top-level only: thread replies are left out. */
   history(channel: string, limit?: number): Promise<SlackMessage[]>;
+  /** A thread's messages, parent first (conversations.replies). Optional. */
+  replies?(channel: string, threadTs: string, limit?: number): Promise<SlackMessage[]>;
   /** Add a reaction emoji to a message (used to seed ✅/❌ affordances). */
   addReaction(channel: string, ts: string, emoji: string): Promise<void>;
   /** Remove one of the bot's own reactions (reactions.remove). Optional: used to
@@ -70,6 +76,8 @@ export interface RawSlackMessage {
   subtype?: string;
   bot_id?: string;
   bot_profile?: { user_id?: string };
+  reply_count?: number;
+  thread_ts?: string;
 }
 
 /**
@@ -87,6 +95,8 @@ export function toSlackMessage(m: RawSlackMessage): SlackMessage {
     ts: m.ts,
     ...(bot ? { bot: true } : {}),
     ...(m.subtype ? { subtype: m.subtype } : {}),
+    ...(m.reply_count ? { replyCount: m.reply_count } : {}),
+    ...(m.thread_ts && m.thread_ts !== m.ts ? { threadTs: m.thread_ts } : {}),
   };
 }
 
@@ -172,6 +182,12 @@ export class WebApiSlackClient implements SlackClient {
     const data = await this.call<{ messages: RawSlackMessage[] }>("conversations.history", { channel, limit });
     // Slack returns newest-first; reverse to chronological.
     return data.messages.slice().reverse().map(toSlackMessage);
+  }
+
+  async replies(channel: string, threadTs: string, limit = 50): Promise<SlackMessage[]> {
+    const data = await this.call<{ messages: RawSlackMessage[] }>("conversations.replies", { channel, ts: threadTs, limit });
+    // Slack returns the parent first, then replies oldest first.
+    return data.messages.map(toSlackMessage);
   }
 
   async addReaction(channel: string, ts: string, emoji: string): Promise<void> {

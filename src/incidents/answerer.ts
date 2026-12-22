@@ -368,7 +368,8 @@ function nextSteps(ctx: IncidentContext): string {
  */
 function renderChat(ctx: IncidentContext, t: (iso: string) => string): string[] {
   const lines = ctx.chat?.lines ?? [];
-  const fmt = (l: { at: string; user: string; text: string }) => `  [${t(l.at)}] <@${l.user}>: ${l.text}`;
+  const fmt = (l: { at: string; user: string; text: string; inThread?: boolean }) =>
+    `  [${t(l.at)}] <@${l.user}>${l.inThread ? " (in a thread)" : ""}: ${l.text}`;
   const latest = ctx.timeline.length ? ctx.timeline[ctx.timeline.length - 1].at : undefined;
   const since = latest ? lines.filter((l) => l.at > latest) : lines;
   const before = latest ? lines.filter((l) => l.at <= latest) : [];
@@ -551,7 +552,15 @@ export async function answerMention(
   env: Env,
   incidentId: string,
   question: string,
-  opts: { askedFromIncidentId?: string; alsoNamedIncidentId?: string; channelId?: string; questionTs?: string } = {},
+  opts: {
+    askedFromIncidentId?: string;
+    alsoNamedIncidentId?: string;
+    channelId?: string;
+    questionTs?: string;
+    /** The question's raw text and thread, so it's left out of the chat and its thread is read (#561). */
+    questionText?: string;
+    threadTs?: string;
+  } = {},
 ): Promise<string> {
   const ctx = await buildIncidentContext(env, incidentId);
   if (!ctx) {
@@ -559,7 +568,12 @@ export async function answerMention(
   }
   // What people have been saying in the incident's channel (#554), read live
   // so a message posted just before the question is included. Best-effort.
-  ctx.chat = await loadRecentChat(env, incidentId, { channelId: opts.channelId, excludeTs: opts.questionTs })
+  ctx.chat = await loadRecentChat(env, incidentId, {
+    channelId: opts.channelId,
+    excludeTs: opts.questionTs,
+    excludeText: opts.questionText,
+    threadTs: opts.threadTs,
+  })
     .catch(() => undefined);
   // Asked in another incident's channel: give the model that incident too, so
   // a question comparing the two is not answered from one record only (#300).

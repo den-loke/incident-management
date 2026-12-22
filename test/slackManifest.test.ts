@@ -40,6 +40,7 @@ const METHOD_SCOPES: Record<string, string[]> = {
   "conversations.info": ["channels:read"],
   "conversations.members": ["channels:read"],
   "conversations.history": ["channels:history"],
+  "conversations.replies": ["channels:history"],
   "pins.add": ["pins:write"],
   "reactions.add": ["reactions:write"],
   "reactions.remove": ["reactions:write"],

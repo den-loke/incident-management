@@ -74,6 +74,8 @@ export class FakeSlackClient implements SlackClient {
       const msgs = this.channels.get(channel) ?? [];
       msgs.push({ user: "incident-bot", text, ts, bot: true });
       this.channels.set(channel, msgs);
+    } else {
+      this.addReply(channel, threadTs, { user: "incident-bot", text, ts, bot: true, threadTs });
     }
     this.posted.push(threadTs ? { channel, text, ts, threadTs } : { channel, text, ts });
     if (this.log) console.log(`[fake-slack] postMessage(${channel}): ${text}`);
@@ -145,9 +147,32 @@ export class FakeSlackClient implements SlackClient {
     if (this.log) console.log(`[fake-slack] inviteToChannel(${channel}, ${userIds.join(",")})`);
   }
 
+  /** Thread replies per channel and parent ts (not in history, as in Slack). */
+  threads = new Map<string, SlackMessage[]>();
+
+  private addReply(channel: string, parentTs: string, m: SlackMessage): void {
+    const key = `${channel}:${parentTs}`;
+    this.threads.set(key, [...(this.threads.get(key) ?? []), m]);
+  }
+
   async history(channel: string, limit = 50): Promise<SlackMessage[]> {
     const msgs = this.channels.get(channel) ?? [];
-    return msgs.slice(-limit);
+    return msgs.slice(-limit).map((m) => {
+      const n = this.threads.get(`${channel}:${m.ts}`)?.length ?? 0;
+      return n ? { ...m, replyCount: n } : m;
+    });
+  }
+
+  async replies(channel: string, threadTs: string, limit = 50): Promise<SlackMessage[]> {
+    const parent = (this.channels.get(channel) ?? []).find((m) => m.ts === threadTs);
+    return [...(parent ? [parent] : []), ...(this.threads.get(`${channel}:${threadTs}`) ?? [])].slice(0, limit);
+  }
+
+  /** Test/dev helper: a person's reply in a thread (left out of history, as in Slack). */
+  seedReply(channel: string, parentTs: string, user: string, text: string): string {
+    const ts = this.nextTs();
+    this.addReply(channel, parentTs, { user, text, ts, threadTs: parentTs });
+    return ts;
   }
 
   /** Test/dev helper: inject an inbound human message into a channel. */
