@@ -98,7 +98,7 @@ const USAGE = [  "*/incident* — incident commands:",
 ].join("\n");
 
 /**
- * Help text in the active severity scheme (#563): "{LOW_TIERS}" becomes the
+ * Help text in the active severity scheme (#564): "{LOW_TIERS}" becomes the
  * tiers where Support-led is allowed ("SEV3", or "P2 or P3"), and any SEV label
  * becomes the scheme's code.
  */

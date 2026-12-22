@@ -615,7 +615,7 @@ async function answerMcp(env: Env, req: JsonRpcRequest, caller: McpCaller): Prom
       return rpcResult(req.id, {});
     case "tools/list":
       return rpcResult(req.id, {
-        // Descriptions are written in SEV terms; list them in the team's scheme (#563).
+        // Descriptions are written in SEV terms; list them in the team's scheme (#564).
         tools: MCP_TOOLS.map((t) => ({ name: t.name, description: schemeText(t.description), inputSchema: schemeInputSchema(t.inputSchema) })),
       });
     case "tools/call": {

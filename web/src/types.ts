@@ -509,7 +509,7 @@ export const FORCE_CLOSE_REASONS: { key: string; label: string }[] = [
   { key: "other", label: "Other" },
 ];
 
-/** A stored severity as the workspace's code ("P0"), any other value upper-cased (#563). */
+/** A stored severity as the workspace's code ("P0"), any other value upper-cased (#564). */
 export function sevCode(v: string | null | undefined): string {
   if (!v) return "";
   return v in SEVERITY_LABEL ? SEVERITY_LABEL[v as IncidentSeverity] : v.toUpperCase();

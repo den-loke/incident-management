@@ -123,7 +123,7 @@ export interface DecisionFlow {
 /** The whole decision flow as structured data (for the API + reference page). */
 export function buildDecisionFlow(): DecisionFlow {
   // The criteria are written in SEV terms; a P-scheme workspace reads its own
-  // codes in every field (#563).
+  // codes in every field (#564).
   const flow: DecisionFlow = {
     severity: SEVERITY_CRITERIA.filter((c) => selectableSeverities().includes(c.severity)).map((c) => ({
       ...c,

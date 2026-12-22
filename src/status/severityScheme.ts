@@ -118,7 +118,7 @@ export function severitySchemeView() {
   };
 }
 
-// --- Scheme-aware wording (#563): no "SEV1" in a P0–P3 workspace -----------
+// --- Scheme-aware wording (#564): no "SEV1" in a P0–P3 workspace -----------
 
 /** A stored severity (`sev1`…`sev4`) as the scheme's code ("P0"); any other value upper-cased. */
 export function sevCode(v: string | null | undefined): string {

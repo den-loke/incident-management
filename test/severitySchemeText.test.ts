@@ -16,7 +16,7 @@ import {
 } from "../src/status/severityScheme";
 import type { Env } from "../src/env";
 
-// Under a P-scheme no user-facing text may say "SEV1"…"SEV4" (#563): Den saw
+// Under a P-scheme no user-facing text may say "SEV1"…"SEV4" (#564): Den saw
 // "SEV4 threshold 60 min" in a P0–P3 workspace.
 const E = env as unknown as Env;
 const SIGNING = "e2e-signing-secret"; // vitest.config.ts
@@ -51,7 +51,7 @@ function noSevLabel(where: string, text: string): void {
   expect(m ? `${where}: …${text.slice(Math.max(0, (m.index ?? 0) - 40), (m.index ?? 0) + 40)}…` : null).toBeNull();
 }
 
-describe("severity wording follows the scheme (#563)", () => {
+describe("severity wording follows the scheme (#564)", () => {
   beforeAll(() => configureSeverityScheme({ SEVERITY_SCHEME: "p0" }));
   afterAll(() => configureSeverityScheme({}));
 
@@ -102,7 +102,7 @@ const sources = {
   ...(import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>),
   ...(import.meta.glob("../web/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>),
 };
-describe("no stored severity is upper-cased into a label (#563)", () => {
+describe("no stored severity is upper-cased into a label (#564)", () => {
   it("src/ and web/src/ use sevCode, not .toUpperCase(), on severities", () => {
     expect(Object.keys(sources).length).toBeGreaterThan(50);
     const hits = Object.entries(sources).flatMap(([p, text]) =>

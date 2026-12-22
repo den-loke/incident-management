@@ -126,7 +126,7 @@ export const ROUTING_PATH_LABEL: Record<RoutingPath, string> = {
   support: `${RESPONSE_LABEL.support_led} · ${ROUTE_REASON_LABEL.support}`,
 };
 // The refusal for a Support-led route at the top tiers is fullResponseRequired()
-// in status/severityScheme.ts, in the active scheme's codes (#563).
+// in status/severityScheme.ts, in the active scheme's codes (#564).
 
 export interface Component {
   id: string;
