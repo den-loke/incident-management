@@ -16,6 +16,7 @@ import {
   STATUS_MODAL_CALLBACK,
   ESCALATE_MODAL_CALLBACK,
   SEVERITY_MODAL_CALLBACK,
+  statusModalView,
 } from "../src/incidents/controls";
 import {
   __setIncidentClientOverrides,
@@ -129,6 +130,16 @@ describe("incident controls panel", () => {
     );
     expect(handled).toBe(true);
     expect((await updates(incidentId)).some((u) => u.body.includes("rolled back deploy"))).toBe(true);
+  });
+
+  it("status modal shows the statuses as radio buttons, none preselected (#584)", () => {
+    const view = statusModalView("INC-1") as { blocks: any[] };
+    const input = view.blocks.find((b) => b.block_id === "s_sel_b");
+    expect(input.element.type).toBe("radio_buttons");
+    expect(input.element.options.map((o: any) => o.value)).toEqual(["investigating", "identified", "monitoring"]);
+    // Required and nothing picked: no accidental no-change update.
+    expect(input.element.initial_option).toBeUndefined();
+    expect(input.optional).toBeUndefined();
   });
 
   it("status modal submission advances the lifecycle with the note", async () => {
