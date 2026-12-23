@@ -278,6 +278,69 @@ describe("submitDeclareModal", () => {
     // Home tab re-published for the submitter.
     expect(fake.publishedViews.some((v) => v.userId === "U_DEN")).toBe(true);
   });
+
+  /** Submit the declare modal through the signed endpoint, as Slack does. */
+  async function submitTitle(title: string): Promise<Response> {
+    const payload = {
+      type: "view_submission",
+      user: { id: "U_DEN" },
+      view: {
+        callback_id: "declare_incident_modal",
+        state: { values: { declare_name_block: { declare_name_input: { value: title } } } },
+      },
+    };
+    const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+    const ts = String(Math.floor(Date.now() / 1000));
+    const ctx = createExecutionContext();
+    const res = await handleSlackInteractivity(
+      new Request("https://example.com/slack/interactivity", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "X-Slack-Request-Timestamp": ts,
+          "X-Slack-Signature": await sign(raw, ts),
+        },
+        body: raw,
+      }),
+      env as any,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return res;
+  }
+
+  const countIncidents = async () =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents").first<{ n: number }>())!.n;
+
+  it("keeps the modal open when the title is only drill tags or invisible (#577)", async () => {
+    const before = await countIncidents();
+    for (const [title, hint] of [
+      ["[E2E]", "after the tag"],
+      ["[E2E] [DRILL]", "after the tag"],
+      ["\u200B[drill]\u200B ", "after the tag"],
+      ["   ", "short title"],
+      ["\u200B\u2060", "short title"],
+    ] as const) {
+      const res = await submitTitle(title);
+      expect(res.status).toBe(200);
+      const ack = (await res.json()) as { response_action: string; errors: Record<string, string> };
+      expect(ack.response_action).toBe("errors");
+      expect(ack.errors.declare_name_block).toContain(hint);
+    }
+    expect(await countIncidents()).toBe(before);
+  });
+
+  it("still closes the modal and declares when a title follows the tag (#577)", async () => {
+    const name = "[E2E] Modal title after tag";
+    try {
+      const res = await submitTitle(name);
+      expect(await res.text()).toBe("");
+      const row = await env.DB.prepare("SELECT is_drill FROM incidents WHERE name = ?").bind(name).first<{ is_drill: number }>();
+      expect(row?.is_drill).toBe(1);
+    } finally {
+      await env.DB.prepare("DELETE FROM incidents WHERE name = ?").bind(name).run();
+    }
+  });
 });
 
 describe("Home-tab toggle via interactivity endpoint", () => {

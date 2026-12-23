@@ -33,7 +33,7 @@ import {
   type RoutingPath,
 } from "../status/types";
 import { declareIncident } from "../incidents/commands";
-import { INCIDENT_NAME_MAX } from "../incidents/drills";
+import { INCIDENT_NAME_MAX, isBareDrillTag } from "../incidents/drills";
 import { visibleText } from "../incidents/visibleText";
 import { ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
@@ -471,6 +471,27 @@ interface DeclareSubmission {
   };
 }
 
+/** The title typed into the declare modal, without invisible edges. */
+function declareModalName(payload: DeclareSubmission): string {
+  return visibleText(payload.view?.state?.values?.[DECLARE_NAME_BLOCK]?.[DECLARE_NAME_ACTION]?.value);
+}
+
+/**
+ * What is wrong with a submitted declare modal, as Slack's block_id → message
+ * map, or undefined when it can go ahead. Answered in the ack, so the modal
+ * stays open with everything still filled in (#577). No I/O: Slack waits on it.
+ */
+export function declareModalErrors(payload: DeclareSubmission): Record<string, string> | undefined {
+  if (payload.view?.callback_id !== DECLARE_MODAL_CALLBACK) return undefined;
+  const name = declareModalName(payload);
+  if (!name) return { [DECLARE_NAME_BLOCK]: "Add a short title that says what's wrong. Nothing was declared." };
+  // A bare drill tag ("[E2E]") is not a title either (#347).
+  if (isBareDrillTag(name)) {
+    return { [DECLARE_NAME_BLOCK]: "Add a short title after the tag, for example [DRILL] checkout is returning errors. Nothing was declared." };
+  }
+  return undefined;
+}
+
 /**
  * Handle the declare modal's submission: read the name + severity, declare the
  * incident (same path as Slack/web), then re-publish the submitter's Home tab
@@ -482,8 +503,7 @@ export async function submitDeclareModal(
 ): Promise<boolean> {
   if (payload.view?.callback_id !== DECLARE_MODAL_CALLBACK) return false;
   const values = payload.view?.state?.values ?? {};
-  const name =
-    visibleText(values[DECLARE_NAME_BLOCK]?.[DECLARE_NAME_ACTION]?.value);
+  const name = declareModalName(payload);
   const sev =
     values[DECLARE_SEV_BLOCK]?.[DECLARE_SEV_ACTION]?.selected_option?.value;
   const severity = (INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")
@@ -496,7 +516,8 @@ export async function submitDeclareModal(
     (values[DECLARE_REGIONS_BLOCK]?.[DECLARE_REGIONS_ACTION]?.selected_options ?? []).map((o) => o.value),
   );
 
-  if (name) {
+  // Already refused in the ack (declareModalErrors); never declare one anyway.
+  if (!declareModalErrors(payload)) {
     const { incidentId, duplicate } = await declareIncident(env, name, undefined, severity, routingPath, {
       declaredBy: payload.user?.id,
       regions,
