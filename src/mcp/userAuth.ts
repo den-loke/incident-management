@@ -105,8 +105,23 @@ export function __setEmaFetch(f: Fetcher | null): void {
   fetcherOverride = f;
   jwksCache.clear();
 }
+/**
+ * How the issuer's documents are fetched. Never follow a redirect, but with
+ * "manual", not "error": the Workers runtime throws on redirect "error"
+ * ("Invalid redirect value…") without the fetch_redirect_error flag, so every
+ * key fetch failed before leaving the worker (#590). A 3xx is refused below
+ * like any other non-2xx.
+ */
+export const EMA_FETCH_INIT: RequestInit = { redirect: "manual", headers: { accept: "application/json" } };
 function emaFetch(url: string): Promise<Response> {
-  return fetcherOverride ? fetcherOverride(url) : fetch(url, { redirect: "error" });
+  return fetcherOverride ? fetcherOverride(url) : fetch(url, EMA_FETCH_INIT);
+}
+
+/** A failed step of the key fetch, logged with its status (never an assertion or token). */
+class KeyFetchError extends Error {
+  constructor(readonly step: "discovery" | "jwks", readonly detail: string) {
+    super(`${step}: ${detail}`);
+  }
 }
 
 export interface SlackUserByEmail {
@@ -166,14 +181,27 @@ const jwksCache = new Map<string, { keys: Jwk[]; at: number }>();
 async function issuerKeys(issuer: string, refresh: boolean): Promise<Jwk[]> {
   const cached = jwksCache.get(issuer);
   if (cached && Date.now() - cached.at < (refresh ? JWKS_MIN_REFRESH_MS : JWKS_TTL_MS)) return cached.keys;
-  const confRes = await emaFetch(`${issuer}/.well-known/openid-configuration`);
-  if (!confRes.ok) throw new Error(`issuer discovery failed: ${confRes.status}`);
-  const conf = (await confRes.json()) as { issuer?: unknown; jwks_uri?: unknown };
-  if (conf.issuer !== issuer) throw new Error("issuer discovery returned a different issuer");
-  if (typeof conf.jwks_uri !== "string" || !conf.jwks_uri.startsWith("https://")) throw new Error("issuer has no https jwks_uri");
-  const jwksRes = await emaFetch(conf.jwks_uri);
-  if (!jwksRes.ok) throw new Error(`jwks fetch failed: ${jwksRes.status}`);
-  const jwks = (await jwksRes.json()) as { keys?: unknown };
+  const get = async (step: "discovery" | "jwks", url: string): Promise<Record<string, unknown>> => {
+    let res: Response;
+    try {
+      res = await emaFetch(url);
+    } catch (e) {
+      throw new KeyFetchError(step, `fetch threw ${String(e).slice(0, 200)}`);
+    }
+    // 3xx included: redirects are never followed.
+    if (res.status < 200 || res.status > 299) throw new KeyFetchError(step, `HTTP ${res.status}`);
+    try {
+      const body = (await res.json()) as unknown;
+      if (body && typeof body === "object" && !Array.isArray(body)) return body as Record<string, unknown>;
+    } catch {
+      /* fall through */
+    }
+    throw new KeyFetchError(step, `HTTP ${res.status}, body is not a JSON object`);
+  };
+  const conf = await get("discovery", `${issuer}/.well-known/openid-configuration`);
+  if (conf.issuer !== issuer) throw new KeyFetchError("discovery", "returned a different issuer");
+  if (typeof conf.jwks_uri !== "string" || !conf.jwks_uri.startsWith("https://")) throw new KeyFetchError("discovery", "no https jwks_uri");
+  const jwks = await get("jwks", conf.jwks_uri);
   const keys = Array.isArray(jwks.keys) ? (jwks.keys as Jwk[]) : [];
   jwksCache.set(issuer, { keys, at: Date.now() });
   return keys;
@@ -263,7 +291,10 @@ export async function verifyAssertion(
       // Refetch once only when the key id is unknown (a key rotation).
       if (verified || keys.length > 0) break;
     }
-  } catch {
+  } catch (e) {
+    // Which step failed and how, for `wrangler tail`. The issuer is public; the
+    // assertion and any token are never logged.
+    console.log(`[mcp-auth] issuer keys for ${cfg.issuer}: ${e instanceof KeyFetchError ? e.message : String(e).slice(0, 200)}`);
     return { ok: false, reason: "could not fetch the issuer's signing keys" };
   }
   if (!verified) return { ok: false, reason: "assertion signature is invalid" };

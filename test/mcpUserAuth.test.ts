@@ -1,5 +1,5 @@
 import { env, SELF } from "cloudflare:test";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   __setEmaFetch,
   __setEmailLookup,
@@ -84,6 +84,13 @@ async function mcp(token: string, body: unknown) {
   });
 }
 
+async function fakeIssuer(url: string): Promise<Response> {
+  fetches.push(url);
+  if (url === `${ISSUER}/.well-known/openid-configuration`) return Response.json({ issuer: ISSUER, jwks_uri: JWKS_URI });
+  if (url === JWKS_URI) return Response.json({ keys: jwks });
+  return new Response("nope", { status: 404 });
+}
+
 beforeAll(async () => {
   es = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   rs = (await crypto.subtle.generateKey(
@@ -95,12 +102,7 @@ beforeAll(async () => {
     { ...(await crypto.subtle.exportKey("jwk", es.publicKey) as JsonWebKey), kid: "es-1" } as JsonWebKey,
     { ...(await crypto.subtle.exportKey("jwk", rs.publicKey) as JsonWebKey), kid: "rs-1" } as JsonWebKey,
   ];
-  __setEmaFetch(async (url) => {
-    fetches.push(url);
-    if (url === `${ISSUER}/.well-known/openid-configuration`) return Response.json({ issuer: ISSUER, jwks_uri: JWKS_URI });
-    if (url === JWKS_URI) return Response.json({ keys: jwks });
-    return new Response("nope", { status: 404 });
-  });
+  __setEmaFetch(fakeIssuer);
   __setEmailLookup(async (_env, email) => {
     const hit = directory[email.toLowerCase()];
     if (hit === "error") throw new Error("slack down");
@@ -373,3 +375,55 @@ describe("per-user MCP sign-in through Claude (#382)", () => {
     expect(fetches[1]).toBe(JWKS_URI);
   });
 });
+
+// The real fetch path, not the test override (#590): production failed every
+// token request with "could not fetch the issuer's signing keys" because the
+// Workers runtime rejects fetch's redirect "error". Here the network is stubbed,
+// but each call still builds a real Request from the worker's options, so the
+// runtime validates them exactly as it does in production.
+describe("issuer keys over the runtime's own fetch (#590)", () => {
+  const exchangeDirect = async (assertion: string) =>
+    handleTokenRequest(tokenRequest({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", client_id: CLIENT, assertion }), env as any);
+  let inits: RequestInit[] = [];
+  const stubNetwork = (respond: (url: string) => Response) =>
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init); // throws on an option the runtime rejects
+      inits.push(init ?? {});
+      return respond(req.url);
+    });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    inits = [];
+    __setEmaFetch(fakeIssuer);
+  });
+
+  it("fetches discovery and keys without redirect \"error\", and the exchange succeeds", async () => {
+    __setEmaFetch(null);
+    stubNetwork((url) => (url === `${ISSUER}/.well-known/openid-configuration` ? Response.json({ issuer: ISSUER, jwks_uri: JWKS_URI }) : url === JWKS_URI ? Response.json({ keys: jwks }) : new Response("nope", { status: 404 })));
+    const res = await exchangeDirect(await sign(claims()));
+    const body = await res.json<any>();
+    expect(body.error_description).toBeUndefined();
+    expect(res.status).toBe(200);
+    expect(body.access_token).toMatch(/^imcpu_/);
+    expect(inits.length).toBe(2);
+    for (const i of inits) expect(i.redirect).toBe("manual");
+  });
+
+  it("refuses a redirect instead of following it, and logs the failing step without the assertion", async () => {
+    __setEmaFetch(null);
+    stubNetwork((url) => (url === `${ISSUER}/.well-known/openid-configuration`
+      ? new Response(null, { status: 302, headers: { location: "https://evil.example/conf" } })
+      : new Response("nope", { status: 404 })));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const assertion = await sign(claims());
+    const res = await exchangeDirect(assertion);
+    expect(res.status).toBe(400);
+    expect((await res.json<any>()).error_description).toBe("could not fetch the issuer's signing keys");
+    expect(inits.length).toBe(1); // the redirect target was never fetched
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[mcp-auth]"));
+    expect(lines.some((l) => l.includes("discovery: HTTP 302"))).toBe(true);
+    expect(lines.join("\n")).not.toContain(assertion.split(".")[1]);
+    log.mockRestore();
+  });
+});
+
