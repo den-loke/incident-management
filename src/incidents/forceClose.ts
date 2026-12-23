@@ -6,7 +6,8 @@
 // - anyone who can act on the incident may force close it;
 // - a reason is required: a preset (Accidental trigger / Not a real incident /
 //   Duplicate / Other) plus optional text ("Other" needs the text, "Duplicate"
-//   the INC-n it repeats);
+//   the INC-n it repeats: another incident that exists and wasn't itself
+//   force closed, #576);
 // - only at the lowest severity: a higher one must be lowered first, which
 //   leaves its own timeline entry;
 // - left out of metrics (insights, reports, history), and the flow warns
@@ -80,11 +81,36 @@ export function reasonProblem(reason: ForceCloseReason | null, note: string): st
   return null;
 }
 
+/**
+ * The incidents a Duplicate note names that this one can really repeat: they
+ * exist, are not this incident, and weren't force closed themselves (that would
+ * leave nobody on the problem). A normally resolved one counts. With none,
+ * `problem` says why (#576).
+ */
+async function duplicateTargets(env: Env, incidentId: string, note: string): Promise<{ ids: string[]; problem: string | null }> {
+  const named = [...new Set((note.match(/\bINC-\d+\b/gi) ?? []).map((id) => id.toUpperCase()))];
+  const rows = await new D1Db(env.DB).all<{ id: string; force_closed_at: string | null }>(
+    "SELECT id, force_closed_at FROM incidents WHERE id IN (SELECT value FROM json_each(?))",
+    [JSON.stringify(named)],
+  );
+  const problems: string[] = [];
+  const ids = named.filter((id) => {
+    const found = rows.find((r) => r.id === id);
+    if (id === incidentId) problems.push(`${id} can't be a duplicate of itself.`);
+    else if (!found) problems.push(`${id} doesn't exist.`);
+    else if (found.force_closed_at) problems.push(`${id} was itself force closed.`);
+    else return true;
+    return false;
+  });
+  if (ids.length) return { ids, problem: null };
+  return { ids, problem: `${problems.slice(0, 3).join(" ")} Say which other incident it duplicates.` };
+}
+
 /** The ephemeral "Force close?" confirm button for `/incident force-close` (#557). */
 export const FORCE_CLOSE_CONFIRM_ACTION = "force_close_confirm";
 
 export type ForceClosePrecheck =
-  | { ok: true; reason: ForceCloseReason; note: string; drill: boolean; name: string }
+  | { ok: true; reason: ForceCloseReason; note: string; drill: boolean; name: string; duplicateOf: string[] | null }
   | { ok: false; outcome: Exclude<ForceCloseOutcome, { result: "closed" }> };
 
 /** Everything force close checks before it changes anything. */
@@ -107,7 +133,13 @@ export async function forceClosePrecheck(
   if (!isLowestSeverity(inc.severity)) {
     return { ok: false, outcome: { result: "not_lowest", message: notLowestMessage(incidentId, inc.severity) } };
   }
-  return { ok: true, reason, note, drill: inc.is_drill === 1, name: inc.name };
+  let duplicateOf: string[] | null = null;
+  if (reason === "duplicate") {
+    const targets = await duplicateTargets(env, incidentId, note);
+    if (targets.problem) return { ok: false, outcome: { result: "invalid", message: targets.problem } };
+    duplicateOf = targets.ids;
+  }
+  return { ok: true, reason, note, drill: inc.is_drill === 1, name: inc.name, duplicateOf };
 }
 
 /** The confirm prompt's question: what will happen, with the metrics warning unless it's a drill. */
@@ -134,8 +166,9 @@ function personOf(actor: string): string | null {
 
 /**
  * Force close an open incident. `by.actor` is the audit actor ("web:U…" or
- * "slack:U…"). Refuses an unknown or resolved incident, a missing reason, and
- * an incident above the lowest severity. Nothing is changed on a refusal.
+ * "slack:U…"). Refuses an unknown or resolved incident, a missing reason,
+ * an incident above the lowest severity, and a Duplicate that names no other
+ * incident it can repeat. Nothing is changed on a refusal.
  */
 export async function forceCloseIncident(
   env: Env,
@@ -153,7 +186,11 @@ export async function forceCloseIncident(
   // Claim it: of two force closes (or a force close and a resolve) racing, one wins.
   const now = new Date().toISOString();
   const { claimForceClose } = await import("./store");
-  if (!(await claimForceClose(env, incidentId, { at: now, by: by.actor, reason, note: note || null }))) return { result: "resolved" };
+  if (!(await claimForceClose(env, incidentId, { at: now, by: by.actor, reason, note: note || null, duplicateOf: pre.duplicateOf }))) {
+    // Either it was closed meanwhile, or the incident it repeats was: say which.
+    const again = await forceClosePrecheck(env, incidentId, reasonIn, noteIn);
+    return again.ok ? { result: "resolved" } : again.outcome;
+  }
 
   const who = personOf(by.actor);
   const whoText = who ? `<@${who}>` : "someone";
