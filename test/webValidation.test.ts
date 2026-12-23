@@ -7,6 +7,7 @@ import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { __setRequestsSlackClient } from "../src/requests/api";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
+import { __setUsergroupClient } from "../src/teams/service";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
 
@@ -46,10 +47,13 @@ describe("web body validation", () => {
   beforeEach(() => {
     __setIncidentClientOverrides({ slack: () => new FakeSlackClient(false), summarizer: () => new FakeSummarizer() });
     __setRequestsSlackClient(() => new FakeSlackClient(false));
+    // No real Slack call for the engineering user group (#586).
+    __setUsergroupClient({ listUsers: async () => [], setUsers: async () => {} });
   });
   afterEach(async () => {
     __resetIncidentClientOverrides();
     __setRequestsSlackClient(undefined);
+    __setUsergroupClient(null);
     await clean();
   });
   afterAll(clean);

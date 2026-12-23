@@ -204,6 +204,8 @@ describe("POST/DELETE /api/teams/:key/members", () => {
   });
 
   it("adds and removes on an unlinked team, validates input, and 409s on a Slack-managed team", async () => {
+    // Engineering is linked to S_ENG_E2E: never call the real Slack API for it (#586).
+    __setUsergroupClient(fakeClient({}));
     const c = await cookie();
     const post = (team: string, user_id: string) =>
       SELF.fetch(`https://x/api/teams/${team}/members`, { method: "POST", headers: { Cookie: c, "content-type": "application/json" }, body: JSON.stringify({ user_id }) });

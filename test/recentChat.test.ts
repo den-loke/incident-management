@@ -205,12 +205,33 @@ describe("recent channel chat for the answerer (#554)", () => {
     }
   });
 
-  it("an answer still works when there is no chat, and says so in the context", async () => {
+  it("an answer still works when there is no chat, and the empty section is left out (#586)", async () => {
     const { incidentId, channelId } = await declare("recent chat empty");
     let seen: IncidentContext | undefined;
     __setIncidentAnswerer(() => ({ answer: async (_q, ctx) => { seen = ctx; return "ok"; } }));
     await answerMention(E, incidentId, "what's the latest?", { channelId });
     expect(seen?.chat?.lines).toEqual([]);
-    expect(renderContext(seen!)).toContain("(nothing recent)");
+    const text = renderContext(seen!);
+    expect(text).not.toMatch(/channel chat|nothing recent|nothing since/i);
+  });
+
+  it("with chat only before the latest update, the SINCE section is left out; with newer chat it leads (#586)", () => {
+    const base = {
+      incidentId: "INC-1", name: "x", status: "investigating", severity: "SEV3 · Minor", routingPath: "internal",
+      createdAt: "2026-12-23T00:00:00.000Z", resolvedAt: null, onCall: null, roles: [],
+      durations: { time_to_identify_seconds: null, time_to_resolve_seconds: null, total_seconds: null },
+      timeline: [{ at: "2026-12-23T01:00:00.000Z", status: "investigating", body: "restart fixed it" }],
+      postmortem: null, timeZone: "UTC",
+    } as unknown as IncidentContext;
+    const older = renderContext({ ...base, chat: { source: "slack", lines: [{ at: "2026-12-23T00:30:00.000Z", user: "U1", text: "restarting" }] } });
+    expect(older).not.toContain("SINCE the latest timeline update");
+    expect(older).toContain("Earlier channel chat");
+    expect(older).toContain("restarting");
+    const newer = renderContext({ ...base, chat: { source: "slack", lines: [{ at: "2026-12-23T02:00:00.000Z", user: "U1", text: "restart didnt fix it" }] } });
+    expect(newer).toContain("SINCE the latest timeline update");
+    expect(newer).toContain("restart didnt fix it");
+    expect(newer).not.toContain("Earlier channel chat");
+    // The prompt tells the model not to remark on missing context.
+    expect(answerSystemPrompt(base)).toContain("never remark on what the context does not include");
   });
 });

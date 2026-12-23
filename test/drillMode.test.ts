@@ -12,6 +12,7 @@ import { proposeStatuspageUpdate } from "../src/status/statuspageGate";
 import { createJiraForIncident } from "../src/incidents/externalLinks";
 import type { TwilioClient } from "../src/clients/twilio";
 import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
+import { __setUsergroupClient } from "../src/teams/service";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import type { Env } from "../src/env";
 
@@ -64,6 +65,9 @@ beforeEach(async () => {
   __setNotifierSlackClient(() => slack);
   __setNotifierTwilioClient(() => twilio);
   __setCommandsSlackClient(() => slack);
+  // No real Slack call for the engineering user group: from CI it can take
+  // seconds to fail with invalid_auth and time the test out (#586).
+  __setUsergroupClient({ listUsers: async () => [], setUsers: async () => {} });
   await clearDrillState();
   await addDrillTeamMember(E, "engineering", ENG_A, "+61411111111");
   await addDrillTeamMember(E, "engineering", ENG_B);
@@ -84,6 +88,7 @@ afterEach(() => {
   __setNotifierSlackClient(undefined);
   __setNotifierTwilioClient(undefined);
   __setCommandsSlackClient(undefined);
+  __setUsergroupClient(null);
 });
 
 afterAll(async () => {
