@@ -5,7 +5,7 @@ import { recordAudit } from "../../audit/log";
 import { visibleText } from "../../incidents/visibleText";
 import { resolveNames } from "../../slack/directory";
 import { dispatchMcp, readMcpBearer, type McpCaller } from "../../mcp/server";
-import { authenticateUserToken, authorizationServerMetadata, emaConfig, handleTokenRequest, protectedResourceMetadata, wwwAuthenticate } from "../../mcp/userAuth";
+import { authenticateUserToken, authorizationServerMetadata, emaConfig, handleAuthorizeRequest, handleTokenRequest, protectedResourceMetadata, wwwAuthenticate } from "../../mcp/userAuth";
 import { authorizeAgent, canManageAgentTokens, createAgentToken, listAgentTokens, revokeAgentToken } from "../../mcp/agentTokens";
 import { Body, refuse, pathParam } from "../validate";
 import { json } from "../respond";
@@ -61,6 +61,10 @@ export const mcpRoutes: Route[] = [
     if (!emaConfig(env)) return json({ error: "not_found" }, 404);
     return json(authorizationServerMetadata(url.origin));
   }),
+  // Advertised in the metadata so Claude's discovery completes (#588); always
+  // answers with an OAuth error, since sign-in is Enterprise Managed Auth only.
+  open("GET", "/oauth/authorize", ({ env }) => (emaConfig(env) ? handleAuthorizeRequest() : json({ error: "not_found" }, 404))),
+  open("POST", "/oauth/authorize", ({ env }) => (emaConfig(env) ? handleAuthorizeRequest() : json({ error: "not_found" }, 404))),
   open("POST", "/oauth/token", ({ request, env }) =>
     handleTokenRequest(request, env, async (o) => {
       if (o.ok) {

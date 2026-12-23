@@ -66,12 +66,24 @@ export function protectedResourceMetadata(origin: string): Record<string, unknow
   };
 }
 
-/** RFC 8414 authorization server metadata, advertising the ID-JAG grant. */
+/**
+ * RFC 8414 authorization server metadata, advertising the ID-JAG grant.
+ *
+ * Shaped like the minimum in Claude's Enterprise Managed Auth docs (#588):
+ * Claude's connector discovery stopped at "couldn't get a client ID" without
+ * an `authorization_endpoint` and `response_types_supported` (both REQUIRED by
+ * RFC 8414). The endpoint exists but only explains that interactive sign-in
+ * isn't offered, and the token endpoint still accepts the jwt-bearer grant
+ * only: `authorization_code` and `refresh_token` are listed as in the docs'
+ * example and are refused there with unsupported_grant_type.
+ */
 export function authorizationServerMetadata(origin: string): Record<string, unknown> {
   return {
     issuer: origin,
+    authorization_endpoint: `${origin}/oauth/authorize`,
     token_endpoint: `${origin}/oauth/token`,
-    grant_types_supported: [JWT_BEARER_GRANT],
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "refresh_token", JWT_BEARER_GRANT],
     authorization_grant_profiles_supported: [ID_JAG_PROFILE],
     token_endpoint_auth_methods_supported: ["none"],
     client_id_metadata_document_supported: true,
@@ -412,4 +424,20 @@ export async function authenticateUserToken(env: Env, token: string): Promise<{ 
     [await sha256Hex(token), cfg.issuer, new Date().toISOString()],
   );
   return row ? { slackUserId: row.slack_user_id, sub: row.sub } : null;
+}
+
+/** Shown by /oauth/authorize: there is no interactive sign-in to send anyone to. */
+export const INTERACTIVE_SIGN_IN_UNSUPPORTED =
+  "Interactive sign-in isn't available on this server. It signs people in only through Claude's " +
+  "Enterprise Managed Auth: ask your Claude admin to set up this connector with Enterprise Managed Auth.";
+
+/**
+ * GET/POST /oauth/authorize (#588): advertised so Claude's discovery completes,
+ * but there is no login here. Always an OAuth error, never a redirect: with no
+ * registered redirect URIs, sending the browser to an unchecked redirect_uri
+ * would be an open redirect (RFC 6749 4.1.2.1 says show the error instead).
+ * Issues nothing.
+ */
+export function handleAuthorizeRequest(): Response {
+  return oauthError("access_denied", INTERACTIVE_SIGN_IN_UNSUPPORTED, 400);
 }

@@ -131,6 +131,46 @@ describe("per-user MCP sign-in through Claude (#382)", () => {
     expect(as.token_endpoint).toBe(`${ORIGIN}/oauth/token`);
     expect(as.grant_types_supported).toContain("urn:ietf:params:oauth:grant-type:jwt-bearer");
     expect(as.authorization_grant_profiles_supported).toContain("urn:ietf:params:oauth:grant-profile:id-jag");
+    // The fields Claude's connector discovery needs (#588), as in Claude's EMA docs.
+    expect(as).toMatchObject({
+      authorization_endpoint: `${ORIGIN}/oauth/authorize`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+      token_endpoint_auth_methods_supported: ["none"],
+      client_id_metadata_document_supported: true,
+      code_challenge_methods_supported: ["S256"],
+    });
+  });
+
+  it("the advertised authorization endpoint answers with an OAuth error and never redirects (#588)", async () => {
+    const q = new URLSearchParams({
+      response_type: "code",
+      client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      redirect_uri: "https://evil.example/callback",
+      state: "s", code_challenge: "c", code_challenge_method: "S256",
+    });
+    for (const res of [
+      await SELF.fetch(`${ORIGIN}/oauth/authorize?${q}`, { redirect: "manual" }),
+      await SELF.fetch(`${ORIGIN}/oauth/authorize`, { method: "POST", body: q, redirect: "manual" }),
+    ]) {
+      expect(res.status).toBe(400);
+      expect(res.headers.get("location")).toBeNull();
+      const body = await res.json<any>();
+      expect(body.error).toBe("access_denied");
+      expect(body.error_description).toContain("Enterprise Managed Auth");
+    }
+  });
+
+  it("the token endpoint still refuses the authorization_code and refresh_token grants (#588)", async () => {
+    for (const grant_type of ["authorization_code", "refresh_token"]) {
+      const res = await SELF.fetch(`${ORIGIN}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type, code: "x", refresh_token: "x", client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata" }),
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json<any>()).error).toBe("unsupported_grant_type");
+    }
   });
 
   it("an unauthenticated /mcp call gets a 401 naming the resource metadata", async () => {

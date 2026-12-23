@@ -307,6 +307,13 @@ them as secrets:
    choose Enterprise Managed Auth. Claude finds the token endpoint itself from
    `/.well-known/oauth-protected-resource` and
    `/.well-known/oauth-authorization-server`.
+   The authorization server metadata also advertises
+   `authorization_endpoint` (`/oauth/authorize`) and `response_types_supported`,
+   which Claude's discovery needs. There is no interactive sign-in:
+   `/oauth/authorize` always answers `400 access_denied` and never redirects,
+   and `/oauth/token` accepts only the jwt-bearer grant. Claude caches discovery
+   for about five minutes, so allow that long after setting the secrets or
+   deploying a metadata change before testing the connection.
 
 What is refused: an assertion from another issuer, a bad signature, anything
 signed with other than RS256 or ES256, the wrong audience, `client_id` or

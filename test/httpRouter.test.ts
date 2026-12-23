@@ -83,6 +83,8 @@ describe("http router", () => {
         "POST /mcp",
         "GET /^\\/\\.well-known\\/oauth-protected-resource(?:\\/mcp)?$/",
         "GET /.well-known/oauth-authorization-server",
+        "GET /oauth/authorize",
+        "POST /oauth/authorize",
         "POST /oauth/token",
         "GET /api/severity-scheme",
         "GET /api/app-mode",
