@@ -310,7 +310,9 @@ export function topicText(s: DashboardState): string {
   const sev = sevCode(s.severity);
   if (s.status === "resolved") {
     const url = s.appBaseUrl ? `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}` : undefined;
-    return cutMrkdwn([status, sev, ...(url ? [`Details and post-mortem: ${url}`] : [])].join(" · "), TOPIC_MAX);
+    // A force-closed incident never gets a post-mortem (#557), so don't promise one.
+    const label = s.forceClosed ? "Details" : "Details and post-mortem";
+    return cutMrkdwn([status, sev, ...(url ? [`${label}: ${url}`] : [])].join(" · "), TOPIC_MAX);
   }
   const roles = rolesFor(s.routingPath, s.severity).map(
     (r) => `${TOPIC_ROLE[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`,
