@@ -40,6 +40,7 @@ import {
   toggleStakeholder,
   DECLARE_ACTION,
   openDeclareModal,
+  declareModalErrors,
   submitDeclareModal,
 } from "../stakeholders/service";
 import {
@@ -103,7 +104,9 @@ export async function handleSlackInteractivity(
 
   if (payload?.type === "view_submission") {
     // A field we can't accept is refused in the ack, which keeps the modal open.
-    const errors = await controlModalErrors(payload as Parameters<typeof controlModalErrors>[0]);
+    const errors =
+      (await controlModalErrors(payload as Parameters<typeof controlModalErrors>[0])) ??
+      declareModalErrors(payload as Parameters<typeof declareModalErrors>[0]);
     if (errors) return Response.json({ response_action: "errors", errors });
     // Modal submitted. Do the work in the background and ack with an empty 200
     // to close the modal. Try the incident-control modals first (update/status/
