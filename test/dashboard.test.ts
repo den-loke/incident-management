@@ -301,7 +301,9 @@ describe("channel topic: live status in the channel header", () => {
     await postIncidentUpdate(env as any, incidentId, "Rolled back the expiry cron", "identified");
     const topic = fake.topics.get(channelId)!;
     expect(topic).toMatch(/^:wrench: Identified · SEV1 · /);
-    expect(topic).toContain("Latest: Rolled back the expiry cron");
+    // The latest update isn't in the topic (#592): it's on the pinned card.
+    expect(topic).not.toContain("Rolled back the expiry cron");
+    expect(topic).not.toContain("Latest:");
     expect(topic.length).toBeLessThanOrEqual(TOPIC_MAX);
 
     await resolveIncident(env as any, incidentId, "All good");
@@ -316,6 +318,18 @@ describe("channel topic: live status in the channel header", () => {
     await refreshDashboard(env as any, incidentId);
     await refreshDashboard(env as any, incidentId);
     expect(fake.topicSets.filter((t) => t.channel === channelId).length).toBe(before);
+  });
+
+  it("posting updates without a status change never sets the topic again (#592)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "Topic: updates");
+    await postIncidentUpdate(env as any, incidentId, "Looking at the logs", "identified");
+    const before = fake.topicSets.filter((t) => t.channel === channelId).length;
+    // Human updates and an auto-summary-style update (same path as MCP post_update and the 15-minute summary).
+    await postIncidentUpdate(env as any, incidentId, "Found the bad deploy");
+    await postIncidentUpdate(env as any, incidentId, "Rolling back now", "identified");
+    await postIncidentUpdate(env as any, incidentId, "Summary: rollback in progress, errors falling");
+    expect(fake.topicSets.filter((t) => t.channel === channelId).length).toBe(before);
+    expect(fake.topics.get(channelId)).not.toMatch(/Latest|Found the bad deploy|Rolling back|Summary/);
   });
 
   it("a topic failure never breaks the card", async () => {
@@ -340,18 +354,12 @@ describe("topicText", () => {
     holders: { engineering_lead: "U1" },
     regions: [],
   };
-  it("fits Slack's 250-character limit and never cuts a mention in half", () => {
-    const text = `${"word ".repeat(40)}<@U_LONG_MENTION> and more ${"x".repeat(100)}`;
-    for (let n = 0; n < 60; n++) {
-      const t = topicText({ ...base, latestUpdate: { text: "a".repeat(n) + " " + text } });
-      expect(t.length).toBeLessThanOrEqual(TOPIC_MAX);
-      expect(t).not.toMatch(/<[^>]*$/);
-    }
-  });
-  it("puts a multi-line update on one line and defuses @channel", () => {
+  it("leaves the latest update out, so an update doesn't change the topic (#592)", () => {
+    const without = topicText(base);
     const t = topicText({ ...base, latestUpdate: { text: "Line one\n\nLine two <!channel>" } });
-    expect(t).toContain("Latest: Line one Line two");
-    expect(t).not.toContain("<!channel>");
+    expect(t).toBe(without);
+    expect(t).toBe(":wrench: Identified · SEV2 · Eng: <@U1> · Support: unassigned · All regions");
+    expect(t.length).toBeLessThanOrEqual(TOPIC_MAX);
   });
   it("support-only incidents show only the Support lead", () => {
     const t = topicText({ ...base, severity: "sev3", routingPath: "external", holders: {} });

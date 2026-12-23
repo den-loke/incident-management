@@ -37,7 +37,7 @@ import {
   type IncidentStatus,
   type RoutingPath,
 } from "../status/types";
-import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
+import { escapeMrkdwn } from "../slack/escape";
 import { loadIncidentMaintenance, type IncidentMaintenance } from "../maintenance/overlap";
 import { soakLine } from "./soak";
 import {
@@ -302,9 +302,10 @@ function cutMrkdwn(text: string, max: number): string {
 /**
  * The channel topic: one line of live status in the channel header, so anyone
  * glancing at the channel sees where the incident stands without opening the
- * pinned card. Built only from things that change on real events (status,
- * severity, leads, regions, the latest human update), never the auto-summary,
- * because every topic change also posts a "set the channel topic" line.
+ * pinned card. Built only from things that rarely change (status, severity,
+ * leads, regions), because every topic change also posts a "set the channel
+ * topic" line. The latest update is left out (#592): it changed the topic,
+ * and posted that line, on every update. It's on the pinned card instead.
  */
 export function topicText(s: DashboardState): string {
   const status = statusText(s);
@@ -318,13 +319,7 @@ export function topicText(s: DashboardState): string {
   const roles = rolesFor(s.routingPath, s.severity).map(
     (r) => `${TOPIC_ROLE[r]}: ${s.holders[r] ? `<@${s.holders[r]}>` : "unassigned"}`,
   );
-  const head = [status, sev, ...roles, regionsMrkdwn(s.regions ?? [])].join(" · ");
-  const latest = s.latestUpdate?.text ? neutralizeBroadcasts(s.latestUpdate.text).replace(/\s+/g, " ").trim() : "";
-  if (!latest) return cutMrkdwn(head, TOPIC_MAX);
-  const prefix = `${head} · Latest: `;
-  // Too little room left for a readable update: leave it to the card.
-  if (TOPIC_MAX - prefix.length < 20) return cutMrkdwn(head, TOPIC_MAX);
-  return prefix + cutMrkdwn(latest, TOPIC_MAX - prefix.length);
+  return cutMrkdwn([status, sev, ...roles, regionsMrkdwn(s.regions ?? [])].join(" · "), TOPIC_MAX);
 }
 
 /** Slack hands a topic back with &, < and > escaped; compare unescaped. */
