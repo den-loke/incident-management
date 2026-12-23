@@ -129,6 +129,27 @@ describe("analytics exclude drills", () => {
     expect(history.find((h) => h.id === DRILL)?.is_drill).toBe(true);
     expect(history.find((h) => h.id === REAL)?.is_drill).toBe(false);
   });
+
+  it("include_drills never brings back a force-closed real incident, and marks a force-closed drill (#572)", async () => {
+    const realClosed = "inc_drilltest_fc_real";
+    const drillClosed = "inc_drilltest_fc_drill";
+    declared.push(realClosed, drillClosed);
+    await seed(realClosed, false);
+    await seed(drillClosed, true);
+    await seed(DRILL, true);
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved', force_closed_at = ? WHERE id IN (?, ?)")
+      .bind(FROM, realClosed, drillClosed).run();
+    const db = new D1Db(env.DB);
+
+    const withDrills = await listIncidentHistory(db, { limit: 1000, include_drills: true });
+    expect(withDrills.some((h) => h.id === realClosed)).toBe(false);
+    expect(withDrills.find((h) => h.id === drillClosed)).toMatchObject({ is_drill: true, force_closed: true });
+    expect(withDrills.find((h) => h.id === DRILL)).toMatchObject({ is_drill: true, force_closed: false });
+
+    const byDefault = await listIncidentHistory(db, { limit: 1000 });
+    expect(byDefault.some((h) => h.id === realClosed || h.id === drillClosed)).toBe(false);
+    expect(byDefault.every((h) => h.force_closed === undefined)).toBe(true);
+  });
 });
 
 describe("purge", () => {
