@@ -171,8 +171,10 @@ export function statusModalView(incidentId: string): unknown {
       type: "input",
       block_id: STATUS_SELECT_BLOCK,
       label: { type: "plain_text", text: "Status" },
+      // Radio buttons: all three visible at once (#584). Nothing is preselected,
+      // so the input stays required and a no-change submit can't happen by accident.
       element: {
-        type: "static_select",
+        type: "radio_buttons",
         action_id: STATUS_SELECT_ACTION,
         options: SETTABLE_STATUSES.map((s) => ({
           text: { type: "plain_text", text: STATUS_LABEL[s] },
