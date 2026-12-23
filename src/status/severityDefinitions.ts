@@ -16,7 +16,7 @@
 import type { Env } from "../env";
 import { escapeMrkdwn } from "../slack/escape";
 import { visibleText } from "../incidents/visibleText";
-import { INCIDENT_SEVERITIES, isIncidentSeverity, SEVERITY_LABEL, type IncidentSeverity } from "./types";
+import { INCIDENT_SEVERITIES, isIncidentSeverity, needsFullResponse, SEVERITY_LABEL, type IncidentSeverity } from "./types";
 import { pickerLabel, selectableSeverities, severityCode, tierMarker } from "./severityScheme";
 
 /** Slack caps a select option's description at 75 characters. */
@@ -35,7 +35,7 @@ export interface SeverityDefinition {
  */
 export const DEFAULT_DEFINITIONS: Record<IncidentSeverity, SeverityDefinition> = {
   sev1: {
-    short: "Many orgs, or a Tier-1 org, can't transact. Engineering joins now.",
+    short: "Many orgs, or a Tier-1 org, can't transact.",
     full:
       "Many customers across many orgs, or a single Tier-1 org, cannot transact (log in, pay): the core revenue path " +
       "(checkout, payments, login) is down at scale. Engineering and Support both lead. Not this tier when only a " +
@@ -49,14 +49,14 @@ export const DEFAULT_DEFINITIONS: Record<IncidentSeverity, SeverityDefinition> =
       "tier above; no transaction impact with a workaround is a tier below.",
   },
   sev3: {
-    short: "Minor: no transaction impact, or a workaround exists.",
+    short: "No transaction impact, or a workaround exists.",
     full:
       "No customer transaction impact, and a workaround exists: a cosmetic, internal-only or single-user problem. " +
       "Support leads a partner or minor incident; Engineering joins on a Full response. The catch-all when nothing " +
       "above fits.",
   },
   sev4: {
-    short: "Low: cosmetic or internal-only, no customer impact.",
+    short: "Cosmetic or internal-only, no customer impact.",
     full:
       "Low impact: cosmetic, internal-only or single-user problems with no customer impact. Tracked and reported like " +
       "any incident; Support leads unless Engineering is needed.",
@@ -228,4 +228,45 @@ export function slackDefinitionsContext() {
       },
     ],
   }));
+}
+
+/** When to move a tier up (to the one above), per rank. Worded without codes. */
+const UP_WHEN: Partial<Record<IncidentSeverity, string>> = {
+  sev2: "it's a wide outage, or a Tier-1 org can't transact",
+  sev3: "customers can't transact",
+  sev4: "customers notice",
+};
+/** When to move a tier down (to the one below), per rank. */
+const DOWN_WHEN: Partial<Record<IncidentSeverity, string>> = {
+  sev1: "only a few orgs, or one mid-tier org, can't transact",
+  sev2: "nobody is blocked from transacting and there's a workaround",
+  sev3: "it's cosmetic or internal-only",
+};
+
+/**
+ * One or two lines for the tier picked in the declare modal (#582): who
+ * leads, and when to go a level up or down, in the scheme's codes.
+ */
+export function severityGuide(sev: IncidentSeverity): string {
+  const tiers = selectableSeverities();
+  const i = tiers.indexOf(sev);
+  const above = i > 0 ? tiers[i - 1] : undefined;
+  const below = i >= 0 && i < tiers.length - 1 ? tiers[i + 1] : undefined;
+  const lead = needsFullResponse(sev)
+    ? "Engineering and Support both lead."
+    : "Support leads; Engineering joins on a Full response.";
+  const moves = [
+    above && UP_WHEN[sev] ? `Up to ${severityCode(above)} if ${UP_WHEN[sev]}.` : "",
+    below && DOWN_WHEN[sev] ? `Down to ${severityCode(below)} if ${DOWN_WHEN[sev]}.` : "",
+  ].filter(Boolean);
+  return `*${SEVERITY_LABEL[sev]}:* ${lead}${moves.length ? `\n${moves.join(" ")}` : ""}`;
+}
+
+/** A Slack radio option per pickable tier (the declare modal, #582): label plus the short definition. */
+export function slackSeverityRadioOption(sev: IncidentSeverity) {
+  return {
+    text: { type: "plain_text", text: pickerLabel(sev).slice(0, SHORT_MAX) },
+    description: { type: "plain_text", text: severityDefinition(sev).short.slice(0, SHORT_MAX) },
+    value: sev,
+  };
 }

@@ -245,17 +245,18 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
       elements: [
         btn("Post update", CONTROL_UPDATE_ACTION),
         btn("Change status", CONTROL_STATUS_ACTION),
+        // Out of the overflow menu so they're one tap away (#582).
+        btn("Escalate", CONTROL_ESCALATE_ACTION),
+        btn("Change severity", CONTROL_SEVERITY_ACTION),
         // A routine, cancellable two-person step: primary, not the red danger style (#219).
         btn("Request resolve", CONTROL_RESOLVE_ACTION, "primary"),
-        // The rarer controls live in an overflow menu so the card stays short on
-        // mobile (#219). Choosing one is mapped back to its original action id
+        // The rarer controls (change response, force close) live in an overflow
+        // menu so the card stays short on mobile (#219). Choosing one is mapped back to its original action id
         // by the interactivity handler (see DASH_MORE_ACTION).
         {
           type: "overflow",
           action_id: DASH_MORE_ACTION,
           options: [
-            { text: { type: "plain_text", text: "Escalate" }, value: CONTROL_ESCALATE_ACTION },
-            { text: { type: "plain_text", text: "Change severity" }, value: CONTROL_SEVERITY_ACTION },
             // Change response (#202, #366): Support-led is only offered at
             // SEV3; SEV1/SEV2 are always a Full response.
             ...changeResponseOptions(s),

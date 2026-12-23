@@ -12,10 +12,10 @@
 // Single-tenant / hard-coded process: one standing list, no per-incident
 // invite config. See migrations/0010_stakeholders.sql.
 
-import { fullResponseRequired, schemeText } from "../status/severityScheme";
+import { fullResponseRequired } from "../status/severityScheme";
 import { DRILLS_ONLY_NOTICE, isDrillsOnly } from "../incidents/drillsOnly";
 import { selectableSeverities } from "../status/severityScheme";
-import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
+import { severityGuide, slackSeverityRadioOption } from "../status/severityDefinitions";
 import { activeRegions, parseRegions, readRegions, regionsMrkdwn } from "../incidents/regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -24,6 +24,7 @@ import type { SlackClient } from "../clients/slack";
 import { StakeholderStore } from "./store";
 import {
   SEVERITY_LABEL,
+  isIncidentSeverity,
   INCIDENT_SEVERITIES,
   ROUTING_PATHS,
   ROUTING_PATH_LABEL,
@@ -35,7 +36,6 @@ import {
 import { declareIncident } from "../incidents/commands";
 import { INCIDENT_NAME_MAX, isBareDrillTag } from "../incidents/drills";
 import { visibleText } from "../incidents/visibleText";
-import { ROUTING_CRITERIA } from "../incidents/decisionFlow";
 import { escapeMrkdwn } from "../slack/escape";
 import { setClientOverride, slackClientFor } from "../clients/deps";
 
@@ -57,7 +57,7 @@ export const DECLARE_MODAL_CALLBACK = "declare_incident_modal";
 const DECLARE_NAME_BLOCK = "declare_name_block";
 const DECLARE_NAME_ACTION = "declare_name_input";
 const DECLARE_SEV_BLOCK = "declare_sev_block";
-const DECLARE_SEV_ACTION = "declare_sev_select";
+export const DECLARE_SEV_ACTION = "declare_sev_select";
 const DECLARE_PATH_BLOCK = "declare_path_block";
 const DECLARE_PATH_ACTION = "declare_path_select";
 const DECLARE_REGIONS_BLOCK = "declare_regions_block";
@@ -360,11 +360,22 @@ export async function inviteStakeholdersToChannel(
   await buildSlack(env).inviteToChannel(channelId, users);
 }
 
-/** Build the "Declare incident" modal view (name input + severity select). */
-export function declareModalView(drillsOnly = false): unknown {
+/** The declare modal's severity guide block (#582), replaced when the pick changes. */
+export const DECLARE_SEV_GUIDE_BLOCK = "declare_sev_guide";
+
+/**
+ * Build the "Declare incident" modal view. Severity is radio buttons, each
+ * with one short line; under them, one or two lines for the selected tier
+ * only, rebuilt by views.update when the pick changes (#582).
+ */
+export function declareModalView(drillsOnly = false, selected: IncidentSeverity = "sev2"): unknown {
+  const tiers = selectableSeverities();
+  const sev = tiers.includes(selected) ? selected : tiers.includes("sev2") ? "sev2" : tiers[0];
   return {
     type: "modal",
     callback_id: DECLARE_MODAL_CALLBACK,
+    // Read back when the view is rebuilt on a severity pick.
+    private_metadata: JSON.stringify({ drillsOnly }),
     // Drills-only mode (#547): the same form starts a drill.
     title: { type: "plain_text", text: drillsOnly ? "Start a drill" : "Declare incident" },
     submit: { type: "plain_text", text: drillsOnly ? "Start drill" : "Declare" },
@@ -389,24 +400,29 @@ export function declareModalView(drillsOnly = false): unknown {
       {
         type: "input",
         block_id: DECLARE_SEV_BLOCK,
+        // A pick posts a block action, so the guide below can follow it.
+        dispatch_action: true,
         label: { type: "plain_text", text: "Severity" },
         element: {
-          type: "static_select",
+          type: "radio_buttons",
           action_id: DECLARE_SEV_ACTION,
           // initial_option must match an option exactly, description included.
-          initial_option: slackSeverityOption("sev2"),
+          initial_option: slackSeverityRadioOption(sev),
           // The scheme's tiers, each marked Engineering or Support (#381),
-          // with the team's short definition under each (#383).
-          options: selectableSeverities().map(slackSeverityOption),
+          // with the team's short definition (#383).
+          options: tiers.map(slackSeverityRadioOption),
         },
       },
-      // The full definition of each tier (#383).
-      ...slackDefinitionsContext(),
+      {
+        type: "context",
+        block_id: DECLARE_SEV_GUIDE_BLOCK,
+        elements: [{ type: "mrkdwn", text: severityGuide(sev) }],
+      },
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,
         label: { type: "plain_text", text: "Response" },
-        hint: { type: "plain_text", text: `Support-led is Support Lead only, nobody paged. ${fullResponseRequired()}` },
+        hint: { type: "plain_text", text: `Support-led: Support Lead only, nobody paged. ${fullResponseRequired()}` },
         element: {
           type: "static_select",
           action_id: DECLARE_PATH_ACTION,
@@ -419,15 +435,6 @@ export function declareModalView(drillsOnly = false): unknown {
             value: p,
           })),
         },
-      },
-      {
-        type: "context",
-        elements: [
-          {
-            type: "mrkdwn",
-            text: schemeText(ROUTING_CRITERIA.map((c) => `*${c.label}:* ${c.headline}`).join("\n")),
-          },
-        ],
       },
       {
         type: "input",
@@ -444,6 +451,29 @@ export function declareModalView(drillsOnly = false): unknown {
       },
     ],
   };
+}
+
+/**
+ * A severity pick in the open declare modal (#582): rebuild it with that
+ * tier's guide. Same block and action ids, so Slack keeps what was typed;
+ * `hash` makes Slack drop this update if the view changed meanwhile.
+ */
+export async function refreshDeclareModal(
+  env: Env,
+  view: { id?: string; hash?: string; private_metadata?: string } | undefined,
+  picked: string | undefined,
+): Promise<boolean> {
+  if (!view?.id || !picked || !isIncidentSeverity(picked)) return false;
+  let drillsOnly = isDrillsOnly(env);
+  try {
+    drillsOnly = Boolean((JSON.parse(view.private_metadata || "{}") as { drillsOnly?: boolean }).drillsOnly) || drillsOnly;
+  } catch {
+    /* keep the deploy's mode */
+  }
+  const slack = buildSlack(env);
+  if (!slack.viewsUpdate) return false;
+  await slack.viewsUpdate(view.id, declareModalView(drillsOnly, picked), view.hash);
+  return true;
 }
 
 /** Open the declare modal in response to the Home-tab button's trigger_id. */

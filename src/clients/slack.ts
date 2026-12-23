@@ -49,6 +49,8 @@ export interface SlackClient {
   viewsPublish(userId: string, blocks: unknown[]): Promise<void>;
   /** Open a modal view in response to a trigger (e.g. a Home-tab button). */
   viewsOpen(triggerId: string, view: unknown): Promise<void>;
+  /** Replace an open modal (views.update); `hash` guards against a stale update. */
+  viewsUpdate?(viewId: string, view: unknown, hash?: string): Promise<void>;
   /** Invite users to a channel (used to add stakeholders to incident channels). */
   inviteToChannel(channel: string, userIds: string[]): Promise<void>;
   /** Whether a user id is a bot or app user (users.info), e.g. to refuse
@@ -217,6 +219,10 @@ export class WebApiSlackClient implements SlackClient {
 
   async viewsOpen(triggerId: string, view: unknown): Promise<void> {
     await this.call("views.open", { trigger_id: triggerId, view });
+  }
+
+  async viewsUpdate(viewId: string, view: unknown, hash?: string): Promise<void> {
+    await this.call("views.update", { view_id: viewId, view, ...(hash ? { hash } : {}) });
   }
 
   async channelTopic(channel: string): Promise<string> {

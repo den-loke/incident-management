@@ -141,6 +141,12 @@ export class FakeSlackClient implements SlackClient {
     if (this.log) console.log(`[fake-slack] viewsOpen(${triggerId})`);
   }
 
+  updatedViews: { viewId: string; view: unknown; hash?: string }[] = [];
+  async viewsUpdate(viewId: string, view: unknown, hash?: string): Promise<void> {
+    this.updatedViews.push({ viewId, view, hash });
+    if (this.log) console.log(`[fake-slack] viewsUpdate(${viewId})`);
+  }
+
   async inviteToChannel(channel: string, userIds: string[]): Promise<void> {
     if (userIds.length === 0) return;
     this.invited.push({ channel, userIds });

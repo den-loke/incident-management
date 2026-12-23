@@ -51,6 +51,7 @@ const METHOD_SCOPES: Record<string, string[]> = {
   "users.info": ["users:read"],
   "users.lookupByEmail": ["users:read", "users:read.email"],
   "views.open": [],
+  "views.update": [],
   "views.publish": [],
   "openid.connect.token": [], // user-token OIDC flow; covered by the user scopes
 };

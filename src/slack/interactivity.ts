@@ -40,6 +40,8 @@ import {
   toggleStakeholder,
   DECLARE_ACTION,
   openDeclareModal,
+  refreshDeclareModal,
+  DECLARE_SEV_ACTION,
   declareModalErrors,
   submitDeclareModal,
 } from "../stakeholders/service";
@@ -142,6 +144,12 @@ export async function handleSlackInteractivity(
     // The "Declare incident" Home-tab button opens a modal. views.open needs
     // the trigger_id promptly, so open it inline (awaited) before we ack.
     const action = payload.actions?.[0];
+    // A severity pick in the declare modal: show that tier's guide (#582).
+    if (action?.action_id === DECLARE_SEV_ACTION) {
+      const view = payload.view as { id?: string; hash?: string; private_metadata?: string } | undefined;
+      ctx.waitUntil(refreshDeclareModal(env, view, action?.selected_option?.value).catch(() => false));
+      return new Response(null, { status: 200 });
+    }
     if (action?.action_id === DECLARE_ACTION && payload.trigger_id) {
       try {
         await openDeclareModal(env, payload.trigger_id);
