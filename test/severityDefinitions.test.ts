@@ -80,7 +80,14 @@ describe("severity definitions (#383)", () => {
       [{ severity: "sev1", short: "Checkout down for some venues", full: "Core ordering is down <!channel> & Engineering joins now." }],
       "web:U_SEVDEF",
     );
-    for (const view of [severityModalView("INC-1"), declareModalView()]) {
+    // The declare modal is radio buttons with one guide line, not every definition (#582).
+    {
+      const blocks = (declareModalView() as { blocks: any[] }).blocks;
+      const radio = blocks.find((b) => b.element?.type === "radio_buttons");
+      expect(radio.element.options.find((o: any) => o.value === "sev1").description.text).toBe("Checkout down for some venues");
+      expect(JSON.stringify(blocks)).not.toContain("Core ordering is down");
+    }
+    for (const view of [severityModalView("INC-1")]) {
       const blocks = (view as { blocks: any[] }).blocks;
       const select = blocks.find((b) => b.element?.type === "static_select" && b.element.options.some((o: any) => o.value === "sev1"));
       const sev1 = select.element.options.find((o: any) => o.value === "sev1");
