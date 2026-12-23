@@ -239,6 +239,12 @@ function regionsArg(v: unknown): RegionId[] {
   return parseRegions(v);
 }
 
+/** A set_* tool replaces the whole list, so leaving it out must not read as "clear it" (#568). */
+function requireList(args: Record<string, unknown>, key: "regions" | "components"): void {
+  if (args[key] !== undefined && args[key] !== null) return;
+  throw new Error(`${key} is required: pass a list, or [] for ${key === "regions" ? "all regions" : "none"}`);
+}
+
 export const MCP_TOOLS: ToolDef[] = [
   {
     name: "raise_incident",
@@ -420,6 +426,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id", "regions"],
     },
     handler: async (env, args, caller) => {
+      requireList(args, "regions");
       const regions = regionsArg(args.regions);
       const id = await requireOpenIncident(env, args);
       const outcome = await setIncidentRegions(env, id, regions, undefined, { agent: callerBy(caller) });
@@ -447,6 +454,7 @@ export const MCP_TOOLS: ToolDef[] = [
       required: ["incident_id", "components"],
     },
     handler: async (env, args, caller) => {
+      requireList(args, "components");
       const components = await parseComponentIds(env, args.components, true);
       const id = await requireOpenIncident(env, args);
       const outcome = await setIncidentComponents(env, id, components, callerBy(caller));
@@ -497,7 +505,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill.",
+      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill and force_closed (true = ended by a force close, not a normal resolve). Real incidents that were force closed are never listed.",
     inputSchema: {
       type: "object",
       properties: {
@@ -506,7 +514,7 @@ export const MCP_TOOLS: ToolDef[] = [
         limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: "Max rows (default 100, at most 500)." },
         include_drills: {
           type: "boolean",
-          description: "Also list drills (practice incidents), each marked is_drill. Default false. Use it for what is open or running right now.",
+          description: "Also list drills (practice incidents), each marked is_drill, and force_closed if it was force closed. Default false. Use it for what is open or running right now.",
         },
       },
     },

@@ -136,6 +136,7 @@
           <ul class="checks">
             <li><strong>Ask questions:</strong> a message ending in "?" or starting with what, who, when or how is answered, not acted on. The answer comes from the incident's own record and what's been said in the channel recently, in a thread. Chat is credited to whoever said it, never passed off as the official status.</li>
             <li><strong>Across incidents:</strong> "what other incidents are open?" lists them, and a question naming another <code>INC-n</code> is answered from that one. Commands for another incident point you to its channel.</li>
+            <li><strong>One thing per message:</strong> put two commands in one @-mention and the bot does one, then says in a thread what it left out.</li>
             <li><strong>Gentle nudges:</strong> a plain message about resolving the incident gets a private <em>Request resolve</em> prompt.</li>
           </ul>
           <details>
@@ -235,7 +236,7 @@
         </div>
         <div class="fbody">
           <ul class="checks">
-            <li><strong>Set it</strong> when moving to Monitoring: <code>/incident status monitoring until 24h: fix deployed</code>, or the same words to the bot. Seconds, minutes, hours, days or weeks, kept between 5 minutes and 7 days. A time it can't read is refused and the status stays as it was.</li>
+            <li><strong>Set it</strong> when moving to Monitoring: <code>/incident status monitoring until 24h: fix deployed</code>, the same words to the bot, or <code>until 24h: fix deployed</code> as the note on the <em>Change status</em> button. Seconds, minutes, hours, days or weeks, kept between 5 minutes and 7 days. A time it can't read is refused and the status stays as it was.</li>
             <li><strong>While it runs:</strong> update reminders pause, and the card and web page show when the check-back is due.</li>
             <li><strong>When it ends:</strong> one prompt, "Soak ended. Resolve, or extend?", with <em>Request resolve</em> and <em>Extend 24h</em>. Leave it unanswered and the normal reminders come back.</li>
             <li><strong>Once it's answered</strong> by any route (a resolve, a resolve request, a status change or a new soak), the prompt loses its buttons and says what happened.</li>

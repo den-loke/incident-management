@@ -81,6 +81,26 @@ describe("incident affected components (#231)", () => {
     expect((await statusOf("cmp_payments")).status).toBe("operational");
   });
 
+  it("a missing or null list is refused and changes nothing; only [] clears (#568)", async () => {
+    // Declaring without components still works.
+    const declared = await call("POST", "/api/incidents", { name: "Loyalty points late" });
+    expect(declared.status).toBe(201);
+    const { incidentId } = (await declared.json()) as { incidentId: string };
+    const path = `/api/incidents/${incidentId}/components`;
+    const stored = async () =>
+      (await env.DB.prepare("SELECT components FROM incidents WHERE id = ?").bind(incidentId).first<{ components: string }>())!.components;
+
+    expect((await call("PUT", path, { components: ["cmp_loyalty"] })).status).toBe(200);
+    for (const body of [{}, { component: ["cmp_loyalty"] }, { components: null }]) {
+      const res = await call("PUT", path, body);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("invalid_components");
+      expect(await stored()).toBe('["cmp_loyalty"]');
+    }
+    expect((await call("PUT", path, { components: [] })).status).toBe(200);
+    expect(await stored()).toBe("[]");
+  });
+
   it("an incident wins over a running maintenance window while open, and maintenance shows again after", async () => {
     await env.DB.prepare("UPDATE components SET status = 'under_maintenance' WHERE id = 'cmp_loyalty'").run();
     const { incidentId } = (await (await call("POST", "/api/incidents", { name: "Loyalty down", components: ["cmp_loyalty"] })).json()) as { incidentId: string };

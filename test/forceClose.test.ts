@@ -18,6 +18,7 @@ import {
   parseForceCloseReason,
   reasonProblem,
 } from "../src/incidents/forceClose";
+import { claimForceClose } from "../src/incidents/store";
 import { configureSeverityScheme } from "../src/status/severityScheme";
 import { listIncidentHistory } from "../src/reporting/followups";
 import { D1Db } from "../src/status/d1";
@@ -123,14 +124,16 @@ describe("force close (#557)", () => {
     await env.DB.prepare("INSERT INTO incident_resolution_requests (incident_id, requested_by, requested_at, note) VALUES (?, ?, ?, NULL)")
       .bind(incidentId, "U0SOMEONE01", new Date().toISOString()).run();
 
-    const out = await forceCloseIncident(E, incidentId, { actor: `web:${CLOSER}`, source: "web" }, "duplicate", "Duplicate of INC-7");
+    const { incidentId: original } = await declare("force close happy path original");
+    const note = `Duplicate of ${original}`;
+    const out = await forceCloseIncident(E, incidentId, { actor: `web:${CLOSER}`, source: "web" }, "duplicate", note);
     expect(out).toEqual({ result: "closed", drill: false });
     const r = await row(incidentId);
-    expect(r).toMatchObject({ status: "resolved", force_closed_by: `web:${CLOSER}`, force_close_reason: "duplicate", force_close_note: "Duplicate of INC-7" });
+    expect(r).toMatchObject({ status: "resolved", force_closed_by: `web:${CLOSER}`, force_close_reason: "duplicate", force_close_note: note });
     expect(r?.force_closed_at).toBeTruthy();
     const last = await env.DB.prepare("SELECT body, status FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC LIMIT 1")
       .bind(incidentId).first<{ body: string; status: string }>();
-    expect(last).toEqual({ status: "resolved", body: `This incident was force closed by <@${CLOSER}>. Reason: Duplicate: Duplicate of INC-7` });
+    expect(last).toEqual({ status: "resolved", body: `This incident was force closed by <@${CLOSER}>. Reason: Duplicate: ${note}` });
     expect(slack.posted.some((p) => p.channel === channelId && p.text.startsWith(":no_entry_sign: This incident was force closed"))).toBe(true);
     expect(slack.posted.some((p) => p.text.includes("Incident resolved"))).toBe(false);
     const audit = await env.DB.prepare("SELECT actor, source FROM audit_log WHERE action = 'incident.force_close' AND target_id = ?").bind(incidentId).first();
@@ -145,6 +148,51 @@ describe("force close (#557)", () => {
     expect(card).toContain("Force closed");
     // Once only.
     expect((await forceCloseIncident(E, incidentId, { actor: `web:${CLOSER}`, source: "web" }, "accidental")).result).toBe("resolved");
+  });
+
+  it("duplicate: refuses itself, one that doesn't exist, and one that was force closed, changing nothing (#576)", async () => {
+    const by = { actor: `slack:${CLOSER}`, source: "slack" as const };
+    const a = (await declare("force close dup checks a")).incidentId;
+    const b = (await declare("force close dup checks b")).incidentId;
+    const dup = (id: string, note: string) => forceCloseIncident(E, id, by, "duplicate", note);
+    expect(await dup(a, a.toLowerCase())).toMatchObject({ result: "invalid", message: expect.stringContaining(`${a} can't be a duplicate of itself`) });
+    expect(await dup(a, "INC-99999999")).toMatchObject({ result: "invalid", message: expect.stringContaining("INC-99999999 doesn't exist") });
+    expect(await row(a)).toMatchObject({ force_closed_at: null, force_close_reason: null });
+    expect((await row(a))?.status).not.toBe("resolved");
+    // One usable incident among those named is enough, in any case.
+    expect((await dup(a, `${a} repeats ${b.toLowerCase()}`)).result).toBe("closed");
+    // The pair can't be closed as duplicates of each other.
+    expect(await dup(b, a)).toMatchObject({ result: "invalid", message: expect.stringContaining(`${a} was itself force closed`) });
+    expect((await row(b))?.force_closed_at).toBeNull();
+  });
+
+  it("duplicate: a normally resolved incident is a valid target (#576)", async () => {
+    const original = (await declare("force close dup resolved original")).incidentId;
+    const { incidentId } = await declare("force close dup of resolved");
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(original).run();
+    expect((await forceCloseIncident(E, incidentId, { actor: `web:${CLOSER}`, source: "web" }, "duplicate", original)).result).toBe("closed");
+  });
+
+  it("duplicate: the claim itself refuses once the incident it repeats is force closed (#576)", async () => {
+    const a = (await declare("force close dup race a")).incidentId;
+    const b = (await declare("force close dup race b")).incidentId;
+    const claim = (id: string, of: string) =>
+      claimForceClose(E, id, { at: new Date().toISOString(), by: `web:${CLOSER}`, reason: "duplicate", note: of, duplicateOf: [of] });
+    // Both passed the checks before either was written: only the first gets it.
+    expect(await claim(a, b)).toBe(1);
+    expect(await claim(b, a)).toBe(0);
+    expect((await row(b))?.force_closed_at).toBeNull();
+  });
+
+  it("slash: a duplicate of an incident that doesn't exist is refused before the confirm prompt (#576)", async () => {
+    const { channelId } = await declare("force close slash dup");
+    const body = new URLSearchParams({ command: "/incident", text: "force-close duplicate INC-99999999", user_id: CLOSER, channel_id: channelId, trigger_id: "t" }).toString();
+    const ctx = createExecutionContext();
+    const res = await handleSlackCommand(await signedSlack("/slack/commands", body) as unknown as Request, E, ctx);
+    await waitOnExecutionContext(ctx);
+    const text = await res.text();
+    expect(text).toContain("INC-99999999 doesn't exist");
+    expect(text).not.toContain(FORCE_CLOSE_CONFIRM_ACTION);
   });
 
   it("is left out of history (metrics) but stays on the incident page", async () => {

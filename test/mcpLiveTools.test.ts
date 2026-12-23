@@ -321,6 +321,28 @@ describe("MCP live-response tools", () => {
     expect(JSON.parse(a!.detail)).toEqual({ severity, agent_token_id: TOKEN_ID });
   });
 
+  it("set_regions and set_components refuse a missing or null list and change nothing (#568)", async () => {
+    const id = await raise();
+    const cmp = (await env.DB.prepare("SELECT id FROM components ORDER BY name LIMIT 1").first<{ id: string }>())!;
+    const stored = () => env.DB.prepare("SELECT regions, components FROM incidents WHERE id = ?").bind(id).first();
+    expect((await call("set_regions", { incident_id: id, regions: ["au"] })).isError).toBe(false);
+    expect((await call("set_components", { incident_id: id, components: [cmp.id] })).isError).toBe(false);
+    const before = await stored();
+
+    for (const [tool, key] of [["set_regions", "regions"], ["set_components", "components"]] as const) {
+      for (const args of [{}, { [key]: null }]) {
+        const r = await call(tool, { incident_id: id, ...args });
+        expect(r.isError).toBe(true);
+        expect(r.content[0].text).toContain(`${key} is required`);
+      }
+    }
+    expect(await stored()).toEqual(before);
+
+    expect((await call("set_regions", { incident_id: id, regions: [] })).isError).toBe(false);
+    expect((await call("set_components", { incident_id: id, components: [] })).isError).toBe(false);
+    expect(await stored()).not.toEqual(before);
+  });
+
   it("set_severity, set_regions and set_components audit only a real change (#485)", async () => {
     const id = await raise();
     const cmp = (await env.DB.prepare("SELECT id FROM components ORDER BY name LIMIT 1").first<{ id: string }>())!;

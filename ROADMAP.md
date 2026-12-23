@@ -114,7 +114,7 @@ demo as "features," but for us they are one-line constants, not roadmap items.
   migration `0018` adds `last_reminded_at` so re-nudges fire at most once per
   threshold window, not every minute. No AI, no config surface.
   A **Monitoring soak** pauses them (#280, `src/incidents/soak.ts`): `/incident status
-  monitoring until 24h: <note>` (or the same phrase to the bot) records a check-back
+  monitoring until 24h: <note>` (or the same phrase to the bot, or as the Change status modal's note) records a check-back
   time (`monitoring_until`, migration `0038`). Until then no update reminders go out;
   at that time the sweep posts one "Soak ended. Resolve, or extend?" prompt with
   Request resolve (the existing two-person resolve) and Extend 24h. The pinned card and

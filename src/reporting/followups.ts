@@ -45,6 +45,8 @@ export interface HistoryIncident {
   open_action_items: number;
   /** Present only when the caller asked for drills (include_drills, #511). */
   is_drill?: boolean;
+  /** Present with is_drill: a drill ended by force close (#557), not a joint resolve (#572). */
+  force_closed?: boolean;
 }
 
 interface FollowUpRow {
@@ -106,6 +108,7 @@ interface HistoryRow {
   has_postmortem: number;
   open_action_items: number;
   is_drill: number;
+  force_closed_at: string | null;
 }
 
 /**
@@ -117,15 +120,19 @@ interface HistoryRow {
  * open incidents affect X?" can be answered from one list call.
  *
  * Drills are left out unless include_drills is set (#511): then they are listed
- * too, and every row carries is_drill so callers can tell them apart. Reports
- * and analytics never set it.
+ * too, and every row carries is_drill and force_closed so callers can tell them
+ * apart. Reports and analytics never set it. A force-closed incident that isn't a
+ * drill is an accidental trigger and is never listed (#557, #572).
  */
 export async function listIncidentHistory(
   db: Db,
   opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number; include_drills?: boolean } = {},
 ): Promise<HistoryIncident[]> {
   // Drills and force-closed incidents (#557) are left out of history, as of every metric.
-  const where: string[] = opts.include_drills ? [] : ["i.is_drill = 0", "i.force_closed_at IS NULL"];
+  // include_drills adds drills only (#572).
+  const where: string[] = opts.include_drills
+    ? ["(i.is_drill = 1 OR i.force_closed_at IS NULL)"]
+    : ["i.is_drill = 0", "i.force_closed_at IS NULL"];
   const params: unknown[] = [];
   if (opts.severity) {
     where.push("i.severity = ?");
@@ -139,7 +146,7 @@ export async function listIncidentHistory(
   params.push(opts.limit ?? 100);
 
   const rows = await db.all<HistoryRow>(
-    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.regions, i.components, i.created_at, i.resolved_at, i.is_drill,
+    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.regions, i.components, i.created_at, i.resolved_at, i.is_drill, i.force_closed_at,
             (SELECT COUNT(*) FROM postmortems pm WHERE pm.incident_id = i.id) AS has_postmortem,
             (SELECT COUNT(*) FROM postmortem_action_items ai
                JOIN postmortems pm2 ON pm2.id = ai.postmortem_id
@@ -167,6 +174,6 @@ export async function listIncidentHistory(
     resolved_at: r.resolved_at,
     has_postmortem: r.has_postmortem > 0,
     open_action_items: r.open_action_items,
-    ...(opts.include_drills ? { is_drill: r.is_drill === 1 } : {}),
+    ...(opts.include_drills ? { is_drill: r.is_drill === 1, force_closed: r.force_closed_at !== null } : {}),
   }));
 }

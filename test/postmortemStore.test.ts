@@ -194,4 +194,38 @@ describe("PostmortemStore", () => {
     expect(after.summary).not.toBe("SHOULD NOT APPLY");
     expect(after.status).toBe("published");
   });
+
+  it("says whether the draft was written, also when a publish lands mid-save (#569)", async () => {
+    expect((await store.trySaveDraft("inc_pm", draft())).saved).toBe(true);
+    // An unchanged re-save is still a save.
+    expect((await store.trySaveDraft("inc_pm", draft())).saved).toBe(true);
+
+    // The publish lands between saveDraft's status check and its write.
+    class PublishBeforeWrite extends D1Db {
+      async batch(stmts: { sql: string; params?: unknown[] }[]) {
+        await store.publish("inc_pm");
+        return super.batch(stmts);
+      }
+    }
+    const late = await new PostmortemStore(new PublishBeforeWrite(env.DB)).trySaveDraft("inc_pm", draft({ summary: "LOST", action_items: [] }));
+    expect(late.saved).toBe(false);
+    expect(late.pm).toMatchObject({ status: "published", summary: draft().summary });
+    expect(late.pm.action_items).toHaveLength(2);
+
+    expect((await store.trySaveDraft("inc_pm", draft({ summary: "LATER" }))).saved).toBe(false);
+  });
+
+  it("a publish just after the write still counts as saved: the edit is in it (#569)", async () => {
+    await store.saveDraft("inc_pm", draft());
+    class PublishAfterWrite extends D1Db {
+      async batch(stmts: { sql: string; params?: unknown[] }[]) {
+        const changed = await super.batch(stmts);
+        await store.publish("inc_pm");
+        return changed;
+      }
+    }
+    const r = await new PostmortemStore(new PublishAfterWrite(env.DB)).trySaveDraft("inc_pm", draft({ summary: "Made it" }));
+    expect(r.saved).toBe(true);
+    expect(r.pm).toMatchObject({ status: "published", summary: "Made it" });
+  });
 });

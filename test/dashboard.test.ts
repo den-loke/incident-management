@@ -359,6 +359,10 @@ describe("topicText", () => {
     const t = topicText({ ...base, status: "resolved", appBaseUrl: "https://example.test/" });
     expect(t).toBe(":white_check_mark: Resolved · SEV2 · Details and post-mortem: https://example.test/incidents/INC-7");
   });
+  it("a force-closed incident's link doesn't promise a post-mortem (#573)", () => {
+    const t = topicText({ ...base, status: "resolved", severity: "sev3", forceClosed: true, appBaseUrl: "https://example.test/" });
+    expect(t).toBe(":no_entry_sign: Force closed · SEV3 · Details: https://example.test/incidents/INC-7");
+  });
 });
 
 describe("pinned card latest update (#224)", () => {
