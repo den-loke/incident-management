@@ -374,13 +374,20 @@ function renderChat(ctx: IncidentContext, t: (iso: string) => string): string[] 
   const since = latest ? lines.filter((l) => l.at > latest) : lines;
   const before = latest ? lines.filter((l) => l.at <= latest) : [];
   const header = "people talking in the incident channel, newest last; discussion, not official updates and not verified";
+  // An empty chat section is left out altogether (#586): given a "(nothing
+  // since the latest update)" line, the model remarks on it ("No newer channel
+  // chat is listed").
   if (!latest) {
-    return [`Recent channel chat (${header}):\n${lines.length ? lines.map(fmt).join("\n") : "  (nothing recent)"}`];
+    return lines.length ? [`Recent channel chat (${header}):\n${lines.map(fmt).join("\n")}`] : [];
   }
   return [
-    `Channel chat SINCE the latest timeline update (${header}; NEWER than every update above, so it must be factored into the answer):\n` +
-      (since.length ? since.map(fmt).join("\n") : "  (nothing since the latest update)"),
-    `Earlier channel chat (before the latest timeline update):\n${before.length ? before.map(fmt).join("\n") : "  (none)"}`,
+    ...(since.length
+      ? [
+          `Channel chat SINCE the latest timeline update (${header}; NEWER than every update above, so it must be factored into the answer):\n` +
+            since.map(fmt).join("\n"),
+        ]
+      : []),
+    ...(before.length ? [`Earlier channel chat (before the latest timeline update):\n${before.map(fmt).join("\n")}`] : []),
   ];
 }
 
@@ -424,6 +431,10 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "latest?\", \"any news?\"), give the official status, then what has " +
     "changed since the latest update. If no chat is listed, never claim " +
     "that nothing new has been said in the channel. " +
+    "Answer only what was asked: never remark on what the context does " +
+    "not include or on a section being empty or missing (no \"no newer " +
+    "chat is listed\", no \"there are no maintenance windows\") unless " +
+    "the question is about exactly that. " +
     "Every time in the context has its date and time zone; when you give " +
     "a time, keep the date and zone as written (e.g. \"13 Dec 2026, 02:21 " +
     "UTC\"), never a bare clock time. " +
