@@ -161,18 +161,22 @@ export async function markIncidentDrill(env: Env, incidentId: string): Promise<v
 
 /**
  * Mark an open incident force closed (#557): who, why, when. Of two force
- * closes (or one and a resolve) racing, only the first gets 1 back.
+ * closes (or one and a resolve) racing, only the first gets 1 back. With
+ * `duplicateOf`, one of those incidents must still not be force closed, so two
+ * people can't close a pair as duplicates of each other (#576).
  */
 export async function claimForceClose(
   env: Env,
   incidentId: string,
-  f: { at: string; by: string; reason: string; note: string | null },
+  f: { at: string; by: string; reason: string; note: string | null; duplicateOf: string[] | null },
 ): Promise<number> {
+  const duplicateOf = f.duplicateOf ? JSON.stringify(f.duplicateOf) : null;
   return changes(
     env.DB.prepare(
       "UPDATE incidents SET force_closed_at = ?, force_closed_by = ?, force_close_reason = ?, force_close_note = ? " +
-        "WHERE id = ? AND status != 'resolved' AND force_closed_at IS NULL",
-    ).bind(f.at, f.by, f.reason, f.note, incidentId),
+        "WHERE id = ? AND status != 'resolved' AND force_closed_at IS NULL " +
+        "AND (? IS NULL OR EXISTS (SELECT 1 FROM incidents t WHERE t.id IN (SELECT value FROM json_each(?)) AND t.force_closed_at IS NULL))",
+    ).bind(f.at, f.by, f.reason, f.note, incidentId, duplicateOf, duplicateOf),
   );
 }
 
