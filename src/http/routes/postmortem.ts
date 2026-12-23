@@ -105,7 +105,10 @@ export const postmortemRoutes: Route[] = [
         // Re-sent by id, so each one pairs with its own row and keeps its state.
         action_items: sent.action_items ?? (existing?.action_items ?? []).map((a) => ({ id: a.id, description: a.description })),
       };
-      const pm = await store.saveDraft(incidentId, draft);
+      // The publish can also land after the check above (#569): then nothing
+      // was written, so say so rather than return the published text as saved.
+      const { saved, pm } = await store.trySaveDraft(incidentId, draft);
+      if (!saved) return json({ error: "already_published" }, 409);
       await recordAudit(env, { actor: `web:${session.user_id}`, action: "postmortem.save", target_type: "incident", target_id: incidentId });
       return json(pm);
     }

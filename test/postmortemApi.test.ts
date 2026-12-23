@@ -1,4 +1,4 @@
-import { env, SELF } from "cloudflare:test";
+import { createExecutionContext, env, SELF, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import {
@@ -10,7 +10,9 @@ import { __setJointResolveSlackClient, requestResolve, confirmResolve } from "..
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { D1Db } from "../src/status/d1";
+import { PostmortemStore } from "../src/postmortem/store";
 import type { PostmortemWithItems } from "../src/postmortem/types";
+import worker from "../src/index";
 
 const SECRET = "e2e-signing-secret";
 const TEAM = "T_E2E";
@@ -408,6 +410,50 @@ describe("post-mortem API", () => {
     const res = await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "too late" });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "already_published" });
+  });
+
+  it("PUT is refused, and not audited, when a publish lands during the save (#569)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "BASE text" });
+
+    // The save's only batch is its write: publish right before it, after the
+    // route has seen a draft.
+    let published = false;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            await new PostmortemStore(new D1Db(target)).publish(id);
+            published = true;
+            return target.batch(stmts);
+          };
+        }
+        const v = Reflect.get(target, key, target);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(
+      new Request(`https://example.com/api/incidents/${id}/postmortem`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", Cookie: c },
+        body: JSON.stringify({ summary: "Edited at the last moment" }),
+      }),
+      { ...env, DB } as any,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(published).toBe(true);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "already_published" });
+
+    const pm = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(pm).toMatchObject({ status: "published", summary: "BASE text" });
+    const audits = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'postmortem.save' AND target_id = ?",
+    ).bind(id).first<{ n: number }>();
+    expect(audits?.n).toBe(1); // the BASE save only
   });
 
   it("404s when no post-mortem exists", async () => {

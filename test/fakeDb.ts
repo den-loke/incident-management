@@ -92,8 +92,9 @@ export class FakeDb implements Db {
     throw new Error(`FakeDb.get: unrecognized SQL: ${sql}`);
   }
 
-  async batch(stmts: { sql: string; params?: unknown[] }[]): Promise<void> {
+  async batch(stmts: { sql: string; params?: unknown[] }[]): Promise<number[]> {
     for (const s of stmts) await this.run(s.sql, s.params);
+    return stmts.map(() => 1);
   }
 
   // Test helper: seed a component.
