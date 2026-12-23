@@ -61,14 +61,28 @@ export class PostmortemStore {
    * when the draft names it by id (the editor does, so rewording is safe, #291)
    * or, failing that, when its description is unchanged (#275). The fields
    * and the item list are written in one transaction, so concurrent saves are
-   * last-writer-wins on the whole draft (#334).
+   * last-writer-wins on the whole draft (#334). Returns what is stored now,
+   * whether or not this draft was written; a caller that must know uses
+   * `trySaveDraft`.
    */
   async saveDraft(
     incidentId: string,
     draft: PostmortemDraft,
   ): Promise<PostmortemWithItems> {
+    return (await this.trySaveDraft(incidentId, draft)).pm;
+  }
+
+  /**
+   * `saveDraft`, also saying whether the draft was written. `saved` is false
+   * when the post-mortem was already published, including by a publish that
+   * landed while this save was under way (#569).
+   */
+  async trySaveDraft(
+    incidentId: string,
+    draft: PostmortemDraft,
+  ): Promise<{ saved: boolean; pm: PostmortemWithItems }> {
     const existing = await this.get(incidentId);
-    if (existing?.status === "published") return existing;
+    if (existing?.status === "published") return { saved: false, pm: existing };
 
     const now = nowIso();
     // Remember each existing item's state so an edit doesn't wipe it. Read
@@ -141,9 +155,12 @@ export class PostmortemStore {
         ],
       });
     }
-    await this.db.batch(stmts);
+    // The upsert changes no row when the post-mortem is published. Judge by
+    // that, not by the status read back: a publish just after this write is
+    // fine, the edit is in it.
+    const [upserted] = await this.db.batch(stmts);
 
-    return (await this.get(incidentId))!;
+    return { saved: upserted > 0, pm: (await this.get(incidentId))! };
   }
 
   /** Whether an action item with this id exists (#391). */
