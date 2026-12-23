@@ -267,7 +267,8 @@ export async function buildIncidentContext(
     timeZone: env.ONCALL_TZ || "UTC",
     timeline: detail.updates.map((u) => ({
       at: u.created_at,
-      status: u.status,
+      // The opened entry (#594) is labelled as such, not with a status.
+      status: u.event ?? u.status,
       body: u.body,
     })),
     maintenance: windows.map((w) => ({
@@ -315,7 +316,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Total duration: ${fmtDuration(ctx.durations.total_seconds)}`,
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
-    `Timeline (the official posted updates):\n${timeline}`,
+    `Timeline (first when the incident was opened and by whom, then the official posted updates):\n${timeline}`,
     ...(ctx.chat ? renderChat(ctx, t) : []),
     `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem, t)}`,
   ];
@@ -370,7 +371,9 @@ function renderChat(ctx: IncidentContext, t: (iso: string) => string): string[] 
   const lines = ctx.chat?.lines ?? [];
   const fmt = (l: { at: string; user: string; text: string; inThread?: boolean }) =>
     `  [${t(l.at)}] <@${l.user}>${l.inThread ? " (in a thread)" : ""}: ${l.text}`;
-  const latest = ctx.timeline.length ? ctx.timeline[ctx.timeline.length - 1].at : undefined;
+  // Split at the latest posted update; the opened entry (#594) isn't one.
+  const posted = ctx.timeline.filter((u) => u.status !== "opened");
+  const latest = posted.length ? posted[posted.length - 1].at : undefined;
   const since = latest ? lines.filter((l) => l.at > latest) : lines;
   const before = latest ? lines.filter((l) => l.at <= latest) : [];
   const header = "people talking in the incident channel, newest last; discussion, not official updates and not verified";
@@ -415,6 +418,9 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "the status?\", \"is it resolved?\", \"where are we?\"), lead with " +
     "them, then add the latest timeline update if useful. Never say the " +
     "current status is unknown or not in the context. " +
+    "The timeline starts with an (opened) entry: when the incident was " +
+    "declared, by whom and at what severity; it is not an update, so never " +
+    "call it the latest update. " +
     "The timeline holds the official posted updates (including the " +
     "automatic summaries). The channel chat, when present, is what people " +
     "have said in the channel: attribute it (\"<@U123> said the restart " +

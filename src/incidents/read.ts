@@ -13,9 +13,33 @@ import { PostmortemStore } from "../postmortem/store";
 import type { PostmortemWithItems } from "../postmortem/types";
 import { deriveDurationsSeconds } from "./durations";
 import { slackChannelUrl } from "../ui/statusPage";
+import { declaredEntry } from "../postmortem/service";
+
+/**
+ * A timeline entry. `event: "opened"` marks the entry for the incident being
+ * opened (#594): built from the incident record and the declare's audit row
+ * when the timeline is read, so every incident has it, old ones included,
+ * with no stored row. Same wording as the post-mortem draft's input.
+ */
+export type TimelineUpdate = IncidentUpdate & { event?: "opened" };
+
+/** "Incident declared by <@U1> as P1 (Full response)." at the incident's created_at. */
+async function openedEntry(db: D1Db, incident: Incident): Promise<TimelineUpdate> {
+  const d = await declaredEntry(db, incident);
+  return {
+    id: `${incident.id}:opened`,
+    incident_id: incident.id,
+    body: d.body,
+    // Every incident opens investigating; `event` says what this entry is.
+    status: "investigating",
+    created_at: incident.created_at,
+    event: "opened",
+  };
+}
 
 export interface IncidentDetail extends Incident {
-  updates: IncidentUpdate[];
+  /** The timeline: the opened entry first, then the posted updates (#594). */
+  updates: TimelineUpdate[];
   channel: string | null;
   /** Link to the channel in our workspace (team id pinned). */
   channel_url: string | null;
@@ -60,7 +84,7 @@ export async function getIncidentDetail(
     regions_label: regionsLabel(readRegions((incident as { regions?: string }).regions)),
     // Stored as a JSON string; hand out the list, like regions (#319).
     components: readComponentIds((incident as { components?: string | null }).components),
-    updates,
+    updates: [await openedEntry(db, incident), ...updates],
     channel: chan?.channel ?? null,
     channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
     durations: deriveDurationsSeconds(incident),
@@ -86,18 +110,19 @@ export function agentIncidentView(detail: IncidentDetail): IncidentDetail {
   return out as unknown as IncidentDetail;
 }
 
-/** Just the timeline (updates, chronological) for one incident. Null if unknown. */
+/** Just the timeline (the opened entry, then updates, chronological) for one incident. Null if unknown. */
 export async function getIncidentTimeline(
   env: Env,
   incidentId: string,
-): Promise<IncidentUpdate[] | null> {
+): Promise<TimelineUpdate[] | null> {
   const db = new D1Db(env.DB);
-  const incident = await db.get<{ id: string }>("SELECT id FROM incidents WHERE id = ?", [incidentId]);
+  const incident = await db.get<Incident>("SELECT * FROM incidents WHERE id = ?", [incidentId]);
   if (!incident) return null;
-  return db.all<IncidentUpdate>(
+  const updates = await db.all<IncidentUpdate>(
     "SELECT * FROM incident_updates WHERE incident_id = ? ORDER BY created_at",
     [incidentId],
   );
+  return [await openedEntry(db, incident), ...updates];
 }
 
 export interface DraftReportData {
