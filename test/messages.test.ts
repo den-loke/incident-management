@@ -35,6 +35,22 @@ describe("incident conversation transcript", () => {
     await wipe();
   });
 
+  it("a Slack ts is stored as ISO so bot answers sort in time order (#609)", async () => {
+    const db = new D1Db(env.DB);
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, severity, routing_path, created_at) VALUES ('INC-T609','x','investigating','sev2','internal','2026-12-24T00:00:00.000Z')",
+    ).run();
+    await recordIncidentMessage(db, "INC-T609", { kind: "human", text: "first", ts: "2026-12-24T00:38:19.631Z" });
+    await recordIncidentMessage(db, "INC-T609", { kind: "bot", text: "answer", ts: "1798073233.431849" }); // 2026-12-24T00:47:13Z
+    // an old row written before the fix still holds the raw Slack ts
+    await env.DB.prepare(
+      "INSERT INTO incident_messages (id, incident_id, kind, slack_user_id, text, ts, created_at) VALUES ('m_old','INC-T609','bot',NULL,'old answer','1798072800.000100','2026-12-24T00:50:00.000Z')",
+    ).run();
+    const rows = await listIncidentMessages(db, "INC-T609");
+    expect(rows.map((r) => r.text)).toEqual(["first", "old answer", "answer"]);
+    for (const r of rows) expect(r.ts).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
   it("store records human + bot messages and lists them chronologically", async () => {
     const db = new D1Db(env.DB);
     await env.DB.prepare(
