@@ -128,7 +128,9 @@ async function changes(stmt: D1PreparedStatement): Promise<number> {
 
 /**
  * Write severity `to` only if the incident is open and its severity is still
- * `from`. False when another writer got there first (or it was resolved).
+ * `from`. False when another writer got there first (or it was resolved). A
+ * claimed force close counts as closed, though its status only turns resolved a
+ * moment later (#630).
  */
 export async function swapSeverity(
   env: Env,
@@ -137,7 +139,7 @@ export async function swapSeverity(
   to: IncidentSeverity,
 ): Promise<boolean> {
   const stmt = env.DB.prepare(
-    "UPDATE incidents SET severity = ? WHERE id = ? AND status != 'resolved' AND severity IS ?",
+    "UPDATE incidents SET severity = ? WHERE id = ? AND status != 'resolved' AND force_closed_at IS NULL AND severity IS ?",
   ).bind(to, incidentId, from);
   return (await changes(stmt)) === 1;
 }
@@ -178,22 +180,24 @@ export async function markIncidentDrill(env: Env, incidentId: string): Promise<v
 
 /**
  * Mark an open incident force closed (#557): who, why, when. Of two force
- * closes (or one and a resolve) racing, only the first gets 1 back. With
+ * closes (or one and a resolve) racing, only the first gets 1 back. `severity`
+ * is the one the caller checked: if it changed since, nothing is claimed, so an
+ * incident just raised to SEV1 isn't closed as an accident (#630). With
  * `duplicateOf`, one of those incidents must still not be force closed, so two
  * people can't close a pair as duplicates of each other (#576).
  */
 export async function claimForceClose(
   env: Env,
   incidentId: string,
-  f: { at: string; by: string; reason: string; note: string | null; duplicateOf: string[] | null },
+  f: { at: string; by: string; reason: string; note: string | null; severity: IncidentSeverity | null; duplicateOf: string[] | null },
 ): Promise<number> {
   const duplicateOf = f.duplicateOf ? JSON.stringify(f.duplicateOf) : null;
   return changes(
     env.DB.prepare(
       "UPDATE incidents SET force_closed_at = ?, force_closed_by = ?, force_close_reason = ?, force_close_note = ? " +
-        "WHERE id = ? AND status != 'resolved' AND force_closed_at IS NULL " +
+        "WHERE id = ? AND status != 'resolved' AND force_closed_at IS NULL AND severity IS ? " +
         "AND (? IS NULL OR EXISTS (SELECT 1 FROM incidents t WHERE t.id IN (SELECT value FROM json_each(?)) AND t.force_closed_at IS NULL))",
-    ).bind(f.at, f.by, f.reason, f.note, incidentId, duplicateOf, duplicateOf),
+    ).bind(f.at, f.by, f.reason, f.note, incidentId, f.severity, duplicateOf, duplicateOf),
   );
 }
 
