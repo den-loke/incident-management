@@ -256,6 +256,26 @@ describe("conversational control — router dispatch", () => {
     expect(updates.some((u) => u.body.includes("U_DEN"))).toBe(true);
   });
 
+  it("simultaneous status changes each announce the status the previous one left (#636)", async () => {
+    const { postIncidentUpdate } = await import("../src/incidents/commands");
+    __setDashboardSlackClient(() => slack);
+    try {
+      const { incidentId, channelId } = await declareInChannel("CV status race");
+      await Promise.all([
+        postIncidentUpdate(env as any, incidentId, "<@U_A>: a", "identified", { by: "<@U_A>" }),
+        postIncidentUpdate(env as any, incidentId, "<@U_B>: b", "monitoring", { by: "<@U_B>" }),
+        postIncidentUpdate(env as any, incidentId, "<@U_C>: c", "identified", { by: "<@U_C>" }),
+      ]);
+      const notices = slack.posted.filter((p) => p.channel === channelId).map((p) => p.text).filter((t) => t.includes("Status "));
+      expect(notices).toHaveLength(3);
+      // Exactly one says "from Investigating"; each later "from" is the status before it.
+      expect(notices.filter((t) => t.includes("from Investigating"))).toHaveLength(1);
+      expect(notices.some((t) => t.includes("Status set to"))).toBe(false);
+    } finally {
+      __setDashboardSlackClient(undefined);
+    }
+  });
+
   it("@bot set status to identified → advances status", async () => {
     const { incidentId, channelId } = await declareInChannel("CV status");
     const res = await routeSlackEvent(mention(channelId, "<@U_BOT> set status to identified"), env as any);

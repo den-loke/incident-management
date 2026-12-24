@@ -341,19 +341,14 @@ export async function postIncidentUpdateWithResult(
   // A status change is announced as one (#224): "Status changed from
   // Identified to Monitoring by @x: note", not the bare note, which read as
   // the bot parroting the text back with no sign the status had changed.
-  let announce: string | undefined;
-  let prevStatus: IncidentStatus | undefined;
-  if (status) {
-    const prev = await new D1Db(env.DB)
-      .get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [incidentId])
-      .catch(() => undefined);
-    prevStatus = prev?.status;
-    announce = statusChangeNotice(prevStatus, status, latest.by, latest.text, soakMs);
-  }
   const stub = stubForIncident(env, incidentId);
-  const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, announce, requireOpen: true }));
-  const out = (await res.json()) as { ok: boolean; slackError?: string };
+  // The previous status is read inside the incident's exclusive section (#636),
+  // so three simultaneous changes each announce the status the last one left.
+  const statusNotice = status ? { by: latest.by, note: latest.text, soakMs } : undefined;
+  const res = await stub.fetch(commandRequest({ cmd: "postUpdate", body, status, statusNotice, requireOpen: true }));
+  const out = (await res.json()) as { ok: boolean; slackError?: string; prevStatus?: IncidentStatus };
   if (!out.ok) return { ok: false };
+  const prevStatus = out.prevStatus;
   if (latest.text) {
     // The pinned card shows the latest human update, who wrote it and when (#224).
     try {
