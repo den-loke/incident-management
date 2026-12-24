@@ -226,7 +226,7 @@ export interface Incident {
   identified_at: string | null;
   closed_at: string | null;
   last_updated_at: string | null;
-  /** Check-back time of a Monitoring soak; update reminders pause until then. */
+  /** Check-back time of a Monitoring soak (Monitoring never gets update reminders). */
   monitoring_until?: string | null;
   /** Who declared it (audit actor), or null for older incidents. */
   declared_by?: string | null;

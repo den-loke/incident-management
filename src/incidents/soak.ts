@@ -136,7 +136,7 @@ export function soakLine(
 ): string | undefined {
   if (inc.status !== "monitoring" || !inc.monitoring_until) return undefined;
   return soakActive(inc, nowMs)
-    ? `:eyes: *Monitoring until* ${soakSlackDate(inc.monitoring_until)}. Update reminders are paused until then.`
+    ? `:eyes: *Monitoring until* ${soakSlackDate(inc.monitoring_until)}. I'll check back then.`
     : `:alarm_clock: *Soak ended* ${soakSlackDate(inc.monitoring_until)}. Resolve, or extend.`;
 }
 

@@ -237,7 +237,7 @@
         <div class="fbody">
           <ul class="checks">
             <li><strong>Set it</strong> when moving to Monitoring: <code>/incident status monitoring until 24h: fix deployed</code>, the same words to the bot, or <code>until 24h: fix deployed</code> as the note on the <em>Change status</em> button. Seconds, minutes, hours, days or weeks, kept between 5 minutes and 7 days. A time it can't read is refused and the status stays as it was.</li>
-            <li><strong>While it runs:</strong> update reminders pause, and the card and web page show when the check-back is due.</li>
+            <li><strong>While it runs:</strong> the card and web page show when the check-back is due. No update reminders are sent while an incident is in Monitoring, soak or not.</li>
             <li><strong>When it ends:</strong> one prompt, "Soak ended. Resolve, or extend?", with <em>Request resolve</em> and <em>Extend 24h</em>. Leave it unanswered and the normal reminders come back.</li>
             <li><strong>Once it's answered</strong> by any route (a resolve, a resolve request, a status change or a new soak), the prompt loses its buttons and says what happened.</li>
           </ul>

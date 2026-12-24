@@ -421,7 +421,7 @@ function SoakHint({ status, until }: { status: string; until?: string | null }) 
     <p className="rounded-md bg-muted px-3 py-2 text-sm" aria-label="Monitoring soak">
       <span className="font-medium">{ended ? "Soak ended" : "Monitoring until"}</span> {fmt(until)}
       <span className="text-muted-foreground">
-        {ended ? ". Resolve, or extend it from Slack." : ". Update reminders are paused until then."}
+        {ended ? ". Resolve, or extend it from Slack." : ". I'll check back then."}
       </span>
     </p>
   );

@@ -416,7 +416,7 @@ export function statusChangeNotice(
   // A soak (#280): say when the bot will check back, and that it will stay quiet until then.
   const soak =
     next === "monitoring" && soakMs
-      ? `\n:alarm_clock: Checking back in ${soakDurationLabel(soakMs)}. Update reminders are paused until then.`
+      ? `\n:alarm_clock: I'll check back in ${soakDurationLabel(soakMs)}: resolve, or extend.`
       : "";
   // No "Pinned incident summary updated." line (#596): it was on every status
   // change and only added noise; the pinned card still updates.

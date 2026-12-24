@@ -182,7 +182,7 @@ export async function sweepStakeholderReminders(
         }
         continue;
       }
-      // Prompted and nobody answered: the usual reminders resume from the prompt.
+      // Prompted and nobody answered: still Monitoring, so no update reminders follow (#610).
     }
     // An update (or other activity) since the last nudge starts a fresh spell.
     let count = inc.reminder_count ?? 0;
@@ -218,6 +218,10 @@ export async function sweepStakeholderReminders(
         `Click Confirm resolve or Cancel on the request so the incident doesn't stay open.${tail}`;
       action = "incident.resolve_pending_reminder";
     } else {
+      // Never chase an update while the incident is in Monitoring (#610): the
+      // fix is in and the team is watching. Moving back to Investigating or
+      // Identified is an update, so the normal threshold counts from there.
+      if (inc.status === "monitoring") continue;
       // Clock since last activity: last update, else creation.
       const sinceUpdate = nowMs - new Date(inc.last_updated_at ?? inc.created_at).getTime();
       if (sinceUpdate < threshold) continue; // still fresh

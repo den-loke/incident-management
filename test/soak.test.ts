@@ -193,11 +193,10 @@ describe("monitoring soak: parsing (#280)", () => {
   it("says when it will check back in the status notice", () => {
     const text = statusChangeNotice("identified", "monitoring", "<@U1>", "fix deployed", 12 * H);
     expect(text).toContain("Status changed from Identified to *Monitoring* by <@U1>: fix deployed");
-    expect(text).toContain("Checking back in 12 h");
-    expect(text).toContain("reminders are paused");
+    expect(text).toContain("check back in 12 h: resolve, or extend");
     // No check-back, or not Monitoring: the notice is unchanged.
-    expect(statusChangeNotice("identified", "monitoring", "<@U1>", "x")).not.toContain("Checking back");
-    expect(statusChangeNotice("monitoring", "identified", "<@U1>", "x", 12 * H)).not.toContain("Checking back");
+    expect(statusChangeNotice("identified", "monitoring", "<@U1>", "x")).not.toContain("check back");
+    expect(statusChangeNotice("monitoring", "identified", "<@U1>", "x", 12 * H)).not.toContain("check back");
   });
 
   it("shows the soak on the pinned card", () => {
@@ -264,7 +263,7 @@ describe("monitoring soak: end to end (#280)", () => {
     ).bind(incidentId).first<{ body: string }>();
     expect(update?.body).toContain("fix deployed");
     expect(update?.body).not.toContain("until 24h");
-    expect(fake.posted.some((p) => p.text.includes("Checking back in 24 h"))).toBe(true);
+    expect(fake.posted.some((p) => p.text.includes("check back in 24 h"))).toBe(true);
     // The pinned card was redrawn with the check-back time.
     expect(JSON.stringify(fake.updated.at(-1)?.blocks ?? fake.postedBlocks.at(-1)?.blocks)).toContain("Monitoring until");
   });
@@ -390,6 +389,23 @@ describe("monitoring soak: end to end (#280)", () => {
     expect((await soakRow(incidentId))?.monitoring_until).not.toBeNull();
   });
 
+  it("never sends a 'no update' reminder in Monitoring; back in Identified, the threshold counts from that change (#610)", async () => {
+    const { incidentId } = await declareIncident(env as any, "Monitoring quiet");
+    await env.DB.prepare("UPDATE incidents SET severity = 'sev1' WHERE id = ?").bind(incidentId).run();
+    await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { by: "<@U_BOB>" });
+    fake.posted.length = 0;
+    const t0 = Date.now();
+    // Hours past the SEV1 15-minute threshold: nothing.
+    for (const m of [16, 60, 240]) expect((await sweepStakeholderReminders(env as any, new Date(t0 + m * 60_000))).reminded).toBe(0);
+    expect(fake.posted).toHaveLength(0);
+    // Back to Identified: the normal SEV1 threshold runs from that change.
+    await postIncidentUpdate(env as any, incidentId, "it came back", "identified", { by: "<@U_BOB>" });
+    const back = Date.parse((await env.DB.prepare("SELECT last_updated_at FROM incidents WHERE id = ?").bind(incidentId).first<{ last_updated_at: string }>())!.last_updated_at);
+    expect((await sweepStakeholderReminders(env as any, new Date(back + 10 * 60_000))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(env as any, new Date(back + 16 * 60_000))).reminded).toBe(1);
+    expect(fake.posted.at(-1)?.text).toContain("no update on this incident");
+  });
+
   it("pauses update reminders during the soak, then asks once at the check-back time", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "Soak sweep");
     await postIncidentUpdate(env as any, incidentId, "fix deployed", "monitoring", { by: "<@U_BOB>", soakMs: 24 * H });
@@ -415,9 +431,10 @@ describe("monitoring soak: end to end (#280)", () => {
     const posts = fake.posted.length;
     expect((await sweepStakeholderReminders(env as any, new Date(until + 61_000))).reminded).toBe(0);
     expect(fake.posted).toHaveLength(posts);
-    // Nobody answered: the ordinary reminder resumes a threshold after the prompt.
-    expect((await sweepStakeholderReminders(env as any, new Date(until + 16 * 60_000))).reminded).toBe(1);
-    expect(fake.posted.at(-1)?.text).toContain("no update on this incident");
+    // Nobody answered: still in Monitoring, so no "no update" reminder follows (#610).
+    expect((await sweepStakeholderReminders(env as any, new Date(until + 16 * 60_000))).reminded).toBe(0);
+    expect((await sweepStakeholderReminders(env as any, new Date(until + 6 * H))).reminded).toBe(0);
+    expect(fake.posted.some((p) => p.text.includes("no update on this incident"))).toBe(false);
     expect(fake.posted.filter((p) => p.text.includes("Soak ended"))).toHaveLength(1);
   });
 
