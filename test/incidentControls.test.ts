@@ -25,7 +25,7 @@ import {
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
+import { RESOLVE_CARD_FAILED_TEXT, __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 
@@ -118,6 +118,21 @@ describe("incident controls panel", () => {
       [incidentId],
     );
     expect(req?.requested_by).toBe("U_REQ");
+  });
+
+  it("Request resolve button tells the requester when the confirm card can't be posted (#580)", async () => {
+    const { incidentId, channelId } = await declareIncident(env as any, "CTL resolve no card");
+    const slack = new FakeSlackClient(false);
+    slack.postBlocks = async () => {
+      throw new Error("not_in_channel");
+    };
+    __setJointResolveSlackClient(() => slack);
+    try {
+      await handleControlAction(env as any, CONTROL_RESOLVE_ACTION, incidentId, channelId, "U_REQ", "T_TRIG");
+    } finally {
+      __setJointResolveSlackClient(undefined);
+    }
+    expect(slack.ephemeral).toEqual([expect.objectContaining({ channel: channelId, user: "U_REQ", text: RESOLVE_CARD_FAILED_TEXT })]);
   });
 
   it("update modal submission posts an update", async () => {

@@ -16,7 +16,7 @@ import { verifySlackRequest } from "./verify";
 import { D1Db } from "../status/d1";
 import { CLAIM_ACTION_PREFIX, FULL_AND_TAKE_EL_ACTION, claimRole } from "../roles/service";
 import { isIncidentRole } from "../roles/types";
-import { CANCEL_RESOLVE_ACTION, CONFIRM_RESOLVE_ACTION, cancelResolveRequest, confirmResolve, explainConfirmRefusal, requestResolve } from "../incidents/jointResolve";
+import { CANCEL_RESOLVE_ACTION, CONFIRM_RESOLVE_ACTION, cancelResolveRequest, confirmResolve, explainConfirmRefusal, requestResolve, tellCardNotPosted } from "../incidents/jointResolve";
 import { buildDeclareSlack } from "../incidents/commands";
 import {
   CONFIRM_RESOLVE_REQUEST_ACTION,
@@ -176,6 +176,7 @@ export async function handleSlackInteractivity(
             payload.channel.id,
             payload.user?.id ?? "unknown",
             payload.trigger_id ?? "",
+            payload.response_url,
           );
         }
       } catch {
@@ -344,6 +345,7 @@ async function applyBlockActions(
     await closePrompt(payload.response_url);
     if (req) {
       await auditSlack(env, userId, "incident.resolve.request", { type: "incident", id: row.incident_id }, { via: "message" });
+      if (!req.card_posted) await tellCardNotPosted(env, channelId, userId, payload.response_url);
     } else {
       const { resolvedNotice } = await import("../incidents/openGuard");
       await buildDeclareSlack(env).then((s) => s.postEphemeral(channelId, userId, resolvedNotice(row.incident_id))).catch(() => {});

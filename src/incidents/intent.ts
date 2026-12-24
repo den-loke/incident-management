@@ -533,8 +533,10 @@ export async function applyIntent(
       return { applied: "route" };
     }
     case "resolve": {
-      const { requestResolve } = await import("./jointResolve");
-      if (!(await requestResolve(env, incidentId, channelId, userId, intent.text || undefined))) return refuse();
+      const { requestResolve, tellCardNotPosted } = await import("./jointResolve");
+      const req = await requestResolve(env, incidentId, channelId, userId, intent.text || undefined);
+      if (!req) return refuse();
+      if (!req.card_posted) await tellCardNotPosted(env, channelId, userId);
       return { applied: "resolve" };
     }
     default:

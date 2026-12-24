@@ -24,6 +24,12 @@ export interface ResolutionRequest {
   confirmed_at: string | null;
 }
 
+/** A recorded request, and whether its Confirm card made it to the channel (#580). */
+export type ResolveRequestOutcome = ResolutionRequest & { card_posted: boolean };
+
+/** After this long a claim to post the card belongs to a run that died. */
+const CARD_CLAIM_STALE_SECONDS = 60;
+
 export const CONFIRM_RESOLVE_ACTION = "confirm_resolve";
 /** Cancel the pending request from its card (replaces the old ❌ reaction). */
 export const CANCEL_RESOLVE_ACTION = "cancel_resolve";
@@ -101,6 +107,8 @@ export function confirmResolveBlocks(requestedBy: string, note?: string | null):
  * Request resolution. Records the pending request (idempotent per incident) and
  * posts the Confirm button to the channel. Returns the request, or null when
  * the incident is already resolved (nothing is recorded or posted).
+ * `card_posted` is false when the card couldn't be posted: the request stands
+ * (the web can confirm it), and repeating it tries the card again (#580).
  */
 export async function requestResolve(
   env: Env,
@@ -108,7 +116,7 @@ export async function requestResolve(
   channelId: string,
   requestedBy: string,
   rawNote?: string | null,
-): Promise<ResolutionRequest | null> {
+): Promise<ResolveRequestOutcome | null> {
   if (await isIncidentResolved(env, incidentId)) return null;
   // A note with nothing visible (spaces, zero-width characters) is no note, so
   // the sign-off step, the final Resolved entry, the Slack message and the
@@ -119,12 +127,12 @@ export async function requestResolve(
   // pending request is there, nothing changes and we know a request is open, so
   // a double click cannot post a second card (#233).
   const inserted = await env.DB.prepare(
-    `INSERT INTO incident_resolution_requests (incident_id, requested_by, note)
-       VALUES (?, ?, ?)
+    `INSERT INTO incident_resolution_requests (incident_id, requested_by, note, card_claimed_at)
+       VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
      ON CONFLICT(incident_id) DO UPDATE SET
        requested_by = excluded.requested_by,
        requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-       note = excluded.note,
+       note = excluded.note, card_claimed_at = excluded.card_claimed_at,
        confirmed_by = NULL, confirmed_at = NULL
      WHERE incident_resolution_requests.confirmed_at IS NOT NULL`,
   )
@@ -132,18 +140,26 @@ export async function requestResolve(
     .run();
   if (!inserted.meta?.changes) {
     const open = await getResolutionRequest(env, incidentId);
-    // The same person repeating the same request (double click, retry): one card.
-    if (open && open.requested_by === requestedBy && (open.note ?? null) === (note ?? null)) return open;
+    // The same person repeating the same request (double click, retry): one card,
+    // posted now if the first try never reached the channel (#580).
+    if (open && open.requested_by === requestedBy && (open.note ?? null) === (note ?? null)) {
+      const posted = (await claimMissingCard(env, open)) ? await postConfirmCard(env, channelId, open) : true;
+      return { ...open, card_posted: posted };
+    }
     // A different request replaces the open one. Close the old card so only one
     // live card is left, and it is the current request's.
     const replaced = await env.DB.prepare(
       `UPDATE incident_resolution_requests SET requested_by = ?, note = ?,
-         requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), confirmed_by = NULL, confirmed_at = NULL
+         requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), confirmed_by = NULL, confirmed_at = NULL,
+         card_claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
        WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?`,
     )
       .bind(requestedBy, note ?? null, incidentId, open?.requested_at ?? "")
       .run();
-    if (!replaced.meta?.changes) return getResolutionRequest(env, incidentId);
+    if (!replaced.meta?.changes) {
+      const other = await getResolutionRequest(env, incidentId);
+      return other && { ...other, card_posted: true };
+    }
     if (open) await closeSupersededCard(env, incidentId, open);
   }
   const current = await getResolutionRequest(env, incidentId);
@@ -152,25 +168,7 @@ export async function requestResolve(
     incidentId,
     `Resolve requested by ${mentionOf(requestedBy)}${note ? `: ${note}` : "."}`,
   );
-  try {
-    const slack = buildSlack(env);
-    const ts = await slack.postBlocks(
-      channelId,
-      `Resolve requested by ${mentionOf(requestedBy)}. A different person should confirm: click Confirm resolve, or Cancel.`,
-      confirmResolveBlocks(requestedBy, note),
-    );
-    // Track the card so confirm/cancel can rewrite it. ui "buttons": reactions
-    // on it are ignored (only cards from before the buttons take ✅/❌).
-    await recordSuggestion(env, {
-      incidentId,
-      channel: channelId,
-      ts,
-      kind: "confirm_resolve",
-      payload: { requestedBy, ui: "buttons", requestedAt: current?.requested_at },
-    });
-  } catch {
-    /* non-fatal */
-  }
+  const cardPosted = current ? await postConfirmCard(env, channelId, current) : true;
   // A soak-ended prompt is answered by the request: take its buttons off (#357).
   try {
     const { settleSoakPrompt } = await import("./soak");
@@ -178,7 +176,94 @@ export async function requestResolve(
   } catch {
     /* non-fatal */
   }
-  return getResolutionRequest(env, incidentId);
+  const latest = await getResolutionRequest(env, incidentId);
+  return latest && { ...latest, card_posted: cardPosted };
+}
+
+/**
+ * Take the job of posting an open request's card, if it has none and nobody else
+ * is posting it. The claim is atomic, so of several repeats at once one posts.
+ */
+async function claimMissingCard(env: Env, req: ResolutionRequest): Promise<boolean> {
+  const card = await new D1Db(env.DB).get<{ ts: string }>(
+    `SELECT ts FROM incident_suggestions
+       WHERE incident_id = ? AND kind = 'confirm_resolve' AND json_extract(payload, '$.requestedAt') = ? LIMIT 1`,
+    [req.incident_id, req.requested_at],
+  );
+  if (card) return false;
+  const claimed = await env.DB.prepare(
+    `UPDATE incident_resolution_requests SET card_claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?
+         AND (card_claimed_at IS NULL OR card_claimed_at < ?)`,
+  )
+    .bind(req.incident_id, req.requested_at, new Date(Date.now() - CARD_CLAIM_STALE_SECONDS * 1000).toISOString())
+    .run();
+  return !!claimed.meta?.changes;
+}
+
+/**
+ * Post a request's Confirm card; the caller holds its card claim. Returns false,
+ * with the claim released for the next try, when Slack didn't take it.
+ */
+async function postConfirmCard(env: Env, channelId: string, req: ResolutionRequest): Promise<boolean> {
+  let ts: string;
+  try {
+    ts = await buildSlack(env).postBlocks(
+      channelId,
+      `Resolve requested by ${mentionOf(req.requested_by)}. A different person should confirm: click Confirm resolve, or Cancel.`,
+      confirmResolveBlocks(req.requested_by, req.note),
+    );
+  } catch (e) {
+    console.error(`[resolve] ${req.incident_id}: the confirm card couldn't be posted: ${e instanceof Error ? e.message : String(e)}`);
+    await env.DB.prepare(
+      "UPDATE incident_resolution_requests SET card_claimed_at = NULL WHERE incident_id = ? AND requested_at = ?",
+    )
+      .bind(req.incident_id, req.requested_at)
+      .run()
+      .catch(() => {});
+    return false;
+  }
+  try {
+    // Track the card so confirm/cancel can rewrite it. ui "buttons": reactions
+    // on it are ignored (only cards from before the buttons take ✅/❌).
+    await recordSuggestion(env, {
+      incidentId: req.incident_id,
+      channel: channelId,
+      ts,
+      kind: "confirm_resolve",
+      payload: { requestedBy: req.requested_by, ui: "buttons", requestedAt: req.requested_at },
+    });
+  } catch {
+    /* non-fatal: the card is up */
+  }
+  return true;
+}
+
+/** What a Slack requester is told when their request has no card (#580). */
+export const RESOLVE_CARD_FAILED_TEXT =
+  "Your resolve request is saved, but its confirm card couldn't be posted in this channel. " +
+  "Someone else can confirm it on the incident's web page. To get the card, check the bot is in this channel and request resolve again.";
+
+/**
+ * Tell the requester, privately, that the card didn't post. The bot is often not
+ * in the channel at this point, so an ephemeral post would fail too: Slack's
+ * response_url works without membership and is tried first. Best-effort.
+ */
+export async function tellCardNotPosted(
+  env: Env,
+  channelId: string,
+  userId: string,
+  responseUrl?: string,
+): Promise<void> {
+  if (responseUrl && /^https:\/\/hooks\.slack\.com\//.test(responseUrl)) {
+    const res = await fetch(responseUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ response_type: "ephemeral", replace_original: false, text: RESOLVE_CARD_FAILED_TEXT }),
+    }).catch(() => null);
+    if (res?.ok) return;
+  }
+  await postReactionHint(env, channelId, userId, RESOLVE_CARD_FAILED_TEXT);
 }
 
 export type ConfirmOutcome =

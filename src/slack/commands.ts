@@ -35,7 +35,7 @@ import { declareIncident, postIncidentUpdate } from "../incidents/commands";
 import { visibleText } from "../incidents/visibleText";
 import { INCIDENT_NAME_MAX, drillName, isBareDrillTag, isDrillIncident, titleTooLongText } from "../incidents/drills";
 import { DRILLS_ONLY_NOTICE, DRILLS_ONLY_REFUSAL, isDrillsOnly, slashText } from "../incidents/drillsOnly";
-import { requestResolve } from "../incidents/jointResolve";
+import { requestResolve, tellCardNotPosted } from "../incidents/jointResolve";
 import { openDeclareModal } from "../stakeholders/service";
 import { auditSlack } from "../audit/log";
 import { boardUrl, createRequest, validateRequest, TITLE_MAX } from "../requests/service";
@@ -70,6 +70,7 @@ interface SlashPayload {
   user_id: string;
   channel_id: string;
   trigger_id: string;
+  response_url?: string;
 }
 
 /** Slack expects a JSON body; `ephemeral` (default) is visible only to the caller. */
@@ -224,6 +225,7 @@ export async function handleSlackCommand(
     user_id: params.get("user_id") ?? "unknown",
     channel_id: params.get("channel_id") ?? "",
     trigger_id: params.get("trigger_id") ?? "",
+    response_url: params.get("response_url") ?? undefined,
   };
 
   const res = await dispatchCommand(payload, env, ctx);
@@ -593,8 +595,9 @@ async function handleResolve(
   if (elsewhere) return ephemeral(elsewhere);
   ctx.waitUntil(
     (async () => {
-      await requestResolve(env, incidentId, payload.channel_id, payload.user_id, note || undefined);
+      const req = await requestResolve(env, incidentId, payload.channel_id, payload.user_id, note || undefined);
       await auditSlack(env, payload.user_id, "incident.resolve.request", { type: "incident", id: incidentId }, { via: "slash" });
+      if (req && !req.card_posted) await tellCardNotPosted(env, payload.channel_id, payload.user_id, payload.response_url);
     })(),
   );
   return ephemeral(

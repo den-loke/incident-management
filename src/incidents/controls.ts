@@ -19,7 +19,7 @@ import { D1Db } from "../status/d1";
 import type { SlackClient } from "../clients/slack";
 import { postIncidentUpdate } from "./commands";
 import { visibleText } from "./visibleText";
-import { requestResolve } from "./jointResolve";
+import { requestResolve, tellCardNotPosted } from "./jointResolve";
 import { setSeverity } from "./severity";
 import {
   INCIDENT_SEVERITIES,
@@ -265,6 +265,7 @@ export async function handleControlAction(
   channelId: string,
   userId: string,
   triggerId: string,
+  responseUrl?: string,
 ): Promise<boolean> {
   const slack = buildSlack(env);
   switch (actionId) {
@@ -292,14 +293,17 @@ export async function handleControlAction(
       await slack.viewsOpen(triggerId, forceCloseModalView(incidentId, pre.drill));
       return true;
     }
-    case CONTROL_RESOLVE_ACTION:
+    case CONTROL_RESOLVE_ACTION: {
       // Request resolution directly (joint sign-off: a different person confirms).
-      if (!(await requestResolve(env, incidentId, channelId, userId, undefined))) {
+      const req = await requestResolve(env, incidentId, channelId, userId, undefined);
+      if (!req) {
         await tellResolved(env, incidentId, userId);
         return true;
       }
       await auditSlack(env, userId, "incident.resolve.request", { type: "incident", id: incidentId });
+      if (!req.card_posted) await tellCardNotPosted(env, channelId, userId, responseUrl);
       return true;
+    }
     default:
       return false;
   }
