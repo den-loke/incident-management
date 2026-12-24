@@ -11,8 +11,7 @@
 // configurable action builder.
 
 import { FORCE_CLOSE_METRICS_WARNING, FORCE_CLOSE_REASONS, forceCloseIncident, forceClosePrecheck } from "./forceClose";
-import { selectableSeverities } from "../status/severityScheme";
-import { slackDefinitionsContext, slackSeverityOption } from "../status/severityDefinitions";
+import { slackSeverityPicker } from "../status/severityDefinitions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -25,6 +24,8 @@ import {
   INCIDENT_SEVERITIES,
   type IncidentSeverity,
   type IncidentStatus,
+  SEVERITY_LABEL,
+  isIncidentSeverity,
 } from "../status/types";
 import { setClientOverride, slackClientFor } from "../clients/deps";
 
@@ -143,7 +144,7 @@ const ESCALATE_USER_ACTION = "e_user_a";
 const ESCALATE_MSG_BLOCK = "e_msg_b";
 const ESCALATE_MSG_ACTION = "e_msg_a";
 const SEV_SELECT_BLOCK = "v_sel_b";
-const SEV_SELECT_ACTION = "v_sel_a";
+export const SEV_SELECT_ACTION = "v_sel_a";
 const RESOLVE_NOTE_BLOCK = "r_note_b";
 const RESOLVE_NOTE_ACTION = "r_note_a";
 
@@ -198,23 +199,36 @@ export function escalateModalView(incidentId: string): unknown {
   ]);
 }
 
-export function severityModalView(incidentId: string): unknown {
+export const SEV_GUIDE_BLOCK = "sev_guide_b";
+
+/**
+ * Change severity (#612): the current severity on top, then the shared picker
+ * (radio buttons, one short line each, and the selected tier's guide). Nothing
+ * is preselected, so the input stays required; a pick rebuilds the modal with
+ * that tier's guide (refreshSeverityModal).
+ */
+export function severityModalView(incidentId: string, current?: IncidentSeverity | null, selected?: IncidentSeverity | null): unknown {
   return modal(SEVERITY_MODAL_CALLBACK, "Change severity", "Set", incidentId, [
-    {
-      type: "input",
-      block_id: SEV_SELECT_BLOCK,
-      label: { type: "plain_text", text: "Severity" },
-      element: {
-        type: "static_select",
-        action_id: SEV_SELECT_ACTION,
-        // The scheme's tiers, each marked Engineering or Support (#381),
-        // with the team's short definition under each (#383).
-        options: selectableSeverities().map(slackSeverityOption),
-      },
-    },
-    // The full definition of each tier (#383).
-    ...slackDefinitionsContext(),
+    ...(current
+      ? [{ type: "context", elements: [{ type: "mrkdwn", text: `Currently *${SEVERITY_LABEL[current]}*.` }] }]
+      : []),
+    ...slackSeverityPicker({ blockId: SEV_SELECT_BLOCK, actionId: SEV_SELECT_ACTION, guideBlockId: SEV_GUIDE_BLOCK, selected, label: "New severity" }),
   ]);
+}
+
+/** A severity pick in the open Change severity modal (#612): rebuild it with that tier's guide. */
+export async function refreshSeverityModal(
+  env: Env,
+  view: { id?: string; hash?: string; private_metadata?: string } | undefined,
+  picked: string | undefined,
+): Promise<boolean> {
+  const incidentId = view?.private_metadata ?? "";
+  if (!view?.id || !incidentId || !picked || !isIncidentSeverity(picked)) return false;
+  const slack = buildSlack(env);
+  if (!slack.viewsUpdate) return false;
+  const row = await new D1Db(env.DB).get<{ severity: IncidentSeverity }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+  await slack.viewsUpdate(view.id, severityModalView(incidentId, row?.severity ?? null, picked), view.hash);
+  return true;
 }
 
 const FC_REASON_BLOCK = "fc_reason_b";
@@ -278,9 +292,11 @@ export async function handleControlAction(
     case CONTROL_ESCALATE_ACTION:
       await slack.viewsOpen(triggerId, escalateModalView(incidentId));
       return true;
-    case CONTROL_SEVERITY_ACTION:
-      await slack.viewsOpen(triggerId, severityModalView(incidentId));
+    case CONTROL_SEVERITY_ACTION: {
+      const row = await new D1Db(env.DB).get<{ severity: IncidentSeverity }>("SELECT severity FROM incidents WHERE id = ?", [incidentId]);
+      await slack.viewsOpen(triggerId, severityModalView(incidentId, row?.severity ?? null));
       return true;
+    }
     case CONTROL_FORCE_CLOSE_ACTION: {
       // Check what can be checked before the modal: resolved, or above the
       // lowest severity (lower it first, #557). The reason comes from the modal.

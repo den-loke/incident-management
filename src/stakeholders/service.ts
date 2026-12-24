@@ -15,7 +15,7 @@
 import { fullResponseRequired } from "../status/severityScheme";
 import { DRILLS_ONLY_NOTICE, isDrillsOnly } from "../incidents/drillsOnly";
 import { selectableSeverities } from "../status/severityScheme";
-import { severityGuide, slackSeverityRadioOption } from "../status/severityDefinitions";
+import { slackSeverityPicker } from "../status/severityDefinitions";
 import { activeRegions, parseRegions, readRegions, regionsMrkdwn } from "../incidents/regions";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -397,27 +397,8 @@ export function declareModalView(drillsOnly = false, selected: IncidentSeverity 
           },
         },
       },
-      {
-        type: "input",
-        block_id: DECLARE_SEV_BLOCK,
-        // A pick posts a block action, so the guide below can follow it.
-        dispatch_action: true,
-        label: { type: "plain_text", text: "Severity" },
-        element: {
-          type: "radio_buttons",
-          action_id: DECLARE_SEV_ACTION,
-          // initial_option must match an option exactly, description included.
-          initial_option: slackSeverityRadioOption(sev),
-          // The scheme's tiers, each marked Engineering or Support (#381),
-          // with the team's short definition (#383).
-          options: tiers.map(slackSeverityRadioOption),
-        },
-      },
-      {
-        type: "context",
-        block_id: DECLARE_SEV_GUIDE_BLOCK,
-        elements: [{ type: "mrkdwn", text: severityGuide(sev) }],
-      },
+      // The shared severity picker (#612), so this and Change severity can't drift.
+      ...slackSeverityPicker({ blockId: DECLARE_SEV_BLOCK, actionId: DECLARE_SEV_ACTION, guideBlockId: DECLARE_SEV_GUIDE_BLOCK, selected: sev }),
       {
         type: "input",
         block_id: DECLARE_PATH_BLOCK,

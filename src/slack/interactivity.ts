@@ -47,6 +47,8 @@ import {
 } from "../stakeholders/service";
 import {
   CONTROL_ACTION_IDS,
+  SEV_SELECT_ACTION,
+  refreshSeverityModal,
   handleControlAction,
   controlModalErrors,
   submitControlModal,
@@ -148,6 +150,12 @@ export async function handleSlackInteractivity(
     if (action?.action_id === DECLARE_SEV_ACTION) {
       const view = payload.view as { id?: string; hash?: string; private_metadata?: string } | undefined;
       ctx.waitUntil(refreshDeclareModal(env, view, action?.selected_option?.value).catch(() => false));
+      return new Response(null, { status: 200 });
+    }
+    // The same in the Change severity modal (#612).
+    if (action?.action_id === SEV_SELECT_ACTION) {
+      const view = payload.view as { id?: string; hash?: string; private_metadata?: string } | undefined;
+      ctx.waitUntil(refreshSeverityModal(env, view, action?.selected_option?.value).catch(() => false));
       return new Response(null, { status: 200 });
     }
     if (action?.action_id === DECLARE_ACTION && payload.trigger_id) {
