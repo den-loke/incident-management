@@ -27,6 +27,12 @@ function pmItem(v: unknown): { id?: string; description: string } | null {
 }
 const isPmItem = (v: unknown): v is unknown => pmItem(v) !== null;
 
+/** A force closed incident gets no post-mortem (#557, #573): generate, save and publish are refused (#633). */
+async function isForceClosed(db: D1Db, incidentId: string): Promise<boolean> {
+  const row = await db.get<{ force_closed_at: string | null }>("SELECT force_closed_at FROM incidents WHERE id = ?", [incidentId]);
+  return !!row?.force_closed_at;
+}
+
 export const postmortemRoutes: Route[] = [
   // --- Post-incident flow: read-only view of the FIXED checklist for an
   // incident (derived from incident status + post-mortem + action items).
@@ -62,6 +68,7 @@ export const postmortemRoutes: Route[] = [
         [incidentId],
       );
       if (!incident) return json({ error: "incident_not_found" }, 404);
+      if (await isForceClosed(new D1Db(env.DB), incidentId)) return json({ error: "force_closed" }, 409);
       if (incident.status !== "resolved") return json({ error: "not_resolved" }, 409);
       const pm = await generatePostmortemDraft(env, incidentId, { keepItems: true });
       return pm ? json(pm) : json({ error: "incident_not_found" }, 404);
@@ -94,6 +101,7 @@ export const postmortemRoutes: Route[] = [
       // Unknown incident: 404, not an FK failure that surfaces as an HTML 500.
       const known = await new D1Db(env.DB).get("SELECT id FROM incidents WHERE id = ?", [incidentId]);
       if (!known) return json({ error: "not_found" }, 404);
+      if (await isForceClosed(new D1Db(env.DB), incidentId)) return json({ error: "force_closed" }, 409);
       // A published post-mortem is final; saving silently did nothing before.
       const existing = await store.get(incidentId);
       if (existing?.status === "published") return json({ error: "already_published" }, 409);
@@ -125,6 +133,7 @@ export const postmortemRoutes: Route[] = [
       [incidentId],
     );
     if (!row || !row.pm_status) return json({ error: "not_found" }, 404);
+    if (await isForceClosed(db, incidentId)) return json({ error: "force_closed" }, 409);
     if (row.status !== "resolved") return json({ error: "not_resolved" }, 409);
     // Publishing again (a second person, a retry, a double click) changes
     // nothing: no new published time, audit entry or action-item export (#308).
