@@ -367,6 +367,28 @@ its name starts with `[E2E]` or `[DRILL]` (use this prefix for persona runs
 through real Slack). Drills run through the real engine and Slack channel, but
 they're left out of Insights, reports (and the CSV), history and follow-ups.
 
+### Channel names (`CHANNEL_NAME_PATTERN`)
+
+Incident channels are named `inc-<number>` by default (`inc-42`, `inc-42-drill`).
+To change that, set the var `CHANNEL_NAME_PATTERN` in the env's `vars` in
+`wrangler.jsonc` and deploy (#618). Placeholders:
+
+| Placeholder | Becomes |
+|---|---|
+| `{number}` | the incident number (`42` for INC-42) |
+| `{date}` | the UTC date the incident was raised, `yyyy-mm-dd` |
+
+Everything else is fixed text. For example `"eng-incident-{date}-{number}"` gives
+`eng-incident-2026-12-24-42`, and `"incident-{number}"` gives `incident-42`.
+
+- Lowercase letters, digits, `-` and `_` only, at least one placeholder, and short
+  enough to leave room for `-drill` within Slack's 80 characters. A pattern that
+  breaks these is ignored (the default is used, and the Worker logs why).
+- A drill always ends in `-drill`.
+- If a name is taken (a pattern without `{number}`), `-2`, `-3`… is added.
+- Only new channels use it; existing channels keep their names. Everything finds
+  an incident by its stored channel id, never by the name.
+
 ### Drills-only mode (`DRILLS_ONLY`)
 
 For a workspace where nothing real should be handled yet, set the var

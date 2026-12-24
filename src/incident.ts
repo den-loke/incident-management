@@ -1,4 +1,5 @@
 /// <reference types="@cloudflare/workers-types" />
+import { channelName, nextChannelName } from "./incidents/channelName";
 import { configureSeverityScheme } from "./status/severityScheme";
 import type { Env } from "./env";
 import { auditSystem } from "./audit/log";
@@ -83,6 +84,8 @@ interface DeclareCommand {
   id?: string;
   severity?: IncidentSeverity;
   routingPath?: RoutingPath;
+  /** CHANNEL_NAME_PATTERN from the Worker that declared it (#618). */
+  channelNamePattern?: string;
 }
 interface PostUpdateCommand {
   cmd: "postUpdate";
@@ -307,7 +310,7 @@ export class Incident implements DurableObject {
       severity: cmd.severity,
       routingPath: cmd.routingPath,
     });
-    const channelId = await slack.createChannel(channelName(incident.id, isDrillName(cmd.name)));
+    const channelId = await createIncidentChannel(slack, channelName({ CHANNEL_NAME_PATTERN: cmd.channelNamePattern ?? this.env.CHANNEL_NAME_PATTERN }, incident.id, incident.created_at, isDrillName(cmd.name)));
     if (cmd.body) {
       await this.postAndRecord(slack, incident.id, channelId, `:rotating_light: ${cmd.body}`);
     }
@@ -598,13 +601,22 @@ export class Incident implements DurableObject {
   }
 }
 
-/** Slack channel names: lowercase, no dots. */
-function channelName(incidentId: string, drill = false): string {
-  // incidentId is like "INC-42"; lowercase and strip a leading inc[_-] so we
-  // get "inc-42" (not "inc-inc-42"), then sanitise to Slack's charset.
-  const bare = incidentId.replace(/^inc[_-]/i, "");
-  // A drill's channel says so in its name ("inc-42-drill"), so nobody mistakes it for the real thing (#317).
-  return `inc-${bare.replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`.slice(0, 74) + (drill ? "-drill" : "");
+/**
+ * Create the incident channel (#618). A pattern without {number} can repeat a
+ * name, so a taken name gets "-2", "-3"… (up to 20 tries).
+ */
+async function createIncidentChannel(slack: SlackClient, name: string): Promise<string> {
+  let attempt = 1;
+  let candidate = name;
+  for (;;) {
+    try {
+      return await slack.createChannel(candidate);
+    } catch (e) {
+      if (!String(e).includes("name_taken") || attempt >= 20) throw e;
+      attempt += 1;
+      candidate = nextChannelName(name, attempt - 1);
+    }
+  }
 }
 
 function json(body: unknown, status = 200): Response {
