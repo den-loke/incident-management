@@ -331,6 +331,47 @@ export const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "add_timeline_fact",
+    description:
+      "Record a FACT on an incident's timeline: something that happened at a specific time, typically found in " +
+      "monitoring or logs (e.g. \"error rate on checkout-api rose above 5%\" at 03:02). The fact is placed at the " +
+      "time it happened, which may be before the incident was declared. This is NOT a status update: it changes no " +
+      "status, posts nothing in the Slack channel and isn't shown to stakeholders as the latest update. To tell " +
+      "responders something now, use post_update instead. Works on open and resolved incidents.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        occurred_at: {
+          type: "string",
+          description:
+            "When it happened, as ISO 8601 with a time zone offset or Z, e.g. \"2026-12-23T03:02:00+11:00\" or " +
+            "\"2026-12-22T16:02:00Z\". Use the timestamp from the source (graph, log line, alert), not the time you found it. " +
+            "At most 30 days before the incident was declared, and not in the future.",
+        },
+        fact: { type: "string", description: "What happened, in one short sentence (max 500 characters)." },
+      },
+      required: ["incident_id", "occurred_at", "fact"],
+    },
+    handler: async (env, args, caller) => {
+      const id = incidentIdArg(args);
+      if (!id) throw new Error("incident_id is required");
+      const when = typeof args.occurred_at === "string" ? args.occurred_at.trim() : "";
+      // An explicit zone only: a bare local time is ambiguous.
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(when)) {
+        throw new Error("occurred_at must be ISO 8601 with a time zone, e.g. 2026-12-23T03:02:00+11:00");
+      }
+      const { addIncidentFact } = await import("../incidents/facts");
+      const r = await addIncidentFact(env, id, { occurredAt: when, body: args.fact, actor: callerActor(caller) });
+      if (!r.ok) throw new Error(r.message);
+      await recordMcpAudit(env, caller, {
+        action: "incident.fact.add", target_type: "incident", target_id: id, source: "mcp",
+        detail: { fact_id: r.fact.id, occurred_at: r.fact.occurred_at },
+      });
+      return { incident_id: id, fact_id: r.fact.id, occurred_at: r.fact.occurred_at, added: true };
+    },
+  },
+  {
     name: "set_status",
     description:
       "Move an open incident to investigating, identified or monitoring, with an optional note. Setting the status it already has, without a note, changes nothing and posts nothing (the result says unchanged). Resolving is human-only (joint sign-off) and is not available here.",

@@ -267,9 +267,12 @@ export async function buildIncidentContext(
     timeZone: env.ONCALL_TZ || "UTC",
     timeline: detail.updates.map((u) => ({
       at: u.created_at,
-      // The opened entry (#594) is labelled as such, not with a status.
+      // The opened entry (#594) and facts (#600) are labelled as such, not with a status.
       status: u.event ?? u.status,
-      body: u.body,
+      body:
+        u.event === "fact"
+          ? `${u.body} (recorded by ${u.added_by ?? "someone"}${u.added_later ? ", added later" : ""})`
+          : u.body,
     })),
     maintenance: windows.map((w) => ({
       title: w.title,
@@ -316,7 +319,7 @@ export function renderContext(ctx: IncidentContext): string {
     `Total duration: ${fmtDuration(ctx.durations.total_seconds)}`,
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
-    `Timeline (first when the incident was opened and by whom, then the official posted updates):\n${timeline}`,
+    `Timeline, by when things happened (the (opened) entry, the official posted updates, and (fact) entries people recorded):\n${timeline}`,
     ...(ctx.chat ? renderChat(ctx, t) : []),
     `Post-mortem and follow-up action items (the saved write-up; the only source for action items, their owners and due dates):\n${renderPostmortem(ctx.postmortem, t)}`,
   ];
@@ -372,7 +375,7 @@ function renderChat(ctx: IncidentContext, t: (iso: string) => string): string[] 
   const fmt = (l: { at: string; user: string; text: string; inThread?: boolean }) =>
     `  [${t(l.at)}] <@${l.user}>${l.inThread ? " (in a thread)" : ""}: ${l.text}`;
   // Split at the latest posted update; the opened entry (#594) isn't one.
-  const posted = ctx.timeline.filter((u) => u.status !== "opened");
+  const posted = ctx.timeline.filter((u) => u.status !== "opened" && u.status !== "fact");
   const latest = posted.length ? posted[posted.length - 1].at : undefined;
   const since = latest ? lines.filter((l) => l.at > latest) : lines;
   const before = latest ? lines.filter((l) => l.at <= latest) : [];
@@ -420,7 +423,10 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "current status is unknown or not in the context. " +
     "The timeline starts with an (opened) entry: when the incident was " +
     "declared, by whom and at what severity; it is not an update, so never " +
-    "call it the latest update. " +
+    "call it the latest update. (fact) entries are things people recorded " +
+    "as having happened at that time, possibly before the incident was " +
+    "opened; use them for when things happened, but they are not status " +
+    "updates and never the latest update. " +
     "The timeline holds the official posted updates (including the " +
     "automatic summaries). The channel chat, when present, is what people " +
     "have said in the channel: attribute it (\"<@U123> said the restart " +

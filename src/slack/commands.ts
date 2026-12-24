@@ -87,6 +87,7 @@ const NOT_INCIDENT_CHANNEL =
 const USAGE = [  "*/incident* — incident commands:",
   "• `/incident declare [title]` — open the declare form, or declare immediately when you pass a title",
   "• `/incident update <text>` — post an update to this incident channel",
+  "• `/incident fact <when> <what happened>` — record a fact on the timeline at the time it happened, e.g. `/incident fact 03:00 servers started crashing` (no status change, nothing posted)",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
   "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
   "• `/incident resolve [note]` — request resolution (a different person confirms)",
@@ -113,6 +114,7 @@ const DRILL_USAGE = [
   "• `/drill <title>` (or `/drill start <title>`) — start a drill",
   "• `/drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
   "• `/drill update <text>` — post an update to this drill",
+  "• `/drill fact <when> <what happened>` — record a fact on this drill's timeline at the time it happened",
   "• `/drill status <investigating|identified|monitoring> [note]` — advance this drill's status",
   "• `/drill resolve [note]` — request resolution (a different person confirms)",
   "• `/drill escalate <@user> [<@user>…] [message]` — pull people into this drill",
@@ -122,7 +124,7 @@ const DRILL_USAGE = [
 ].join("\n");
 
 /** `/drill` subcommands that act on the drill whose channel they're typed in. */
-const DRILL_CHANNEL_SUBS = new Set(["update", "status", "resolve", "escalate", "route", "force-close"]);
+const DRILL_CHANNEL_SUBS = new Set(["update", "status", "fact", "resolve", "escalate", "route", "force-close"]);
 
 /** The subcommand words for force close (#557). */
 const FORCE_CLOSE_SUBS = new Set(["force-close", "forceclose", "force_close"]);
@@ -262,6 +264,8 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
       return handleUpdate(payload, visibleText(arg), env, ctx);
     case "status":
       return handleStatus(payload, arg, env, ctx);
+    case "fact":
+      return handleFact(payload, arg, env);
     case "resolve":
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
@@ -320,6 +324,8 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
         return handleUpdate(payload, visibleText(arg), env, ctx);
       case "status":
         return handleStatus(payload, arg, env, ctx);
+      case "fact":
+        return handleFact(payload, arg, env);
       case "resolve":
         return handleResolve(payload, arg, env, ctx);
       case "escalate":
@@ -459,6 +465,33 @@ async function tellNotSaved(env: Env, payload: SlashPayload, text: string): Prom
 }
 
 /** `/incident update <text>` — post an update to THIS channel's incident. */
+const FACT_USAGE =
+  "Usage: `/incident fact <when> <what happened>`. <when> is a time in " +
+  "{TZ}: `03:00`, `3am`, `2026-12-23 03:00`, or `now`. For example: " +
+  "`/incident fact 03:00 checkout-api errors started climbing`.";
+
+/**
+ * `/incident fact <when> <text>` (#600): record something that happened at a
+ * given time on this incident's timeline. Not an update: no status change,
+ * nothing posted in the channel, only an ephemeral confirmation.
+ */
+async function handleFact(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
+  const { splitWhenAndFact, addIncidentFact } = await import("../incidents/facts");
+  const tz = env.ONCALL_TZ || "UTC";
+  const usage = FACT_USAGE.replace("{TZ}", tz);
+  const incidentId = await incidentForChannel(env, payload.channel_id);
+  if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  const text = visibleText(unescapeSlackText(arg));
+  if (!text) return ephemeral(usage);
+  const parsed = splitWhenAndFact(text, new Date(), tz);
+  if (!parsed || !parsed.body) return ephemeral(`I couldn't read a time and a fact there.\n${usage}`);
+  const r = await addIncidentFact(env, incidentId, { occurredAt: parsed.occurredAt, body: parsed.body, actor: `slack:${payload.user_id}` });
+  if (!r.ok) return ephemeral(r.message);
+  await auditSlack(env, payload.user_id, "incident.fact.add", { type: "incident", id: incidentId }, { fact_id: r.fact.id, occurred_at: r.fact.occurred_at, via: "slash" });
+  const { readableTime } = await import("../incidents/answerer");
+  return ephemeral(`Fact added to ${incidentId}'s timeline at ${readableTime(r.fact.occurred_at, tz)}: “${r.fact.body}”. It isn't posted in the channel and doesn't change the status.`);
+}
+
 async function handleUpdate(
   payload: SlashPayload,
   text: string,

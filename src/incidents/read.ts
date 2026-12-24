@@ -14,6 +14,7 @@ import type { PostmortemWithItems } from "../postmortem/types";
 import { deriveDurationsSeconds } from "./durations";
 import { slackChannelUrl } from "../ui/statusPage";
 import { declaredEntry } from "../postmortem/service";
+import { addedLater, factAuthor, listIncidentFacts } from "./facts";
 
 /**
  * A timeline entry. `event: "opened"` marks the entry for the incident being
@@ -21,7 +22,36 @@ import { declaredEntry } from "../postmortem/service";
  * when the timeline is read, so every incident has it, old ones included,
  * with no stored row. Same wording as the post-mortem draft's input.
  */
-export type TimelineUpdate = IncidentUpdate & { event?: "opened" };
+export type TimelineUpdate = IncidentUpdate & {
+  event?: "opened" | "fact";
+  /** Facts (#600): who added it, when, and whether that was well after it happened. */
+  added_by?: string;
+  added_at?: string;
+  added_later?: boolean;
+};
+
+/**
+ * The whole timeline for an incident, by when each entry happened: the opened
+ * entry, the posted updates, and the facts (#600), which may predate the
+ * opened entry. At the same instant the opened entry comes first.
+ */
+async function buildTimeline(db: D1Db, incident: Incident, updates: IncidentUpdate[]): Promise<TimelineUpdate[]> {
+  const facts: TimelineUpdate[] = (await listIncidentFacts(db, incident.id)).map((f) => ({
+    id: f.id,
+    incident_id: f.incident_id,
+    body: f.body,
+    status: incident.status,
+    created_at: f.occurred_at,
+    event: "fact",
+    added_by: factAuthor(f.added_by),
+    added_at: f.added_at,
+    added_later: addedLater(f),
+  }));
+  const rank = (u: TimelineUpdate) => (u.event === "opened" ? 0 : 1);
+  return [await openedEntry(db, incident), ...updates, ...facts].sort(
+    (a, b) => a.created_at.localeCompare(b.created_at) || rank(a) - rank(b),
+  );
+}
 
 /** "Incident declared by <@U1> as P1 (Full response)." at the incident's created_at. */
 async function openedEntry(db: D1Db, incident: Incident): Promise<TimelineUpdate> {
@@ -84,7 +114,7 @@ export async function getIncidentDetail(
     regions_label: regionsLabel(readRegions((incident as { regions?: string }).regions)),
     // Stored as a JSON string; hand out the list, like regions (#319).
     components: readComponentIds((incident as { components?: string | null }).components),
-    updates: [await openedEntry(db, incident), ...updates],
+    updates: await buildTimeline(db, incident, updates),
     channel: chan?.channel ?? null,
     channel_url: chan?.channel ? slackChannelUrl(env, chan.channel) : null,
     durations: deriveDurationsSeconds(incident),
@@ -122,7 +152,7 @@ export async function getIncidentTimeline(
     "SELECT * FROM incident_updates WHERE incident_id = ? ORDER BY created_at",
     [incidentId],
   );
-  return [await openedEntry(db, incident), ...updates];
+  return buildTimeline(db, incident, updates);
 }
 
 export interface DraftReportData {

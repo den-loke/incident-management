@@ -278,6 +278,7 @@
           <ul class="checks">
             <li><strong>Incidents:</strong> active, resolved and drills, filtered by severity, route or just yours.</li>
             <li><strong>Incident page:</strong> properties, a timeline you can switch between updates and everything, actions, the post-mortem, a post-incident checklist and linked Jira issues.</li>
+            <li><strong>Timeline facts:</strong> record when something happened, even before the incident was declared (<code>/incident fact 03:00 servers started crashing</code>, <em>Add a fact</em> on the incident page, or the <code>add_timeline_fact</code> MCP tool while you dig through monitoring with Claude). Facts sit on the timeline at their own time, feed answers and the post-mortem draft, and change no status.</li>
             <li><strong>Command palette</strong> (⌘K or Ctrl+K): jump to any page or incident, declare, post an update, change severity, resolve, or ask a question about the data.</li>
             <li><strong>Insights:</strong> counts by severity and route, opened and resolved by month, mean time to resolve, and the follow-up backlog.</li>
           </ul>
@@ -384,7 +385,7 @@
           <details>
             <summary>Tools</summary>
             <table>
-              <tr><th>Act</th><td><code>raise_incident</code>, <code>post_update</code>, <code>set_status</code>, <code>set_severity</code>, <code>set_regions</code>, <code>set_components</code></td></tr>
+              <tr><th>Act</th><td><code>raise_incident</code>, <code>post_update</code>, <code>add_timeline_fact</code>, <code>set_status</code>, <code>set_severity</code>, <code>set_regions</code>, <code>set_components</code></td></tr>
               <tr><th>Read</th><td><code>list_incidents</code>, <code>get_incident</code>, <code>get_incident_timeline</code>, <code>get_report</code>, <code>get_insights</code>, <code>list_follow_ups</code>, <code>get_draft_report_data</code></td></tr>
             </table>
           </details>

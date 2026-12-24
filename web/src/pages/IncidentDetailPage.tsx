@@ -15,7 +15,7 @@ import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
 import { activeRegions } from "@/types";
 import { ComponentPicker, componentsLabel, pickableIds, type PickableComponent } from "@/components/ComponentPicker";
-import type { IncidentMaintenance, RegionId } from "@/types";
+import type { IncidentFact, IncidentMaintenance, RegionId } from "@/types";
 import { uname } from "@/lib/utils";
 import { actorLabel } from "@/components/AuditSection";
 import { SlackText } from "@/components/SlackText";
@@ -444,10 +444,78 @@ function MaintenanceHint({ windows }: { windows?: IncidentMaintenance[] }) {
 
 type TimelineItem =
   | { kind: "update"; at: string; update: IncidentUpdate }
-  | { kind: "message"; at: string; message: IncidentMessage };
+  | { kind: "message"; at: string; message: IncidentMessage }
+  | { kind: "fact"; at: string; fact: IncidentFact }
+  | { kind: "declared"; at: string };
+
+/** A backdated fact says it was added later (more than 5 minutes after it happened). */
+function factAddedLater(f: IncidentFact): boolean {
+  return Date.parse(f.added_at) - Date.parse(f.occurred_at) > 5 * 60 * 1000;
+}
+
+/** A datetime-local value for now, in the browser's zone. */
+function localNow(): string {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
+/**
+ * Record a fact at the time it happened (#600): not an update, so it changes
+ * no status and posts nothing in Slack. The time is the browser's local time.
+ */
+function AddFactForm({ incidentId, onDone }: { incidentId: string; onDone?: () => void }) {
+  const [openForm, setOpenForm] = useState(false);
+  const [when, setWhen] = useState(localNow);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!openForm) {
+    return (
+      <Button variant="ghost" size="sm" onClick={() => { setWhen(localNow()); setOpenForm(true); }}>
+        Add a fact
+      </Button>
+    );
+  }
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.addFact(incidentId, new Date(when).toISOString(), text);
+      setText("");
+      setOpenForm(false);
+      onDone?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't add the fact.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="space-y-2 rounded-md bg-muted/50 p-3"
+      onSubmit={(e) => { e.preventDefault(); void submit(); }}
+      data-testid="add-fact-form"
+    >
+      <p className="text-xs text-muted-foreground">
+        Something that happened at a specific time, e.g. when errors started. It goes on the timeline at that time; it
+        doesn't change the status or post in Slack.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className="w-auto" aria-label="When it happened" required />
+        <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Checkout errors started climbing" className="min-w-0 flex-1" aria-label="What happened" required />
+      </div>
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={busy || !text.trim() || !when}>Add fact</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setOpenForm(false)}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
 
 /** One timeline, newest first: updates by default, plus the channel conversation on request (#220). */
-function IncidentTimeline({ incident, names }: { incident: Incident; names?: Record<string, string> }) {
+function IncidentTimeline({ incident, names, onChange }: { incident: Incident; names?: Record<string, string>; onChange?: () => void }) {
   const [view, setView] = useState<TimelineView>(readView);
   const choose = (v: TimelineView) => {
     setView(v);
@@ -459,13 +527,17 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
   };
   const updates = incident.updates;
   const items: TimelineItem[] = updates.map((u) => ({ kind: "update", at: u.created_at, update: u }));
+  // Facts sit at the time they happened, which may be before the declare (#600).
+  for (const f of incident.facts ?? []) items.push({ kind: "fact", at: f.occurred_at, fact: f });
+  items.push({ kind: "declared", at: incident.created_at });
   let chatCount = 0;
   for (const m of incident.messages ?? []) {
     if (isUpdateEcho(m, updates)) continue;
     chatCount++;
     if (view === "everything") items.push({ kind: "message", at: m.created_at, message: m });
   }
-  items.sort((a, b) => b.at.localeCompare(a.at));
+  // Newest first; at the same instant the declare sits below (it came first).
+  items.sort((a, b) => b.at.localeCompare(a.at) || (a.kind === "declared" ? 1 : b.kind === "declared" ? -1 : 0));
 
   return (
     <Card>
@@ -490,8 +562,43 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
         ) : null}
       </CardHeader>
       <CardContent>
+        <div className="-mt-1 mb-3">
+          <AddFactForm incidentId={incident.id} onDone={onChange} />
+        </div>
         <ol className="space-y-4">
             {items.map((item, i) => {
+              if (item.kind === "declared") {
+                return (
+                  <li key="declared" className="space-y-1" data-testid="timeline-declared">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline">Declared</Badge>
+                      <time className="text-xs text-muted-foreground">{fmt(incident.created_at)}</time>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
+                      {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
+                      {incident.declared_severity ? ` as ${sevCode(incident.declared_severity)}` : ""}.
+                      {updates.length === 0 ? " No updates posted yet." : ""}
+                    </p>
+                  </li>
+                );
+              }
+              if (item.kind === "fact") {
+                const f = item.fact;
+                return (
+                  <li key={`f-${f.id}`} className="space-y-1" data-testid="timeline-fact">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline">Fact</Badge>
+                      <time className="text-xs text-muted-foreground">{fmt(f.occurred_at)}</time>
+                    </div>
+                    <p className="text-sm"><SlackText text={f.body} names={names} /></p>
+                    <p className="text-xs text-muted-foreground">
+                      Added by {actorLabel(f.added_by, names)}
+                      {factAddedLater(f) ? `, later at ${fmt(f.added_at)}` : ""}
+                    </p>
+                  </li>
+                );
+              }
               if (item.kind === "message") {
                 const m = item.message;
                 return (
@@ -523,18 +630,6 @@ function IncidentTimeline({ incident, names }: { incident: Incident; names?: Rec
                 </li>
               );
             })}
-            <li className="space-y-1" data-testid="timeline-declared">
-              <div className="flex items-center gap-2">
-                <Badge variant="outline">Declared</Badge>
-                <time className="text-xs text-muted-foreground">{fmt(incident.created_at)}</time>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                {incident.declared_by ? `Declared by ${actorLabel(incident.declared_by, names)}` : "Incident declared"}
-                {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
-                {incident.declared_severity ? ` as ${sevCode(incident.declared_severity)}` : ""}.
-                {items.length === 0 ? " No updates posted yet." : ""}
-              </p>
-            </li>
         </ol>
       </CardContent>
     </Card>
@@ -640,7 +735,7 @@ export function IncidentDetailPage({
           {/* Two-column: timeline (main) + properties rail (side). */}
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-4">
-              <IncidentTimeline incident={incident} names={data.user_names} />
+              <IncidentTimeline incident={incident} names={data.user_names} onChange={onChange} />
               {incident.force_closed_at ? (
                 // Force closed (#557): no post-mortem, and out of metrics.
                 <Card>

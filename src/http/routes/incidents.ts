@@ -172,6 +172,27 @@ export const incidentRoutes: Route[] = [
     return json({ ok: true, drill: out.drill });
   }),
 
+  // POST /api/incidents/:id/facts {occurred_at, fact} — record a fact on the
+  // timeline at the time it happened (#600). occurred_at is ISO 8601 with a
+  // zone (the page sends the browser's local time as UTC).
+  authed("POST", /^\/api\/incidents\/([^/]+)\/facts$/, async ({ request, env, session, params }) => {
+    const b = await Body.from(request);
+    const occurredAt = b.string("occurred_at", "invalid_time", { trim: true, max: 40 }) ?? "";
+    const fact = b.string("fact", "invalid_fact", { max: 2000 }) ?? "";
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(occurredAt)) {
+      return json({ error: "invalid_time", message: "occurred_at must be ISO 8601 with a time zone." }, 400);
+    }
+    const id = pathParam(params[1]);
+    const { addIncidentFact } = await import("../../incidents/facts");
+    const r = await addIncidentFact(env, id, { occurredAt, body: fact, actor: `web:${session.user_id}` });
+    if (!r.ok) return json({ error: r.error, message: r.message }, r.error === "not_found" ? 404 : 400);
+    await recordAudit(env, {
+      actor: `web:${session.user_id}`, action: "incident.fact.add", target_type: "incident", target_id: id, source: "web",
+      detail: { fact_id: r.fact.id, occurred_at: r.fact.occurred_at },
+    });
+    return json({ ok: true, fact: r.fact });
+  }),
+
   // POST /api/incidents/:id/roles {role} — the signed-in person claims (or takes over) a role,
   // same as the Slack claim buttons.
   authed("POST", /^\/api\/incidents\/([^/]+)\/roles$/, async ({ request, env, session, params }) => {
