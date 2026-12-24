@@ -6,8 +6,16 @@
 // beyond, so an incident resolved straight from 'investigating' gets
 // identified_at == resolved_at. That is not an acknowledgement: counting it
 // made MTTA repeat MTTR. For those rows (and older rows with no identified_at)
-// use the first update after the opening one, which is when someone first
+// use the first posted update after the declare, which is when someone first
 // responded. No stored data is rewritten.
+//
+// "After the declare" (#604): the first update stamped later than created_at.
+// It used to be "the second update", which assumed an opening update at the
+// declare instant; declaring without a description stores none, so the first
+// real response was skipped and MTTA came out too long (or empty). Only an
+// update stamped at the declare instant is skipped now. Lines the app records
+// for events (kind = 'event': a lead taken, an escalation, a page, a severity
+// change…, #602) and timeline facts (a separate table, #600) never count.
 
 import type { Db } from "../status/sink";
 
@@ -37,11 +45,9 @@ export async function acknowledgeSeconds(db: Db, row: AckRow): Promise<number | 
     const s = secondsBetween(row.created_at, row.identified_at);
     return s >= 0 ? s : null;
   }
-  // updates[0] is the opening update (same instant as created); the next one
-  // is the first human/engine acknowledgement.
   const next = await db.get<{ created_at: string }>(
-    "SELECT created_at FROM incident_updates WHERE incident_id = ? ORDER BY created_at LIMIT 1 OFFSET 1",
-    [row.id],
+    "SELECT created_at FROM incident_updates WHERE incident_id = ? AND kind = 'update' AND created_at > ? ORDER BY created_at LIMIT 1",
+    [row.id, row.created_at],
   );
   if (!next) return null;
   const s = secondsBetween(row.created_at, next.created_at);
