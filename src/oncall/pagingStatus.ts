@@ -46,6 +46,10 @@ export interface EscalationState {
   answered_at: string | null;
   /** The channel was told nobody had answered (the nudge). */
   no_answer_noted: boolean;
+  /** How they were reached when texts and calls were asked for (#641); absent = Slack only. */
+  deliveries?: { channel: DeliveryChannel; ok: boolean }[];
+  /** Texts and calls were asked for but none went: no number on file, or not set up. */
+  phone_skipped?: "no_phone" | "not_set_up";
 }
 
 export interface IncidentPaging {
@@ -153,13 +157,14 @@ export function escalationStates(rows: AuditRow[]): EscalationState[] {
   const list: EscalationState[] = [];
   const latest = new Map<string, EscalationState>();
   for (const r of rows) {
-    let d: { target?: string; delivered?: boolean; present?: boolean } = {};
+    let d: { target?: string; delivered?: boolean; present?: boolean; dm?: boolean; phone?: { sms: boolean; voice: boolean } | "no_phone" | "not_set_up" } = {};
     try {
       d = r.detail ? JSON.parse(r.detail) : {};
     } catch {
       /* ignore */
     }
     if (r.action === "incident.escalate" && d.target) {
+      const ph = d.phone;
       const e: EscalationState = {
         target: d.target,
         from: r.actor.replace(/^(slack|web|claude):/, ""),
@@ -167,6 +172,10 @@ export function escalationStates(rows: AuditRow[]): EscalationState[] {
         status: d.delivered === false ? "failed" : d.present ? "here" : "waiting",
         answered_at: d.present ? r.at : null,
         no_answer_noted: false,
+        ...(ph && typeof ph === "object"
+          ? { deliveries: [{ channel: "slack" as const, ok: d.dm !== false }, { channel: "sms" as const, ok: !!ph.sms }, { channel: "voice" as const, ok: !!ph.voice }] }
+          : {}),
+        ...(ph === "no_phone" || ph === "not_set_up" ? { phone_skipped: ph } : {}),
       };
       list.push(e);
       latest.set(d.target, e);
@@ -255,7 +264,14 @@ export function pageLine(p: PageState, opts: { outcome?: boolean; label?: boolea
 }
 
 export function escalationLine(e: EscalationState): string {
-  const base = `*Escalated* to <@${e.target}> by <@${e.from}> ${at(e.at)}`;
+  const means = e.deliveries
+    ? ` (${e.deliveries.map((d) => (d.ok ? CHANNEL_WORD[d.channel] : `*${CHANNEL_WORD[d.channel]} failed*`)).join(", ")})`
+    : e.phone_skipped === "no_phone"
+      ? " (Slack only: no phone number on file)"
+      : e.phone_skipped === "not_set_up"
+        ? " (Slack only: texts and calls aren't set up)"
+        : "";
+  const base = `*Escalated* to <@${e.target}>${means} by <@${e.from}> ${at(e.at)}`;
   switch (e.status) {
     case "failed":
       return `${base} · :x: *the direct message couldn't be delivered*`;

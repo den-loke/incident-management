@@ -102,6 +102,9 @@ export interface DashboardState {
   archived?: boolean;
 }
 
+/** The card's Page on-call button (#641), handled in the background by the interactivity handler. */
+export const PAGE_ONCALL_ACTION = "inc_ctl_page_oncall";
+
 /** The closed card's Archive button (#624), with a confirm: it archives the channel for everyone. */
 export const ARCHIVE_ACTION = "inc_archive";
 
@@ -260,6 +263,23 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
         btn("Change status", CONTROL_STATUS_ACTION),
         // Out of the overflow menu so they're one tap away (#582).
         btn("Escalate", CONTROL_ESCALATE_ACTION),
+        // Page the on-call ladder (#641): Slack, then text and call. Asks first.
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Page on-call" },
+          action_id: PAGE_ONCALL_ACTION,
+          confirm: {
+            title: { type: "plain_text", text: s.isDrill ? "Page the drill on-call?" : "Page Engineering on-call?" },
+            text: {
+              type: "mrkdwn",
+              text: s.isDrill
+                ? "The drill on-call gets a Slack page marked as a drill, then a text and a call if they have a number. It moves on if nobody acknowledges."
+                : "Whoever is on call gets a Slack page, then a text and a call. It moves on to the next person if nobody acknowledges.",
+            },
+            confirm: { type: "plain_text", text: "Page" },
+            deny: { type: "plain_text", text: "Cancel" },
+          },
+        },
         btn("Change severity", CONTROL_SEVERITY_ACTION),
         // A routine, cancellable two-person step: primary, not the red danger style (#219).
         btn("Request resolve", CONTROL_RESOLVE_ACTION, "primary"),

@@ -4,7 +4,7 @@
 // same way as Events API requests. We handle `block_actions` for role claims.
 // See ROADMAP.md and docs/ARCHITECTURE.md §4.
 
-import { ARCHIVE_ACTION } from "../incidents/dashboard";
+import { ARCHIVE_ACTION, PAGE_ONCALL_ACTION } from "../incidents/dashboard";
 import { slackClientFor } from "../clients/deps";
 import { SUGGEST_UPDATE_EDIT_ACTION, SUGGEST_UPDATE_POST_ACTION, postSuggestedUpdate, suggestionForEdit } from "../incidents/updateSuggestion";
 import { FORCE_CLOSE_CONFIRM_ACTION, forceCloseIncident } from "../incidents/forceClose";
@@ -52,6 +52,8 @@ import {
   CONTROL_ACTION_IDS,
   SEV_SELECT_ACTION,
   refreshSeverityModal,
+  ESCALATE_USER_ACTION,
+  refreshEscalateModal,
   handleControlAction,
   controlModalErrors,
   submitControlModal,
@@ -67,7 +69,7 @@ interface BlockActionsPayload {
   channel?: { id?: string };
   trigger_id?: string;
   response_url?: string;
-  actions?: { action_id?: string; value?: string; selected_option?: { value?: string } }[];
+  actions?: { action_id?: string; value?: string; selected_option?: { value?: string }; selected_user?: string }[];
   // The message the clicked button sits on (block_actions from a message).
   container?: { message_ts?: string };
   message?: { ts?: string };
@@ -155,6 +157,23 @@ export async function handleSlackInteractivity(
       ctx.waitUntil(refreshDeclareModal(env, view, action?.selected_option?.value).catch(() => false));
       return new Response(null, { status: 200 });
     }
+    // Page on-call from the card (#641): Slack already asked to confirm. Paging
+    // can outlast Slack's 3 seconds, so it runs after the 200.
+    if (action?.action_id === PAGE_ONCALL_ACTION && payload.channel?.id && payload.user?.id) {
+      const channel = payload.channel.id;
+      const userId = payload.user.id;
+      ctx.waitUntil(
+        (async () => {
+          const row = await new D1Db(env.DB).get<{ incident_id: string }>("SELECT incident_id FROM incident_channels WHERE channel = ?", [channel]);
+          if (!row) return;
+          const { pageOnCallForIncident, onCallPageText } = await import("../incidents/onCallPage");
+          const out = await pageOnCallForIncident(env, row.incident_id, userId);
+          const { buildRouterSlack } = await import("./eventRouter");
+          await buildRouterSlack(env).postEphemeral(channel, userId, onCallPageText(out)).catch(() => {});
+        })().catch(() => {}),
+      );
+      return new Response(null, { status: 200 });
+    }
     // Archive from the closed card (#624): Slack already asked to confirm.
     if (action?.action_id === ARCHIVE_ACTION && payload.channel?.id && payload.user?.id) {
       const channel = payload.channel.id;
@@ -211,6 +230,12 @@ export async function handleSlackInteractivity(
       return new Response(null, { status: 200 });
     }
     // The same in the Change severity modal (#612).
+    // Escalate form: a person picked, say whether they have a phone on file (#641).
+    if (action?.action_id === ESCALATE_USER_ACTION && payload.view) {
+      const view = payload.view;
+      ctx.waitUntil(refreshEscalateModal(env, view, action?.selected_user).catch(() => false));
+      return new Response(null, { status: 200 });
+    }
     if (action?.action_id === SEV_SELECT_ACTION) {
       const view = payload.view as { id?: string; hash?: string; private_metadata?: string } | undefined;
       ctx.waitUntil(refreshSeverityModal(env, view, action?.selected_option?.value).catch(() => false));

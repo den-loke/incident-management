@@ -30,6 +30,39 @@ export interface EscalateArgs {
   /** Pre-formatted reason suffix, e.g. `: “need eyes”` or `.` */
   reason: string;
   via: string;
+  /** Also text and call them (#641), the Escalate form's tick box. Off = Slack only. */
+  phone?: boolean;
+}
+
+/**
+ * The phone number on file for someone (#641): for a drill, the Drill teams'
+ * number; for a real incident, the on-call roster's. Null when there is none.
+ */
+export async function phoneOnFile(env: Env, userId: string, drill: boolean): Promise<string | null> {
+  const db = new D1Db(env.DB);
+  const row = drill
+    ? await db.get<{ phone: string | null }>("SELECT phone FROM drill_team_members WHERE slack_user_id = ? AND phone IS NOT NULL AND phone != '' LIMIT 1", [userId])
+    : await db.get<{ phone: string | null }>("SELECT phone FROM oncall_responders WHERE id = ? AND phone IS NOT NULL AND phone != '' LIMIT 1", [userId]);
+  return row?.phone ?? null;
+}
+
+/** What happened with the text and call: delivered per means, or why none went. */
+type PhoneOutcome = { sms: boolean; voice: boolean } | "no_phone" | "not_set_up";
+
+const PHONE_WORD = { sms: "text", voice: "call" } as const;
+
+/** " (Slack, text, *call failed*)" for the channel and timeline. */
+function meansText(dm: boolean, p: PhoneOutcome | undefined): string {
+  if (!p || typeof p === "string") return "";
+  const parts = [dm ? "Slack" : "*Slack failed*"];
+  for (const k of ["sms", "voice"] as const) parts.push(p[k] ? PHONE_WORD[k] : `*${PHONE_WORD[k]} failed*`);
+  return ` (${parts.join(", ")})`;
+}
+
+function phoneNote(target: string, p: PhoneOutcome | undefined): string {
+  if (p === "no_phone") return `\n<@${target}> has no phone number on file, so only the Slack message went.`;
+  if (p === "not_set_up") return "\nTexts and calls aren't set up here, so only the Slack message went.";
+  return "";
 }
 
 /**
@@ -85,38 +118,59 @@ export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateAr
   // The message is free text: a typed @channel, @here or user group must not ping
   // everyone when one person is asked for help (#539). `<@U…>` mentions stay.
   const reason = neutralizeBroadcasts(a.reason);
-  const delivered = await slack
+  const drill = await isDrillIncident(env, a.incidentId);
+  const dm = await slack
     .postMessage(
       a.target,
-      (await isDrillIncident(env, a.incidentId))
+      drill
         ? `:test_tube: *Drill, not a real incident.* <@${a.from}> is pulling you into <#${a.channelId}>${reason}`
         : `:rotating_light: <@${a.from}> is pulling you into <#${a.channelId}>${reason}`,
     )
     .then(() => true)
     .catch(() => false);
+  // The tick box (#641): text and call them too, the drill marked as a drill.
+  let phone: PhoneOutcome | undefined;
+  if (a.phone) {
+    const number = await phoneOnFile(env, a.target, drill).catch(() => null);
+    if (!number) phone = "no_phone";
+    else {
+      const inc = await new D1Db(env.DB).get<{ name: string }>("SELECT name FROM incidents WHERE id = ?", [a.incidentId]);
+      const { textAndCallPerson } = await import("../oncall/notifier");
+      const r = await textAndCallPerson(env, number, { incidentId: a.incidentId, name: inc?.name ?? a.incidentId, drill });
+      phone = r ? { sms: r.some((x) => x.channel === "sms" && x.ok), voice: r.some((x) => x.channel === "voice" && x.ok) } : "not_set_up";
+    }
+  }
+  // Reached by any means counts as delivered: a text that landed isn't a failed escalation.
+  const delivered = dm || (typeof phone === "object" && (phone.sms || phone.voice));
+  const means = meansText(dm, phone);
   // Already in the channel (they joined or spoke moments ago, or were watching):
   // that is an acknowledgement, so no "No sign of" note later (#459). A failed
   // lookup counts as not present: the join/post acknowledgement still applies.
   const present = delivered && slack.isMember ? await slack.isMember(a.channelId, a.target).catch(() => false) : false;
   const text = delivered
-    ? `<@${a.from}> escalated to <@${a.target}> for more hands${reason}` +
-      (present ? `\n:white_check_mark: <@${a.target}> is already here.` : "")
-    : `:warning: <@${a.from}> tried to escalate to <@${a.target}> but the direct message could not be delivered. Mention them here or try someone else.`;
+    ? `<@${a.from}> escalated to <@${a.target}>${means} for more hands${reason}` +
+      (present ? `\n:white_check_mark: <@${a.target}> is already here.` : "") +
+      phoneNote(a.target, phone)
+    : `:warning: <@${a.from}> tried to escalate to <@${a.target}>${means} but the direct message could not be delivered. Mention them here or try someone else.` +
+      phoneNote(a.target, phone);
   await slack.postMessage(a.channelId, text).catch(() => {});
   // On the timeline too (#602), from every path (button, slash, @mention).
   const { recordTimelineEvent } = await import("./store");
   await recordTimelineEvent(
     env,
     a.incidentId,
-    delivered
-      ? `<@${a.from}> escalated to <@${a.target}>${present ? " (already in the channel)" : ""}.`
-      : `<@${a.from}> tried to escalate to <@${a.target}>, but the direct message couldn't be delivered.`,
+    (delivered
+      ? `<@${a.from}> escalated to <@${a.target}>${means}${present ? ", already in the channel" : ""}.`
+      : `<@${a.from}> tried to escalate to <@${a.target}>${means}, but the direct message couldn't be delivered.`) +
+      (phone === "no_phone" ? " No phone number on file, so Slack only." : phone === "not_set_up" ? " Texts and calls aren't set up, so Slack only." : ""),
   );
   await auditSlack(env, a.from, "incident.escalate", { type: "incident", id: a.incidentId }, {
     target: a.target,
     via: a.via,
     delivered,
     ...(present ? { present: true } : {}),
+    // How they were reached (#641), for the paging state.
+    ...(phone ? { dm, phone } : {}),
   });
   // The pinned card lists escalations still waiting for an answer (#637).
   const { refreshDashboard } = await import("./dashboard");

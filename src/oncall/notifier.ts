@@ -255,6 +255,39 @@ export async function pageViaTwilio(
 }
 
 /**
+ * Text and call one named person for an escalation (#641). Null when texts and
+ * calls aren't set up here (no Twilio), else one result per attempt. There is
+ * nothing to acknowledge by phone: the message says to join in Slack.
+ */
+export async function textAndCallPerson(
+  env: Env,
+  phone: string,
+  m: { incidentId: string; name: string; drill: boolean },
+): Promise<PageResult[] | null> {
+  const twilio = buildTwilio(env);
+  const from = env.ONCALL_TWILIO_FROM;
+  if (!twilio || !from) return null;
+  const title = m.name.replace(/\s+/g, " ").slice(0, 120);
+  const lead = m.drill ? "DRILL, not a real incident: " : "";
+  const sms = `${lead}You're needed in ${m.incidentId} (${title}). Join its channel in Slack. No reply needed.`;
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const say = `${m.drill ? "This is a drill, not a real incident. " : ""}You are needed in incident ${m.incidentId.replace(/-/g, " ")}. ${title}. Please join the incident channel in Slack.`;
+  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response><Say>${esc(say)}</Say><Pause length="1"/><Say>${esc(say)}</Say></Response>`;
+  const out: PageResult[] = [];
+  try {
+    out.push({ channel: "sms", ok: true, provider_sid: await twilio.sendSms({ to: phone, from, body: sms }) });
+  } catch {
+    out.push({ channel: "sms", ok: false });
+  }
+  try {
+    out.push({ channel: "voice", ok: true, provider_sid: await twilio.placeCall({ to: phone, from, twiml }) });
+  } catch {
+    out.push({ channel: "voice", ok: false });
+  }
+  return out;
+}
+
+/**
  * Page every notifier for a level and return one PageResult per channel that
  * fired (Slack always first, then Twilio SMS/voice per policy). The escalation
  * ladder records one oncall_escalations row per result, so a phone ack can be
