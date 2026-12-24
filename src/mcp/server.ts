@@ -615,7 +615,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "get_incident",
     description:
-      "One incident's full detail by id (e.g. 'INC-42'): status, severity, routing path, the response in force (response: full / support_led, response_label as Slack shows it), lifecycle timestamps, affected regions and components (lists), derived durations (total / time-to-identify / time-to-resolve in seconds), Slack channel, and its update timeline.",
+      "One incident's full detail by id (e.g. 'INC-42'): status, severity, routing path, the response in force (response: full / support_led, response_label as Slack shows it), lifecycle timestamps, affected regions and components (lists), derived durations (total / time-to-identify / time-to-resolve in seconds), Slack channel, and its update timeline. paging lists every on-call page (who was paged at each step, by Slack/sms/voice and whether each was delivered, who acknowledged and when, or open = nobody yet) and every escalation to a named person (waiting, answered, here, or failed). Acknowledging a page never makes anyone the lead.",
     inputSchema: {
       type: "object",
       properties: { incident_id: { type: "string", description: "Incident id, e.g. 'INC-42'." } },
@@ -625,7 +625,8 @@ export const MCP_TOOLS: ToolDef[] = [
       const id = incidentIdArg(args);
       const detail = await getIncidentDetail(env, id);
       if (!detail) throw new Error(`unknown incident: ${id || "(none)"}`);
-      return agentIncidentView(detail);
+      const { incidentPaging } = await import("../oncall/pagingStatus");
+      return { ...agentIncidentView(detail), paging: await incidentPaging(env, id) };
     },
   },
   {

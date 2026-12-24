@@ -118,6 +118,9 @@ export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateAr
     delivered,
     ...(present ? { present: true } : {}),
   });
+  // The pinned card lists escalations still waiting for an answer (#637).
+  const { refreshDashboard } = await import("./dashboard");
+  await refreshDashboard(env, a.incidentId);
   return delivered;
 }
 
@@ -158,6 +161,11 @@ export async function acknowledgeEscalation(
   if (!pending) return false;
   await auditSlack(env, userId, "incident.escalate.ack", { type: "incident", id: incidentId });
   await slack.postMessage(channelId, `:white_check_mark: <@${userId}> acknowledged the escalation and is here.`).catch(() => {});
+  // Timeline and card too (#637).
+  const { recordTimelineEvent } = await import("./store");
+  await recordTimelineEvent(env, incidentId, `<@${userId}> answered the escalation and is here.`);
+  const { refreshDashboard } = await import("./dashboard");
+  await refreshDashboard(env, incidentId);
   return true;
 }
 
@@ -260,6 +268,8 @@ export async function sweepEscalationNudges(
       next: next?.id ?? null,
     });
     await slack.postMessage(p.channel, text).catch(() => {});
+    const { recordTimelineEvent } = await import("./store");
+    await recordTimelineEvent(env, p.incidentId, `No answer from <@${p.target}> ${elapsedLabel(env, waited)} after <@${p.from}> escalated to them.`);
     nudged++;
   }
   return { nudged };

@@ -46,6 +46,13 @@ export const incidentRoutes: Route[] = [
     return json({ incident, user_names });
   }),
 
+  // GET /api/incidents/:id/paging — pages and escalations for the incident page (#637).
+  authed("GET", /^\/api\/incidents\/([^/]+)\/paging$/, async ({ env, params }) => {
+    const { incidentPaging } = await import("../../oncall/pagingStatus");
+    const paging = await incidentPaging(env, pathParam(params[1]));
+    return json({ paging, user_names: await resolveNames(env, collectUserIds(paging)) });
+  }),
+
   authed("POST", "/api/incidents", async ({ request, env, session }) => {
     // Same limits and strictness as the MCP and practice routes (#312): a
     // bad value is refused, not dropped on the way to a default.

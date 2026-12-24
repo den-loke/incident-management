@@ -94,6 +94,8 @@ export interface DashboardState {
   monitoringUntil?: string;
   /** Closed by one person without the two-person resolve (#557). */
   forceClosed?: boolean;
+  /** Pages and escalations still waiting for an answer (#637), one mrkdwn line each. */
+  paging?: string[];
   /** A drill (#317); with forceClosed, decides whether the closed card offers Archive (#624). */
   isDrill?: boolean;
   /** Archived (#624). */
@@ -225,6 +227,10 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
     ...latestUpdateBlocks(s.latestUpdate),
     ...(s.currentSummary?.text ? [currentSummaryBlock(s.currentSummary.text, s.currentSummary.at)] : []),
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
+    // Open pages and escalations waiting for an answer (#637); gone once answered.
+    ...(!resolved && s.paging?.length
+      ? [{ type: "section", block_id: "inc_dash_paging", text: { type: "mrkdwn", text: `*Paging*\n${s.paging.join("\n")}`.slice(0, 2900) } }]
+      : []),
   ];
 
   if (!resolved) {
@@ -377,6 +383,16 @@ async function syncTopic(slack: SlackClient, channel: string, state: DashboardSt
 }
 
 /** Read the full dashboard state for an incident from D1 + role store. */
+/** The card's paging lines (#637), best-effort. */
+async function openPagingLines(env: Env, incidentId: string): Promise<string[]> {
+  try {
+    const { incidentPaging, cardPagingLines } = await import("../oncall/pagingStatus");
+    return cardPagingLines(await incidentPaging(env, incidentId));
+  } catch {
+    return [];
+  }
+}
+
 async function readState(env: Env, incidentId: string): Promise<DashboardState | undefined> {
   const db = new D1Db(env.DB);
   // The card is also refreshed from the incident's Durable Object, which never
@@ -437,6 +453,7 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     forceClosed: !!inc.force_closed_at,
     isDrill: inc.is_drill === 1,
     archived: !!inc.archived_at,
+    paging: inc.status === "resolved" ? [] : await openPagingLines(env, incidentId),
   };
 }
 
