@@ -97,6 +97,12 @@ interface PostUpdateCommand {
   requireOpen?: boolean;
   /** What to post in the channel instead of the raw body (e.g. a status-change notice). */
   announce?: string;
+  /**
+   * A status-change notice to build inside the exclusive section, from the
+   * status read there, so simultaneous changes each announce the status the
+   * previous one left (#636). Wins over `announce`.
+   */
+  statusNotice?: { by?: string; note?: string; soakMs?: number };
 }
 interface ResolveCommand {
   cmd: "resolve";
@@ -288,11 +294,25 @@ export class Incident implements DurableObject {
         if (!command.requireOpen) return json(await this.postUpdate(command.body, command.status, command.announce));
         // Open-only check and the write run as one exclusive section, and resolve
         // is exclusive too, so a resolve can never land between check and write.
-        const { body, status, announce } = command;
+        const { body, status, statusNotice } = command;
+        let { announce } = command;
         return json(
           await this.exclusive(async () => {
             if (await this.isResolved()) return { ok: false as const, reason: "resolved" as const };
-            return this.postUpdate(body, status, announce);
+            let prevStatus: IncidentStatus | undefined;
+            if (status && statusNotice) {
+              const id = await this.state.storage.get<string>(KEY.incidentId);
+              const row = id
+                ? await new D1Db(this.env.DB)
+                    .get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [id])
+                    .catch(() => undefined)
+                : undefined;
+              prevStatus = row?.status;
+              const { statusChangeNotice } = await import("./incidents/commands");
+              announce = statusChangeNotice(prevStatus, status, statusNotice.by, statusNotice.note, statusNotice.soakMs);
+            }
+            const out = await this.postUpdate(body, status, announce);
+            return prevStatus ? { ...out, prevStatus } : out;
           }),
         );
       }
