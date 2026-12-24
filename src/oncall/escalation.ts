@@ -365,6 +365,8 @@ export async function ackAlert(
   env: Env,
   alertId: string,
   userId: string,
+  /** viaAttach: the ack is part of adding the alert to an incident, which says so itself (#637, #639). */
+  opts: { viaAttach?: boolean } = {},
 ): Promise<AckOutcome> {
   const db = new D1Db(env.DB);
   const alert = await getAlert(env, alertId);
@@ -391,14 +393,16 @@ export async function ackAlert(
   // Show the ack on the page itself so nobody else acks it again (#185).
   const acked = await getAlert(env, alertId);
   if (acked) await refreshAlertMessages(env, acked, await latestAck(db, alertId));
-  // On the incident's timeline and card too (#637). Acknowledging never makes anyone the lead.
-  // An attach acks it as part of adding it, and says so itself.
-  if (acked?.incident_id && acked.attached_by !== userId) {
+  // On the incident's timeline and card too (#637, #639). Acknowledging never makes anyone the lead.
+  if (acked?.incident_id) {
     try {
-      const { recordTimelineEvent } = await import("../incidents/store");
-      const { ackerLabel } = await import("./notifier");
-      const by = ackerLabel(userId);
-      await recordTimelineEvent(env, acked.incident_id, by === "phone" ? "Page acknowledged by phone." : `${by} acknowledged the page.`);
+      // An attach acks it as part of adding it, and says so itself.
+      if (!opts.viaAttach) {
+        const { recordTimelineEvent } = await import("../incidents/store");
+        const { ackerLabel } = await import("./notifier");
+        const by = ackerLabel(userId);
+        await recordTimelineEvent(env, acked.incident_id, by === "phone" ? "Page acknowledged by phone." : `${by} acknowledged the page.`);
+      }
       const { refreshDashboard } = await import("../incidents/dashboard");
       await refreshDashboard(env, acked.incident_id);
     } catch {
