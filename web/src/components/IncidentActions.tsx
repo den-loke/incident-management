@@ -324,7 +324,7 @@ export function IncidentActions({
       let warning: string | undefined;
       if (mode === "update") warning = await api.postUpdate(incidentId, body.trim(), status);
       else if (mode === "force") await api.forceClose(incidentId, reason, body.trim() || undefined);
-      else await api.requestResolve(incidentId, body.trim() || undefined);
+      else warning = await api.requestResolve(incidentId, body.trim() || undefined);
       if (warning) setNotice(warning);
       close();
       onDone();

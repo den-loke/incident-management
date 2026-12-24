@@ -6,7 +6,7 @@ import {
   __setCommandsSlackClient,
 } from "../src/slack/commands";
 import { declareIncident } from "../src/incidents/commands";
-import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
+import { RESOLVE_CARD_FAILED_TEXT, __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { DECLARE_MODAL_CALLBACK } from "../src/stakeholders/service";
 import {
   __setIncidentClientOverrides,
@@ -343,6 +343,21 @@ describe("channel-scoped commands", () => {
       channel_id: channelId,
     });
     expect(text).toContain("not a settable status");
+  });
+
+  it("resolve tells the caller when the confirm card can't be posted, and not otherwise (#580)", async () => {
+    const { channelId } = await declareVia("Checkout 500s no card");
+    const post = fake.postBlocks.bind(fake);
+    fake.postBlocks = async () => {
+      throw new Error("not_in_channel");
+    };
+    await runCommand({ text: "resolve fixed", channel_id: channelId, user_id: "U_ALICE" });
+    const told = () => fake.ephemeral.filter((e) => e.user === "U_ALICE" && e.text === RESOLVE_CARD_FAILED_TEXT).length;
+    expect(told()).toBe(1);
+    fake.postBlocks = post;
+    await runCommand({ text: "resolve fixed", channel_id: channelId, user_id: "U_ALICE" });
+    expect(told()).toBe(1);
+    expect(fake.postedBlocks.filter((b) => b.channel === channelId && b.text.startsWith("Resolve requested"))).toHaveLength(1);
   });
 
   it("status refuses 'resolved' (that's the joint-resolve command)", async () => {
