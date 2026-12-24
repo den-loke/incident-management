@@ -58,6 +58,7 @@ describe("MCP connector (/mcp)", () => {
       "set_components",
       "set_regions",
       "set_severity",
+      "set_started_at",
       "set_status",
     ]);
     expect(names.some((name) => /resolve|close/i.test(name))).toBe(false);

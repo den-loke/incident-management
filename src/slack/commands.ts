@@ -87,6 +87,7 @@ const NOT_INCIDENT_CHANNEL =
 const USAGE = [  "*/incident* — incident commands:",
   "• `/incident declare [title]` — open the declare form, or declare immediately when you pass a title",
   "• `/incident update <text>` — post an update to this incident channel",
+  "• `/incident started <when>` — set when the problem really began, e.g. `/incident started 03:00` (before the incident was raised; `clear` to remove)",
   "• `/incident fact <when> <what happened>` — record a fact on the timeline at the time it happened, e.g. `/incident fact 03:00 servers started crashing` (no status change, nothing posted)",
   "• `/incident status <investigating|identified|monitoring> [note]` — advance this incident's status",
   "• `/incident status monitoring until 24h: <note>` — keep watching; reminders pause and I check back after 24 hours",
@@ -114,6 +115,7 @@ const DRILL_USAGE = [
   "• `/drill <title>` (or `/drill start <title>`) — start a drill",
   "• `/drill page` — in a drill's channel, page the drill on-call (Slack, then SMS and a call)",
   "• `/drill update <text>` — post an update to this drill",
+  "• `/drill started <when>` — set when the problem really began in this drill (`clear` to remove)",
   "• `/drill fact <when> <what happened>` — record a fact on this drill's timeline at the time it happened",
   "• `/drill status <investigating|identified|monitoring> [note]` — advance this drill's status",
   "• `/drill resolve [note]` — request resolution (a different person confirms)",
@@ -124,7 +126,7 @@ const DRILL_USAGE = [
 ].join("\n");
 
 /** `/drill` subcommands that act on the drill whose channel they're typed in. */
-const DRILL_CHANNEL_SUBS = new Set(["update", "status", "fact", "resolve", "escalate", "route", "force-close"]);
+const DRILL_CHANNEL_SUBS = new Set(["update", "status", "fact", "started", "resolve", "escalate", "route", "force-close"]);
 
 /** The subcommand words for force close (#557). */
 const FORCE_CLOSE_SUBS = new Set(["force-close", "forceclose", "force_close"]);
@@ -266,6 +268,8 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
       return handleStatus(payload, arg, env, ctx);
     case "fact":
       return handleFact(payload, arg, env);
+    case "started":
+      return handleStarted(payload, arg, env);
     case "resolve":
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
@@ -326,6 +330,8 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
         return handleStatus(payload, arg, env, ctx);
       case "fact":
         return handleFact(payload, arg, env);
+      case "started":
+        return handleStarted(payload, arg, env);
       case "resolve":
         return handleResolve(payload, arg, env, ctx);
       case "escalate":
@@ -490,6 +496,32 @@ async function handleFact(payload: SlashPayload, arg: string, env: Env): Promise
   await auditSlack(env, payload.user_id, "incident.fact.add", { type: "incident", id: incidentId }, { fact_id: r.fact.id, occurred_at: r.fact.occurred_at, via: "slash" });
   const { readableTime } = await import("../incidents/answerer");
   return ephemeral(`Fact added to ${incidentId}'s timeline at ${readableTime(r.fact.occurred_at, tz)}: “${r.fact.body}”. It isn't posted in the channel and doesn't change the status.`);
+}
+
+/**
+ * `/incident started <when>` (#606): when the problem really began, which can
+ * be before the incident was raised. `clear` removes it. Ephemeral reply only.
+ */
+async function handleStarted(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
+  const tz = env.ONCALL_TZ || "UTC";
+  const usage =
+    `Usage: \`/incident started <when>\`, where <when> is a time in ${tz}: \`03:00\`, \`3am\`, \`2026-12-23 03:00\` or \`now\`. ` +
+    "`/incident started clear` removes it.";
+  const incidentId = await incidentForChannel(env, payload.channel_id);
+  if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
+  const text = visibleText(unescapeSlackText(arg));
+  if (!text) return ephemeral(usage);
+  const { parseFactTime } = await import("../incidents/facts");
+  const { setIncidentStartedAt } = await import("../incidents/startedAt");
+  const clear = /^(clear|none|unset|remove)$/i.test(text);
+  const at = clear ? null : parseFactTime(text, new Date(), tz);
+  if (!clear && !at) return ephemeral(`I couldn't read that time.\n${usage}`);
+  const r = await setIncidentStartedAt(env, incidentId, at, `slack:${payload.user_id}`);
+  if (!r.ok) return ephemeral(r.message);
+  await auditSlack(env, payload.user_id, "incident.started_at.set", { type: "incident", id: incidentId }, { started_at: r.startedAt, previous: r.previous, via: "slash" });
+  if (!r.startedAt) return ephemeral(`Cleared when the problem started on ${incidentId}.`);
+  const { readableTime } = await import("../incidents/answerer");
+  return ephemeral(`${incidentId}: the problem started at ${readableTime(r.startedAt, tz)}. Time to detect now runs from then to when the incident was raised.`);
 }
 
 async function handleUpdate(

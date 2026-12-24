@@ -230,6 +230,10 @@ export interface Incident {
   monitoring_until?: string | null;
   /** Who declared it (audit actor), or null for older incidents. */
   declared_by?: string | null;
+  /** When the problem really began, if set (#606); at or before created_at. */
+  started_at?: string | null;
+  /** Audit actor who set started_at. */
+  started_at_by?: string | null;
   /** Severity at declare time, or null when unknown (older incidents). */
   declared_severity?: string | null;
   /** Planned maintenance overlapping this incident, or ended in the hour before it. */

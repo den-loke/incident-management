@@ -173,6 +173,7 @@ function PropertiesRail({
         <Separator />
         {/* Timestamps & durations */}
         <div>
+          <StartedAtProp incident={incident} onChange={onChange} />
           <Prop label="Declared">{fmt(incident.created_at)}</Prop>
           {incident.declared_by ? <Prop label="Declared by">{actorLabel(incident.declared_by, names)}</Prop> : null}
           {identifiedAt ? <Prop label="Identified">{fmt(identifiedAt)}</Prop> : null}
@@ -188,8 +189,12 @@ function PropertiesRail({
           <Prop label={incident.resolved_at ? "Incident duration" : "Open for"}>
             {d.total}
           </Prop>
+          {d.timeToDetect ? <Prop label="Time to detect">{d.timeToDetect}</Prop> : null}
           <Prop label="Time to identify">{d.timeToIdentify ?? "—"}</Prop>
           <Prop label="Time to resolve">{d.timeToResolve ?? "—"}</Prop>
+          {d.totalFromStart ? (
+            <Prop label={incident.resolved_at ? "Since the problem started (total)" : "Since the problem started"}>{d.totalFromStart}</Prop>
+          ) : null}
         </div>
         <Separator />
         {/* Roles */}
@@ -446,7 +451,8 @@ type TimelineItem =
   | { kind: "update"; at: string; update: IncidentUpdate }
   | { kind: "message"; at: string; message: IncidentMessage }
   | { kind: "fact"; at: string; fact: IncidentFact }
-  | { kind: "declared"; at: string };
+  | { kind: "declared"; at: string }
+  | { kind: "started"; at: string };
 
 /** A backdated fact says it was added later (more than 5 minutes after it happened). */
 function factAddedLater(f: IncidentFact): boolean {
@@ -458,6 +464,61 @@ function localNow(): string {
   const d = new Date();
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
+}
+
+/** A datetime-local value for an ISO time, in the browser's zone. */
+function localValue(iso: string): string {
+  const d = new Date(iso);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
+/**
+ * When the problem really began (#606): optional, at or before the raise. The
+ * raised time never changes; time to detect runs from this to the raise.
+ */
+function StartedAtProp({ incident, onChange }: { incident: Incident; onChange?: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [when, setWhen] = useState(() => localValue(incident.started_at ?? incident.created_at));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (value: string | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setStartedAt(incident.id, value);
+      setEditing(false);
+      onChange?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't save.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!editing) {
+    return (
+      <Prop label="Problem started">
+        <span className="flex items-baseline gap-2">
+          {incident.started_at ? fmt(incident.started_at) : <span className="text-muted-foreground">Not set</span>}
+          <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => { setWhen(localValue(incident.started_at ?? incident.created_at)); setEditing(true); }}>
+            {incident.started_at ? "Change" : "Set"}
+          </button>
+        </span>
+      </Prop>
+    );
+  }
+  return (
+    <form className="space-y-2 py-1" onSubmit={(e) => { e.preventDefault(); void save(new Date(when).toISOString()); }} data-testid="started-at-form">
+      <p className="text-xs text-muted-foreground">When the problem really began, at or before when the incident was raised.</p>
+      <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} max={localValue(incident.created_at)} aria-label="Problem started" required />
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={busy || !when}>Save</Button>
+        {incident.started_at ? <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void save(null)}>Clear</Button> : null}
+        <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+      </div>
+    </form>
+  );
 }
 
 /**
@@ -530,6 +591,7 @@ function IncidentTimeline({ incident, names, onChange }: { incident: Incident; n
   // Facts sit at the time they happened, which may be before the declare (#600).
   for (const f of incident.facts ?? []) items.push({ kind: "fact", at: f.occurred_at, fact: f });
   items.push({ kind: "declared", at: incident.created_at });
+  if (incident.started_at) items.push({ kind: "started", at: incident.started_at });
   let chatCount = 0;
   for (const m of incident.messages ?? []) {
     if (isUpdateEcho(m, updates)) continue;
@@ -537,7 +599,8 @@ function IncidentTimeline({ incident, names, onChange }: { incident: Incident; n
     if (view === "everything") items.push({ kind: "message", at: m.created_at, message: m });
   }
   // Newest first; at the same instant the declare sits below (it came first).
-  items.sort((a, b) => b.at.localeCompare(a.at) || (a.kind === "declared" ? 1 : b.kind === "declared" ? -1 : 0));
+  const tie = (k: TimelineItem["kind"]) => (k === "started" ? 2 : k === "declared" ? 1 : 0);
+  items.sort((a, b) => b.at.localeCompare(a.at) || tie(a.kind) - tie(b.kind));
 
   return (
     <Card>
@@ -579,6 +642,19 @@ function IncidentTimeline({ incident, names, onChange }: { incident: Incident; n
                       {/* The declare-time severity, not the live one (#447); unknown → leave it out. */}
                       {incident.declared_severity ? ` as ${sevCode(incident.declared_severity)}` : ""}.
                       {updates.length === 0 ? " No updates posted yet." : ""}
+                    </p>
+                  </li>
+                );
+              }
+              if (item.kind === "started") {
+                return (
+                  <li key="started" className="space-y-1" data-testid="timeline-started">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline">Problem started</Badge>
+                      <time className="text-xs text-muted-foreground">{fmt(item.at)}</time>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      When the problem began{incident.started_at_by ? `, set by ${actorLabel(incident.started_at_by, names)}` : ""}.
                     </p>
                   </li>
                 );

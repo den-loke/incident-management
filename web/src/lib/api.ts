@@ -172,6 +172,11 @@ export function forceClose(incidentId: string, reason: string, note?: string): P
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/force-close`, { reason, note });
 }
 
+/** Set (ISO) or clear (null) when the problem really began (#606). */
+export function setStartedAt(incidentId: string, startedAt: string | null): Promise<void> {
+  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/started-at`, { started_at: startedAt });
+}
+
 /** Record a fact on the timeline at the time it happened (#600). */
 export function addFact(incidentId: string, occurredAt: string, fact: string): Promise<void> {
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/facts`, { occurred_at: occurredAt, fact });

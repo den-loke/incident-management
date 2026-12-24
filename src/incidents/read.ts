@@ -23,7 +23,7 @@ import { addedLater, factAuthor, listIncidentFacts } from "./facts";
  * with no stored row. Same wording as the post-mortem draft's input.
  */
 export type TimelineUpdate = IncidentUpdate & {
-  event?: "opened" | "fact";
+  event?: "opened" | "fact" | "started";
   /** Facts (#600): who added it, when, and whether that was well after it happened. */
   added_by?: string;
   added_at?: string;
@@ -47,8 +47,19 @@ async function buildTimeline(db: D1Db, incident: Incident, updates: IncidentUpda
     added_at: f.added_at,
     added_later: addedLater(f),
   }));
-  const rank = (u: TimelineUpdate) => (u.event === "opened" ? 0 : 1);
-  return [await openedEntry(db, incident), ...updates, ...facts].sort(
+  // When the problem really began (#606), if someone set it.
+  const started: TimelineUpdate[] = incident.started_at
+    ? [{
+        id: `${incident.id}:started`,
+        incident_id: incident.id,
+        body: `The problem started${incident.started_at_by ? ` (set by ${factAuthor(incident.started_at_by)})` : ""}.`,
+        status: "investigating",
+        created_at: incident.started_at,
+        event: "started",
+      }]
+    : [];
+  const rank = (u: TimelineUpdate) => (u.event === "started" ? 0 : u.event === "opened" ? 1 : 2);
+  return [...started, await openedEntry(db, incident), ...updates, ...facts].sort(
     (a, b) => a.created_at.localeCompare(b.created_at) || rank(a) - rank(b),
   );
 }
@@ -87,6 +98,8 @@ export interface IncidentDetail extends Incident {
     total_seconds: number | null;
     time_to_identify_seconds: number | null;
     time_to_resolve_seconds: number | null;
+    time_to_detect_seconds: number | null;
+    total_from_start_seconds: number | null;
   };
 }
 

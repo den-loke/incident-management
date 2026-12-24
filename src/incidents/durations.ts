@@ -16,6 +16,10 @@ export interface DurationsSeconds {
   time_to_identify_seconds: number | null;
   /** created_at → resolved_at (time to fix). */
   time_to_resolve_seconds: number | null;
+  /** started_at → created_at (time to detect); null unless started_at is set (#606). */
+  time_to_detect_seconds: number | null;
+  /** started_at → (resolved_at | now); null unless started_at is set (#606). */
+  total_from_start_seconds: number | null;
 }
 
 /**
@@ -46,5 +50,7 @@ export function deriveDurationsSeconds(incident: Incident): DurationsSeconds {
     time_to_resolve_seconds: incident.resolved_at
       ? secondsBetween(incident.created_at, incident.resolved_at)
       : null,
+    time_to_detect_seconds: incident.started_at ? secondsBetween(incident.started_at, incident.created_at) : null,
+    total_from_start_seconds: incident.started_at ? secondsBetween(incident.started_at, end) : null,
   };
 }

@@ -91,7 +91,13 @@ export async function generatePostmortemDraft(
     status: "fact",
     created_at: f.occurred_at,
   }));
+  // When the problem really began (#606), if set: the draft can date the impact from it.
+  const startedAt = (incident as Incident & { started_at?: string | null }).started_at;
+  const started: TimelineEntry[] = startedAt
+    ? [{ body: "The problem started (time set by the responders; the incident was raised later).", status: "started", created_at: startedAt }]
+    : [];
   const timeline: TimelineEntry[] = [
+    ...started,
     declared,
     ...facts,
     ...maintenance,

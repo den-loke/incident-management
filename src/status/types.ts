@@ -153,6 +153,9 @@ export interface Incident {
   closed_at: string | null;
   /** Bumped on every status change / appended update. Never null after 0015. */
   last_updated_at: string | null;
+  /** When the problem really began, if someone set it (#606); before or at created_at. */
+  started_at?: string | null;
+  started_at_by?: string | null;
 }
 
 /** Status rank for lifecycle comparisons (monotonic forward progression). */

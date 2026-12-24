@@ -46,6 +46,8 @@ export interface IncidentContext {
     total_seconds: number | null;
     time_to_identify_seconds: number | null;
     time_to_resolve_seconds: number | null;
+    time_to_detect_seconds?: number | null;
+    total_from_start_seconds?: number | null;
   };
   timeline: { at: string; status: string; body: string }[];
   /**
@@ -317,6 +319,13 @@ export function renderContext(ctx: IncidentContext): string {
     `Time to identify: ${fmtDuration(ctx.durations.time_to_identify_seconds)}`,
     `Time to resolve: ${fmtDuration(ctx.durations.time_to_resolve_seconds)}`,
     `Total duration: ${fmtDuration(ctx.durations.total_seconds)}`,
+    // Only when someone set when the problem really began (#606).
+    ...(ctx.durations.time_to_detect_seconds !== null && ctx.durations.time_to_detect_seconds !== undefined
+      ? [
+          `Time to detect (problem started → incident raised): ${fmtDuration(ctx.durations.time_to_detect_seconds)}`,
+          `Total since the problem started: ${fmtDuration(ctx.durations.total_from_start_seconds ?? null)}`,
+        ]
+      : []),
     `Roles:\n${roleLines}`,
     `Planned maintenance windows (from the maintenance schedule; overlapping is not proof of cause):\n${maintenance}`,
     `Timeline, by when things happened (the (opened) entry, the official posted updates, and (fact) entries people recorded):\n${timeline}`,
@@ -375,7 +384,7 @@ function renderChat(ctx: IncidentContext, t: (iso: string) => string): string[] 
   const fmt = (l: { at: string; user: string; text: string; inThread?: boolean }) =>
     `  [${t(l.at)}] <@${l.user}>${l.inThread ? " (in a thread)" : ""}: ${l.text}`;
   // Split at the latest posted update; the opened entry (#594) isn't one.
-  const posted = ctx.timeline.filter((u) => u.status !== "opened" && u.status !== "fact");
+  const posted = ctx.timeline.filter((u) => u.status !== "opened" && u.status !== "fact" && u.status !== "started");
   const latest = posted.length ? posted[posted.length - 1].at : undefined;
   const since = latest ? lines.filter((l) => l.at > latest) : lines;
   const before = latest ? lines.filter((l) => l.at <= latest) : [];
@@ -423,7 +432,8 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "current status is unknown or not in the context. " +
     "The timeline starts with an (opened) entry: when the incident was " +
     "declared, by whom and at what severity; it is not an update, so never " +
-    "call it the latest update. (fact) entries are things people recorded " +
+    "call it the latest update. A (started) entry, when present, is when " +
+    "the problem really began, possibly before the incident was raised. (fact) entries are things people recorded " +
     "as having happened at that time, possibly before the incident was " +
     "opened; use them for when things happened, but they are not status " +
     "updates and never the latest update. " +

@@ -213,6 +213,11 @@ export function deleteDrillStatement(env: Env, incidentId: string): D1PreparedSt
 // --- Card mirrors -----------------------------------------------------------
 
 /** The latest human update shown on the pinned card (#224). */
+/** Set or clear when the problem really began (#606). created_at is never touched. */
+export async function setStartedAt(env: Env, incidentId: string, startedAt: string | null, by: string | null): Promise<void> {
+  await new D1Db(env.DB).run("UPDATE incidents SET started_at = ?, started_at_by = ? WHERE id = ?", [startedAt, startedAt ? by : null, incidentId]);
+}
+
 export async function setLatestUpdate(
   env: Env,
   incidentId: string,
