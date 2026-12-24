@@ -18,7 +18,8 @@ import {
   parseForceCloseReason,
   reasonProblem,
 } from "../src/incidents/forceClose";
-import { claimForceClose } from "../src/incidents/store";
+import { claimForceClose, swapSeverity } from "../src/incidents/store";
+import { setSeverity } from "../src/incidents/severity";
 import { configureSeverityScheme } from "../src/status/severityScheme";
 import { listIncidentHistory } from "../src/reporting/followups";
 import { D1Db } from "../src/status/d1";
@@ -177,11 +178,49 @@ describe("force close (#557)", () => {
     const a = (await declare("force close dup race a")).incidentId;
     const b = (await declare("force close dup race b")).incidentId;
     const claim = (id: string, of: string) =>
-      claimForceClose(E, id, { at: new Date().toISOString(), by: `web:${CLOSER}`, reason: "duplicate", note: of, duplicateOf: [of] });
+      claimForceClose(E, id, { at: new Date().toISOString(), by: `web:${CLOSER}`, reason: "duplicate", note: of, severity: "sev3", duplicateOf: [of] });
     // Both passed the checks before either was written: only the first gets it.
     expect(await claim(a, b)).toBe(1);
     expect(await claim(b, a)).toBe(0);
     expect((await row(b))?.force_closed_at).toBeNull();
+  });
+
+  it("a severity change can't land once the force close is claimed (#630)", async () => {
+    const { incidentId } = await declare("force close then severity");
+    const claim = { at: new Date().toISOString(), by: `web:${CLOSER}`, reason: "accidental", note: null, severity: "sev3" as const, duplicateOf: null };
+    expect(await claimForceClose(E, incidentId, claim)).toBe(1);
+    // Claimed, but the Durable Object hasn't resolved it yet: this is the window.
+    expect((await row(incidentId))?.status).not.toBe("resolved");
+    expect(await swapSeverity(E, incidentId, "sev3", "sev1")).toBe(false);
+    const posts = slack.posted.length;
+    expect(await setSeverity(E, incidentId, "sev1", `web:${DECLARER}`)).toBe("resolved");
+    expect((await row(incidentId))?.severity).toBe("sev3");
+    expect(slack.posted.length).toBe(posts);
+  });
+
+  it("the claim refuses when the severity was raised after it was checked (#630)", async () => {
+    const { incidentId } = await declare("severity then force close");
+    expect(await setSeverity(E, incidentId, "sev1", `web:${DECLARER}`)).toBe("changed");
+    const claim = { at: new Date().toISOString(), by: `web:${CLOSER}`, reason: "accidental", note: null, severity: "sev3" as const, duplicateOf: null };
+    expect(await claimForceClose(E, incidentId, claim)).toBe(0);
+    expect((await row(incidentId))?.force_closed_at).toBeNull();
+  });
+
+  it("racing a force close and a severity raise never leaves it force closed above the lowest (#630)", async () => {
+    const { incidentId } = await declare("force close race");
+    const [closed, raised] = await Promise.all([
+      forceCloseIncident(E, incidentId, { actor: `web:${CLOSER}`, source: "web" }, "accidental"),
+      setSeverity(E, incidentId, "sev1", `web:${DECLARER}`),
+    ]);
+    const after = await row(incidentId);
+    if (closed.result === "closed") {
+      expect(raised).toBe("resolved");
+      expect(after).toMatchObject({ status: "resolved", severity: "sev3" });
+    } else {
+      expect(closed.result).toBe("not_lowest");
+      expect(raised).toBe("changed");
+      expect(after).toMatchObject({ severity: "sev1", force_closed_at: null });
+    }
   });
 
   it("slash: a duplicate of an incident that doesn't exist is refused before the confirm prompt (#576)", async () => {

@@ -73,16 +73,17 @@ export async function setSeverity(
   // Compare-and-swap: the write only lands if severity is still what we read,
   // so two people changing it at once can't both announce "from X" while one
   // silently overwrites the other. On a lost race, re-read and try again.
-  type Row = { status: IncidentStatus; severity: IncidentSeverity | null; routing_path: RoutingPath | null };
+  type Row = { status: IncidentStatus; severity: IncidentSeverity | null; routing_path: RoutingPath | null; force_closed_at: string | null };
   let inc: Row | null = null;
   for (let attempt = 0; ; attempt++) {
     inc = await db.get<Row>(
-      "SELECT status, severity, routing_path FROM incidents WHERE id = ?",
+      "SELECT status, severity, routing_path, force_closed_at FROM incidents WHERE id = ?",
       [incidentId],
     );
     if (!inc) return "not_found";
     // A resolved incident's severity is part of its record; don't rewrite it.
-    if (inc.status === "resolved") return "resolved";
+    // One being force closed is as good as resolved: only the lowest severity may be (#630).
+    if (inc.status === "resolved" || inc.force_closed_at) return "resolved";
     // Same severity again: nothing changes, so no timeline entry or notice.
     if (inc.severity === severity) return "unchanged";
     if (await swapSeverity(env, incidentId, inc.severity, severity)) break;

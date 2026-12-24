@@ -110,7 +110,7 @@ async function duplicateTargets(env: Env, incidentId: string, note: string): Pro
 export const FORCE_CLOSE_CONFIRM_ACTION = "force_close_confirm";
 
 export type ForceClosePrecheck =
-  | { ok: true; reason: ForceCloseReason; note: string; drill: boolean; name: string; duplicateOf: string[] | null }
+  | { ok: true; reason: ForceCloseReason; note: string; drill: boolean; name: string; severity: IncidentSeverity | null; duplicateOf: string[] | null }
   | { ok: false; outcome: Exclude<ForceCloseOutcome, { result: "closed" }> };
 
 /** Everything force close checks before it changes anything. */
@@ -139,7 +139,7 @@ export async function forceClosePrecheck(
     if (targets.problem) return { ok: false, outcome: { result: "invalid", message: targets.problem } };
     duplicateOf = targets.ids;
   }
-  return { ok: true, reason, note, drill: inc.is_drill === 1, name: inc.name, duplicateOf };
+  return { ok: true, reason, note, drill: inc.is_drill === 1, name: inc.name, severity: inc.severity, duplicateOf };
 }
 
 /** The confirm prompt's question: what will happen, with the metrics warning unless it's a drill. */
@@ -186,8 +186,8 @@ export async function forceCloseIncident(
   // Claim it: of two force closes (or a force close and a resolve) racing, one wins.
   const now = new Date().toISOString();
   const { claimForceClose } = await import("./store");
-  if (!(await claimForceClose(env, incidentId, { at: now, by: by.actor, reason, note: note || null, duplicateOf: pre.duplicateOf }))) {
-    // Either it was closed meanwhile, or the incident it repeats was: say which.
+  if (!(await claimForceClose(env, incidentId, { at: now, by: by.actor, reason, note: note || null, severity: pre.severity, duplicateOf: pre.duplicateOf }))) {
+    // It was closed meanwhile, its severity was raised, or the incident it repeats was force closed: say which.
     const again = await forceClosePrecheck(env, incidentId, reasonIn, noteIn);
     return again.ok ? { result: "resolved" } : again.outcome;
   }
