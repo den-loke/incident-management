@@ -45,6 +45,7 @@ describe("MCP connector (/mcp)", () => {
     const body = (await res.json()) as { result: { tools: { name: string }[] } };
     const names = body.result.tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "add_timeline_fact",
       "get_draft_report_data",
       "get_incident",
       "get_incident_timeline",

@@ -172,6 +172,11 @@ export function forceClose(incidentId: string, reason: string, note?: string): P
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/force-close`, { reason, note });
 }
 
+/** Record a fact on the timeline at the time it happened (#600). */
+export function addFact(incidentId: string, occurredAt: string, fact: string): Promise<void> {
+  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/facts`, { occurred_at: occurredAt, fact });
+}
+
 export function confirmResolve(incidentId: string): Promise<void> {
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/resolve/confirm`, {});
 }

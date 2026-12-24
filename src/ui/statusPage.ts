@@ -36,6 +36,8 @@ export interface IncidentView extends Omit<Incident, "regions"> {
    */
   declared_severity: IncidentSeverity | null;
   updates: IncidentUpdate[];
+  /** Timeline facts (#600): things recorded as happening at a time, oldest first. */
+  facts: { id: string; occurred_at: string; body: string; added_by: string; added_at: string }[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
   /** Slack channel id for this incident, if a channel was created. */
@@ -122,7 +124,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
   const ph = ids.map(() => "?").join(",");
   const earliest = incs.reduce((min, i) => (i.created_at < min ? i.created_at : min), incs[0].created_at);
   const now = new Date();
-  const [updates, roles, pending, chans, links, messages, declares, windows] = await Promise.all([
+  const [updates, roles, pending, chans, links, messages, declares, windows, facts] = await Promise.all([
     db.all<IncidentUpdate & { incident_id: string }>(`SELECT * FROM incident_updates WHERE incident_id IN (${ph}) ORDER BY created_at DESC`, ids),
     db.all<RoleAssignment & { incident_id: string }>(`SELECT * FROM incident_roles WHERE incident_id IN (${ph}) ORDER BY role`, ids),
     db.all<PendingResolution & { incident_id: string }>(
@@ -138,6 +140,12 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
     ),
     // A hint, never a gate: a failed read shows no maintenance line.
     loadMaintenanceRows(env, earliest).catch((): MaintenanceWindowRow[] => []),
+    db
+      .all<{ incident_id: string; id: string; occurred_at: string; body: string; added_by: string; added_at: string }>(
+        `SELECT incident_id, id, occurred_at, body, added_by, added_at FROM incident_facts WHERE incident_id IN (${ph}) ORDER BY occurred_at, added_at`,
+        ids,
+      )
+      .catch(() => []),
   ]);
   const byDeclarer = new Map<string, string>();
   const byDeclaredSeverity = new Map<string, IncidentSeverity>();
@@ -150,6 +158,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
   const byRoles = groupBy(roles);
   const byLinks = groupBy(links);
   const byMessages = groupBy(messages);
+  const byFacts = groupBy(facts);
   const byPending = new Map(pending.map((p) => [p.incident_id, p]));
   const byChan = new Map(chans.map((c) => [c.incident_id, c.channel]));
   return incs.map((inc) => {
@@ -162,6 +171,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       declared_by: byDeclarer.get(inc.id) ?? null,
       declared_severity: byDeclaredSeverity.get(inc.id) ?? null,
       updates: byUpdates.get(inc.id) ?? [],
+      facts: (byFacts.get(inc.id) ?? []).map(({ incident_id: _i, ...f }) => f),
       roles: byRoles.get(inc.id) ?? [],
       pending_resolution: p ? { requested_by: p.requested_by, requested_at: p.requested_at, note: p.note } : null,
       channel,

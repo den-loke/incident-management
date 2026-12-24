@@ -83,8 +83,17 @@ export async function generatePostmortemDraft(
   // The declare itself (#388): when, at what severity and by whom, so the draft
   // dates the incident from the declare instead of the first later message.
   const declared = await declaredEntry(db, incident);
+  // Facts people recorded (#600), at the time they happened, which may be
+  // before the declare: the draft can then date the impact correctly.
+  const { listIncidentFacts, factAuthor } = await import("../incidents/facts");
+  const facts: TimelineEntry[] = (await listIncidentFacts(db, incidentId)).map((f) => ({
+    body: `Fact recorded by ${factAuthor(f.added_by)}: ${f.body}`,
+    status: "fact",
+    created_at: f.occurred_at,
+  }));
   const timeline: TimelineEntry[] = [
     declared,
+    ...facts,
     ...maintenance,
     ...updates.map((u) => ({ body: u.body, status: u.status, created_at: u.created_at })),
     ...messages.map((m) => ({
@@ -152,7 +161,7 @@ export async function declaredEntry(db: D1Db, incident: Incident): Promise<Timel
 }
 
 /** Audit actor → how the timeline names people: Slack users as mentions. */
-function declarerLabel(actor: string): string | null {
+export function declarerLabel(actor: string): string | null {
   const m = actor.match(/^(?:web|slack):(.+)$/);
   if (m) return m[1] === "unknown" ? null : `<@${m[1]}>`;
   const viaClaude = actor.match(/^claude:([UW][A-Z0-9]+)$/);

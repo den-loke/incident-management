@@ -235,6 +235,8 @@ export interface Incident {
   /** Planned maintenance overlapping this incident, or ended in the hour before it. */
   maintenance?: IncidentMaintenance[];
   updates: IncidentUpdate[];
+  /** Timeline facts (#600): things recorded as happening at a time, oldest first. */
+  facts?: IncidentFact[];
   roles: RoleAssignment[];
   pending_resolution: PendingResolution | null;
   channel: string | null;
@@ -513,4 +515,14 @@ export const FORCE_CLOSE_REASONS: { key: string; label: string }[] = [
 export function sevCode(v: string | null | undefined): string {
   if (!v) return "";
   return v in SEVERITY_LABEL ? SEVERITY_LABEL[v as IncidentSeverity] : v.toUpperCase();
+}
+
+/** A timeline fact (#600): something recorded as happening at occurred_at. */
+export interface IncidentFact {
+  id: string;
+  occurred_at: string;
+  body: string;
+  /** Audit actor: slack:U…, web:U…, claude:U…, mcp:<agent>. */
+  added_by: string;
+  added_at: string;
 }
