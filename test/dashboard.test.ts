@@ -72,6 +72,18 @@ describe("sticky incident dashboard", () => {
     }
   });
 
+  it("a resolved card leaves off the last automatic summary (#608)", async () => {
+    const { incidentId } = await declareIncident(env, "Top-ups delayed");
+    await env.DB.prepare("UPDATE incidents SET current_summary = 'We are investigating top-up delays.' WHERE id = ?").bind(incidentId).run();
+    const ts = (await dashTs(incidentId))!;
+    const card = () => JSON.stringify(fake.updated.filter((u) => u.ts === ts).at(-1)?.blocks);
+    await postIncidentUpdate(env, incidentId, "Found the cause", "identified");
+    expect(card()).toContain("We are investigating top-up delays.");
+    await resolveIncident(env, incidentId, "Rolled back");
+    expect(card()).toContain("esolved");
+    expect(card()).not.toContain("We are investigating top-up delays.");
+  });
+
   it("declare posts ONE dashboard, pins it, and stores its ts", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "Checkout down");
 

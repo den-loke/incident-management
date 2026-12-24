@@ -359,6 +359,52 @@ describe("Incident DO lifecycle", () => {
     expect(summarizer.calls).toHaveLength(2);
   });
 
+  it("an update or status change posted through the bot sets off one new summary (#608)", async () => {
+    const incidentId = "inc_test_update_is_news";
+    const stub = stubFor(incidentId);
+    const { channelId } = (await (
+      await stub.fetch(command({ cmd: "declare", name: "Receipts late", id: incidentId }))
+    ).json()) as { channelId: string };
+    // created_at has millisecond precision: keep each step in its own millisecond.
+    let now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now });
+    const step = () => { now += 1000; vi.setSystemTime(now); };
+    const tick = async () => { step(); await runInDurableObject(stub, async (instance) => { await instance.alarm?.(); }); step(); };
+    try {
+      // Nothing has happened yet.
+      await tick();
+      expect(summarizer.calls).toHaveLength(0);
+
+      slack.seedMessage(channelId, "U_ENG", "Receipts are printing 10 minutes late");
+      await tick();
+      expect(summarizer.calls).toHaveLength(1);
+
+      // An update, then a status change, with nobody typing in the channel.
+      await stub.fetch(command({ cmd: "postUpdate", body: "Rolled back, all receipts printed" }));
+      await tick();
+      expect(summarizer.calls).toHaveLength(2);
+      await stub.fetch(command({ cmd: "postUpdate", body: "Queue is empty", status: "monitoring" }));
+      await tick();
+      expect(summarizer.calls).toHaveLength(3);
+
+      // Neither the summaries themselves nor an event line set off another.
+      await env.DB.prepare(
+        "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES ('iu_608_event', ?, 'Severity set to SEV3', 'monitoring', ?, 'event')",
+      ).bind(incidentId, new Date(now).toISOString()).run();
+      await tick();
+      await tick();
+      expect(summarizer.calls).toHaveLength(3);
+
+      // Nor does an on-demand summary, which is stored as an ordinary update.
+      await stub.fetch(command({ cmd: "summarize" }));
+      expect(summarizer.calls).toHaveLength(4);
+      await tick();
+      expect(summarizer.calls).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("declare is idempotent (a DO declares once)", async () => {
     const incidentId = "inc_test_2";
     const stub = stubFor(incidentId);
