@@ -22,7 +22,7 @@ import {
   invalidSeverityReply,
   stripMention,
 } from "../incidents/intent";
-import { leftOutNotice, statusNote } from "../incidents/otherCommands";
+import { leftOutNotice, noneDoneNotice, statusNote } from "../incidents/otherCommands";
 import { answerMention } from "../incidents/answerer";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
@@ -437,6 +437,16 @@ async function routeEvent(
       intent.action === "summarize" &&
       (isQuestion(event.text ?? "") ||
         (await (await import("../incidents/openGuard")).isIncidentResolved(env, row.incident_id)));
+    // Two commands the classifier couldn't choose between: none was done, so say
+    // that, rather than offer the commands back as an update to post (#631).
+    if (intent.action === "unknown" && !isQuestion(event.text ?? "")) {
+      const none = noneDoneNotice(stripMention(event.text ?? ""));
+      const { isIncidentResolved } = await import("../incidents/openGuard");
+      if (none && !(await isIncidentResolved(env, row.incident_id))) {
+        await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> ${none}`);
+        return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "several-commands" };
+      }
+    }
     // A statement, not a question ("no change", "everyone is good to go", #614):
     // offer it as an update with a button. Nothing is posted until it's pressed,
     // and it's only ever an update, never a status change or a resolve.

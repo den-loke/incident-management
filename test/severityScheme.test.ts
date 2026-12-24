@@ -14,6 +14,7 @@ import { SEVERITY_LABEL, responseFor } from "../src/status/types";
 import { invalidSeverityLevel, invalidSeverityReply, severityInText } from "../src/incidents/intent";
 import { severityModalView } from "../src/incidents/controls";
 import { dispatchMcp } from "../src/mcp/server";
+import { leftOutNotice } from "../src/incidents/otherCommands";
 
 const reset = () => configureSeverityScheme({});
 
@@ -48,6 +49,12 @@ describe("severity schemes (#381)", () => {
     expect(parseSeverity("P4")).toBe("sev4");
     expect(parseSeverity("P0")).toBeNull();
     expect(SEVERITY_LABEL.sev2).toBe("P2 · Partial");
+  });
+
+  it("a bare number in a two-command mention is a level of the scheme in use (#631)", () => {
+    expect(leftOutNotice("set sev to 1 and resolve", "resolve")).toContain("not set to SEV1");
+    configureSeverityScheme({ SEVERITY_SCHEME: "p0" });
+    expect(leftOutNotice("set severity to 1 and resolve", "resolve")).toContain("not set to P1");
   });
 
   it("an unknown scheme value falls back to SEV1–3", () => {
