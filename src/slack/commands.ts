@@ -28,6 +28,7 @@ import { DISMISS_TRIGGER_ACTION } from "./confirmTriggers";
 import { isIncidentResolved, resolvedBeforeSavedNotice, resolvedNotice } from "../incidents/openGuard";
 import type { Env } from "../env";
 import { verifySlackRequest } from "./verify";
+import { defuseUpdateMarkup } from "./escape";
 import { D1Db } from "../status/d1";
 import { SOAK_UNREADABLE_TEXT, isUnreadableSoak, parseSoakNote } from "../incidents/soak";
 import { soakDurationLabel } from "../incidents/soakFormat";
@@ -263,7 +264,7 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
       return handleDeclare(payload, visibleText(unescapeSlackText(arg)), env, ctx);
     case "update":
       // Zero-width characters alone are not an update (#483).
-      return handleUpdate(payload, visibleText(arg), env, ctx);
+      return handleUpdate(payload, defuseUpdateMarkup(visibleText(arg)), env, ctx);
     case "status":
       return handleStatus(payload, arg, env, ctx);
     case "fact":
@@ -325,7 +326,7 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
     }
     switch (sub) {
       case "update":
-        return handleUpdate(payload, visibleText(arg), env, ctx);
+        return handleUpdate(payload, defuseUpdateMarkup(visibleText(arg)), env, ctx);
       case "status":
         return handleStatus(payload, arg, env, ctx);
       case "fact":

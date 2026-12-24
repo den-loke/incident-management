@@ -63,6 +63,25 @@ export function neutralizeBroadcasts(s: string): string {
 }
 
 /**
+ * For update text from the web page, `/incident update` and MCP agents (#634):
+ * a mention becomes plain text (`<@U123>` -> `@U123`, `<#C1|name>` -> `#name`)
+ * so it pings nobody, and a link shows its real address (`<https://x|click>`
+ * -> `click (https://x)`), so a label can't hide where it goes.
+ * Broadcasts are defused as well. The app's own author prefix is added after.
+ */
+export function defuseUpdateMarkup(s: string): string {
+  return neutralizeBroadcasts(
+    s
+      .replace(/<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g, "@$1")
+      .replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g, (_m, id: string, name?: string) => `#${name || id}`)
+      .replace(/<((?:https?:\/\/|mailto:)[^>|\s]*)\|([^>]*)>/gi, (_m, url: string, label: string) =>
+        label && label !== url ? `${label} (${url})` : url,
+      )
+      .replace(/<((?:https?:\/\/|mailto:)[^>\s]*)>/gi, "$1"),
+  );
+}
+
+/**
  * Who made a change through MCP (#382): an agent, by its free-text name, or a
  * person signed in through Claude, by Slack id. A person is a separate shape,
  * not a string, so no agent name can pass itself off as someone's mention.
