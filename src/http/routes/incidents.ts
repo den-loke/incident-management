@@ -301,6 +301,14 @@ export const incidentRoutes: Route[] = [
       target_type: "incident",
       target_id: incidentId,
     });
+    if (!req.card_posted) {
+      // Saved, but with no card in Slack (#580): the web is where it can be confirmed.
+      return json({
+        ...req,
+        warning: "slack_post_failed",
+        message: "Resolve requested, but the confirm card couldn't be posted to the incident's Slack channel. Someone else can still confirm it here.",
+      });
+    }
     return json(req);
   }),
 

@@ -239,6 +239,30 @@ describe("incident management API", () => {
     expect(realUpdates.some((b) => b.includes("\u200B") || b.includes("\u2060"))).toBe(false);
   });
 
+  it("a resolve request whose confirm card can't be posted says so (#580)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (
+      await post("/api/incidents", cookie, { name: "Checkout 500s, no card" })
+    ).json()) as { incidentId: string };
+    class NoCards extends FakeSlackClient {
+      override async postBlocks(): Promise<string> {
+        throw new Error("slack chat.postMessage failed: not_in_channel");
+      }
+    }
+    __setJointResolveSlackClient(() => new NoCards(false));
+    const res = await post(`/api/incidents/${incidentId}/resolve`, cookie, { body: "fixed" });
+    expect(res.status).toBe(200);
+    const out = (await res.json()) as { warning?: string; message?: string; requested_by?: string };
+    expect(out.warning).toBe("slack_post_failed");
+    expect(out.message).toMatch(/confirm card couldn't be posted/);
+    expect(out.requested_by).toMatch(/^web:/);
+
+    // Slack is back: the same request gets its card, with no warning.
+    __setJointResolveSlackClient(() => new FakeSlackClient(false));
+    const again = (await (await post(`/api/incidents/${incidentId}/resolve`, cookie, { body: "fixed" })).json()) as { warning?: string };
+    expect(again.warning).toBeUndefined();
+  });
+
   it("requests resolve via API, then a different person confirms to resolve", async () => {
     const cookie = await authedCookie();
     const declared = (await (

@@ -31,6 +31,11 @@ export async function fetchIncident(
 }
 
 async function postJson(path: string, body: unknown): Promise<void> {
+  await postJsonWarning(path, body);
+}
+
+/** POST JSON. Resolves to the server's message when it did the work but adds a warning. */
+async function postJsonWarning(path: string, body: unknown): Promise<string | undefined> {
   const res = await fetch(path, {
     method: "POST",
     credentials: "same-origin",
@@ -48,6 +53,8 @@ async function postJson(path: string, body: unknown): Promise<void> {
     }
     throw new Error(detail);
   }
+  const ok = (await res.json().catch(() => null)) as { warning?: string; message?: string } | null;
+  return ok?.warning ? ok.message : undefined;
 }
 
 export function declareIncident(
@@ -153,8 +160,9 @@ export async function postUpdate(
   return j?.warning ? (j.message ?? "Update saved, but it couldn't be posted to Slack.") : undefined;
 }
 
-export function requestResolve(incidentId: string, body?: string): Promise<void> {
-  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/resolve`, {
+/** Resolves to a warning when the request was saved but its card didn't reach Slack (#580). */
+export function requestResolve(incidentId: string, body?: string): Promise<string | undefined> {
+  return postJsonWarning(`/api/incidents/${encodeURIComponent(incidentId)}/resolve`, {
     body,
   });
 }

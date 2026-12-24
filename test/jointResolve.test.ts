@@ -125,6 +125,78 @@ describe("joint sign-off resolve", () => {
     await env.DB.prepare("DELETE FROM incident_suggestions").run();
   });
 
+  /** A Slack that refuses the confirm card while `down` is true. */
+  class FlakyCards extends FakeSlackClient {
+    down = true;
+    override async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {
+      if (this.down) throw new Error("slack chat.postMessage failed: not_in_channel");
+      return super.postBlocks(channel, text, blocks);
+    }
+  }
+
+  it("repeating a request whose card couldn't be posted posts one card (#580)", async () => {
+    const fake = new FlakyCards(false);
+    __setJointResolveSlackClient(() => fake);
+    const id = await declare("Card lost");
+    const ch = await channelOf(id);
+
+    const first = await requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    expect(first).toMatchObject({ requested_by: "U_ENG", card_posted: false });
+    // Still failing: still says so.
+    expect((await requestResolve(env as any, id, ch, "U_ENG", "fixed"))?.card_posted).toBe(false);
+
+    fake.down = false;
+    const again = await Promise.all([1, 2, 3].map(() => requestResolve(env as any, id, ch, "U_ENG", "fixed")));
+    expect(again.every((r) => r?.card_posted)).toBe(true);
+    await requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    const cards = fake.postedBlocks.filter((b) => b.channel === ch);
+    expect(cards).toHaveLength(1);
+
+    // One request on the timeline, and the late card confirms it.
+    const steps = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE 'Resolve requested%'").bind(id).all();
+    expect(steps.results).toHaveLength(1);
+    expect((await confirmResolve(env as any, id, "U_SUP", { cardTs: cards[0].ts })).ok).toBe(true);
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("a repeat while the first card is still being posted doesn't post a second (#580, #233)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const posting = new Promise<void>((r) => (entered = r));
+    class SlowCards extends FakeSlackClient {
+      override async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {
+        entered();
+        await gate;
+        return super.postBlocks(channel, text, blocks);
+      }
+    }
+    const fake = new SlowCards(false);
+    __setJointResolveSlackClient(() => fake);
+    const id = await declare("Card in flight");
+    const ch = await channelOf(id);
+    const first = requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    await posting;
+    await requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    release();
+    expect((await first)?.card_posted).toBe(true);
+    expect(fake.postedBlocks.filter((b) => b.channel === ch)).toHaveLength(1);
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
+  it("a run that died before posting the card doesn't block the retry for good (#580)", async () => {
+    const fake = new FlakyCards(false);
+    __setJointResolveSlackClient(() => fake);
+    const id = await declare("Card claim stale");
+    const ch = await channelOf(id);
+    await requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    await env.DB.prepare("UPDATE incident_resolution_requests SET card_claimed_at = '2020-01-01T00:00:00.000Z' WHERE incident_id = ?").bind(id).run();
+    fake.down = false;
+    await requestResolve(env as any, id, ch, "U_ENG", "fixed");
+    expect(fake.postedBlocks.filter((b) => b.channel === ch)).toHaveLength(1);
+    await env.DB.prepare("DELETE FROM incident_suggestions WHERE incident_id = ?").bind(id).run();
+  });
+
   it("confirm by a different person resolves + auto-drafts the post-mortem", async () => {
     const id = await declare();
     const ch = await channelOf(id);
