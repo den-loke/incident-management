@@ -528,4 +528,23 @@ describe("post-mortem API", () => {
     const after = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
     expect(after.action_items[0].done).toBeTruthy();
   });
+
+  it("a force closed incident gets no post-mortem: generate, save and publish are 409 (#633)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "s" });
+    await new D1Db(env.DB).run(
+      "UPDATE incidents SET force_closed_at = ?, force_closed_by = 'U1', force_close_reason = 'not_real' WHERE id = ?",
+      [new Date().toISOString(), id],
+    );
+    for (const [m, path, body] of [
+      ["POST", `/api/incidents/${id}/postmortem`, undefined],
+      ["PUT", `/api/incidents/${id}/postmortem`, { summary: "x" }],
+      ["POST", `/api/incidents/${id}/postmortem/publish`, undefined],
+    ] as const) {
+      const res = await req(m, path, c, body);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "force_closed" });
+    }
+  });
 });
