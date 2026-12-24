@@ -21,7 +21,7 @@ import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidents/incidentComponents";
-import { agoText, declareIncident, postIncidentUpdateIfOpen } from "../incidents/commands";
+import { agoText, declareIncident, postIncidentUpdateWithResult, slackPostWarning } from "../incidents/commands";
 import { visibleText } from "../incidents/visibleText";
 import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";
@@ -309,7 +309,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "post_update",
     description:
-      "Post an update to an open incident's timeline and Slack channel, attributed to this agent. Does not change status. Cannot resolve.",
+      "Post an update to an open incident's timeline and Slack channel, attributed to this agent. Does not change status. Cannot resolve. If it was saved but couldn't be posted to Slack, the result has a warning and message (and posted is false): tell people the channel hasn't seen it, and don't post it again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -322,12 +322,15 @@ export const MCP_TOOLS: ToolDef[] = [
       const id = await requireOpenIncident(env, args);
       const body = agentText(args.body, "body", 4000);
       if (!body) throw new Error("body is required");
-      if (!(await postIncidentUpdateIfOpen(env, id, `${callerLabel(caller)}: ${body}`))) throw resolvedError(id);
+      const result = await postIncidentUpdateWithResult(env, id, `${callerLabel(caller)}: ${body}`);
+      if (!result.ok) throw resolvedError(id);
       await recordMcpAudit(env, caller, {
         action: "incident.update.post", target_type: "incident",
         target_id: id, source: "mcp", detail: { status: null },
       });
-      return { incident_id: id, posted: true };
+      // Saved but not in Slack is not an error: a retry would post it twice (#581).
+      const warning = slackPostWarning(result);
+      return { incident_id: id, posted: !warning, ...warning };
     },
   },
   {
@@ -414,7 +417,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "set_status",
     description:
-      "Move an open incident to investigating, identified or monitoring, with an optional note. Setting the status it already has, without a note, changes nothing and posts nothing (the result says unchanged). Resolving is human-only (joint sign-off) and is not available here.",
+      "Move an open incident to investigating, identified or monitoring, with an optional note. Setting the status it already has, without a note, changes nothing and posts nothing (the result says unchanged). Resolving is human-only (joint sign-off) and is not available here. If the change was saved but couldn't be posted to Slack, the result has a warning and message: tell people the channel hasn't seen it, and don't post it again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -437,12 +440,13 @@ export const MCP_TOOLS: ToolDef[] = [
       if (!note && current === status) return { incident_id: id, status, unchanged: true };
       const label = callerLabel(caller);
       const body = note ? `${label}: ${note}` : `Status set to *${status as string}* by ${label}.`;
-      if (!(await postIncidentUpdateIfOpen(env, id, body, status as AgentSettableStatus))) throw resolvedError(id);
+      const result = await postIncidentUpdateWithResult(env, id, body, status as AgentSettableStatus);
+      if (!result.ok) throw resolvedError(id);
       await recordMcpAudit(env, caller, {
         action: "incident.update.post", target_type: "incident",
         target_id: id, source: "mcp", detail: { status },
       });
-      return { incident_id: id, status };
+      return { incident_id: id, status, ...slackPostWarning(result) };
     },
   },
   {

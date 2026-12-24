@@ -5,7 +5,7 @@
 import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/regions";
 import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
-import { agoText, declareIncident, postIncidentUpdateWithResult } from "../../incidents/commands";
+import { agoText, declareIncident, postIncidentUpdateWithResult, slackPostWarning } from "../../incidents/commands";
 import { visibleText } from "../../incidents/visibleText";
 import { isBareDrillTag, isDrillName } from "../../incidents/drills";
 import { isDrillsOnly } from "../../incidents/drillsOnly";
@@ -350,17 +350,8 @@ export const incidentRoutes: Route[] = [
       target_id: pathParam(params[1]),
       detail: { status: status ?? null },
     });
-    if (result.slackError) {
-      // Saved, but not in Slack (#452): say so, so nobody retries and posts it twice.
-      return json({
-        ok: true,
-        warning: "slack_post_failed",
-        message: /is_archived|channel_not_found/.test(result.slackError)
-          ? "Update saved, but it couldn't be posted to the incident's Slack channel: the channel is archived or gone. Don't post it again."
-          : "Update saved, but it couldn't be posted to the incident's Slack channel. Don't post it again.",
-      });
-    }
-    return json({ ok: true });
+    // Saved, but maybe not in Slack (#452): say so, so nobody retries and posts it twice.
+    return json({ ok: true, ...slackPostWarning(result) });
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/resolve$/, async ({ request, env, session, params }) => {

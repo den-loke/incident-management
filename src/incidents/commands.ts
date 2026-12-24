@@ -313,6 +313,21 @@ export interface UpdateResult {
   slackError?: string;
 }
 
+/**
+ * What to tell the caller when an update was saved but isn't in the incident's
+ * channel, so nobody retries and posts it twice (#452). Shared by the web API
+ * and the MCP tools (#581). Undefined when the post went through.
+ */
+export function slackPostWarning(result: UpdateResult): { warning: "slack_post_failed"; message: string } | undefined {
+  if (!result.slackError) return undefined;
+  return {
+    warning: "slack_post_failed",
+    message: /is_archived|channel_not_found/.test(result.slackError)
+      ? "Update saved, but it couldn't be posted to the incident's Slack channel: the channel is archived or gone. Don't post it again."
+      : "Update saved, but it couldn't be posted to the incident's Slack channel. Don't post it again.",
+  };
+}
+
 /** postIncidentUpdate, also saying whether the channel post failed (#452). */
 export async function postIncidentUpdateWithResult(
   env: Env,
@@ -427,9 +442,6 @@ export function statusChangeNotice(
 function statusLabel(status: IncidentStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
-
-/** Alias kept for the agent (MCP) path. */
-export const postIncidentUpdateIfOpen = postIncidentUpdate;
 
 /** Trigger an on-demand summary (conversational "@bot update please" / "summarize"). */
 export async function summarizeIncidentNow(
