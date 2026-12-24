@@ -160,10 +160,18 @@ function modal(callbackId: string, title: string, submit: string, incidentId: st
   };
 }
 
-export function updateModalView(incidentId: string): unknown {
-  return modal(UPDATE_MODAL_CALLBACK, "Post update", "Post", incidentId, [
-    textInput(UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION, "What changed?", "Rolled back the deploy…"),
-  ]);
+/**
+ * The Post update form. From a suggested update's Edit button (#614) it comes
+ * filled in, and the suggestion (channel and ts) rides in private_metadata
+ * after the incident id, so posting settles it and its button can't post too.
+ */
+export function updateModalView(incidentId: string, opts: { initial?: string; suggestion?: { channel: string; ts: string } } = {}): unknown {
+  const input = textInput(UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION, "What changed?", "Rolled back the deploy…") as {
+    element: Record<string, unknown>;
+  };
+  if (opts.initial) input.element.initial_value = opts.initial;
+  const meta = opts.suggestion ? `${incidentId}|${opts.suggestion.channel}|${opts.suggestion.ts}` : incidentId;
+  return modal(UPDATE_MODAL_CALLBACK, "Post update", "Post", meta, [input]);
 }
 
 export function statusModalView(incidentId: string): unknown {
@@ -368,7 +376,8 @@ export async function controlModalErrors(sub: ViewSubmission): Promise<Record<st
  */
 export async function submitControlModal(env: Env, sub: ViewSubmission): Promise<boolean> {
   const cb = sub.view?.callback_id;
-  const incidentId = sub.view?.private_metadata ?? "";
+  // The update form opened from a suggestion carries "<incident>|<channel>|<ts>" (#614).
+  const [incidentId = "", sugChannel, sugTs] = (sub.view?.private_metadata ?? "").split("|");
   if (!incidentId || !cb) return false;
   const userId = sub.user?.id ?? "unknown";
 
@@ -381,7 +390,11 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
           await tellResolved(env, incidentId, userId);
           return true;
         }
-        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status: null });
+        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status: null, ...(sugTs ? { via: "suggestion_edit" } : {}) });
+        if (sugChannel && sugTs) {
+          const { settleEditedSuggestion } = await import("./updateSuggestion");
+          await settleEditedSuggestion(env, buildSlack(env), sugChannel, sugTs, userId);
+        }
       }
       return true;
     }

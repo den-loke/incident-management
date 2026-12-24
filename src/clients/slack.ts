@@ -24,8 +24,9 @@ export interface SlackClient {
   /** Post a message to a channel; returns the posted message ts. With
    * `threadTs`, the message is a threaded reply under that message. */
   postMessage(channel: string, text: string, threadTs?: string): Promise<string>;
-  /** Post a Block Kit message with fallback text; returns the posted message ts. */
-  postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string>;
+  /** Post a Block Kit message with fallback text; returns the posted message ts.
+   * With `threadTs`, it's a threaded reply under that message. */
+  postBlocks(channel: string, text: string, blocks: unknown[], threadTs?: string): Promise<string>;
   /** Post a message only one user in the channel can see (chat.postEphemeral). */
   postEphemeral(channel: string, user: string, text: string): Promise<void>;
   /** An ephemeral Block Kit message (e.g. a confirm button only the sender sees). */
@@ -157,11 +158,12 @@ export class WebApiSlackClient implements SlackClient {
     await this.call("chat.postEphemeral", { channel, user, text, blocks });
   }
 
-  async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {
+  async postBlocks(channel: string, text: string, blocks: unknown[], threadTs?: string): Promise<string> {
     const data = await this.call<{ ts: string }>("chat.postMessage", {
       channel,
       text,
       blocks,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
     });
     return data.ts;
   }

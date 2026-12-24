@@ -4,6 +4,8 @@
 // same way as Events API requests. We handle `block_actions` for role claims.
 // See ROADMAP.md and docs/ARCHITECTURE.md §4.
 
+import { slackClientFor } from "../clients/deps";
+import { SUGGEST_UPDATE_EDIT_ACTION, SUGGEST_UPDATE_POST_ACTION, postSuggestedUpdate, suggestionForEdit } from "../incidents/updateSuggestion";
 import { FORCE_CLOSE_CONFIRM_ACTION, forceCloseIncident } from "../incidents/forceClose";
 import { DrillsOnlyError } from "../incidents/drillsOnly";
 import type { Env } from "../env";
@@ -150,6 +152,39 @@ export async function handleSlackInteractivity(
     if (action?.action_id === DECLARE_SEV_ACTION) {
       const view = payload.view as { id?: string; hash?: string; private_metadata?: string } | undefined;
       ctx.waitUntil(refreshDeclareModal(env, view, action?.selected_option?.value).catch(() => false));
+      return new Response(null, { status: 200 });
+    }
+    // A suggested update (#614). Edit opens the prefilled form, so it needs the
+    // trigger_id now; Post update is claimed and posted after the ack.
+    if (action?.action_id === SUGGEST_UPDATE_EDIT_ACTION && payload.trigger_id && payload.channel?.id) {
+      const ts = payload.container?.message_ts ?? payload.message?.ts ?? "";
+      try {
+        const sug = await suggestionForEdit(env, payload.channel.id, ts);
+        const slack = slackClientFor("controls", env);
+        if (sug?.pending) {
+          const { updateModalView } = await import("../incidents/controls");
+          await slack.viewsOpen(payload.trigger_id, updateModalView(sug.incidentId, { initial: sug.text, suggestion: { channel: payload.channel.id, ts } }));
+        } else if (sug && payload.user?.id) {
+          await slack.postEphemeral(payload.channel.id, payload.user.id, "That suggestion was already posted.").catch(() => {});
+        }
+      } catch {
+        /* non-fatal: the form simply won't open */
+      }
+      return new Response(null, { status: 200 });
+    }
+    if (action?.action_id === SUGGEST_UPDATE_POST_ACTION && payload.channel?.id && payload.user?.id) {
+      const channel = payload.channel.id;
+      const userId = payload.user.id;
+      const ts = payload.container?.message_ts ?? payload.message?.ts ?? "";
+      ctx.waitUntil(
+        (async () => {
+          const slack = slackClientFor("controls", env);
+          const out = await postSuggestedUpdate(env, slack, { channel, ts, userId });
+          if (out.result === "already") {
+            await slack.postEphemeral(channel, userId, "That suggestion was already posted.").catch(() => {});
+          }
+        })().catch(() => {}),
+      );
       return new Response(null, { status: 200 });
     }
     // The same in the Change severity modal (#612).
