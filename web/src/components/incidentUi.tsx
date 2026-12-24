@@ -45,6 +45,10 @@ export interface IncidentDurations {
   timeToIdentify: string | null;
   /** created → resolved_at (time to fix); null if unresolved. */
   timeToResolve: string | null;
+  /** started_at → created (time to detect); null unless started_at is set (#606). */
+  timeToDetect: string | null;
+  /** started_at → (resolved|now); null unless started_at is set. */
+  totalFromStart: string | null;
 }
 
 /** Derive the durations block from an incident's lifecycle timestamps. */
@@ -57,6 +61,8 @@ export function deriveDurations(incident: Incident): IncidentDurations {
     timeToResolve: incident.resolved_at
       ? fmtDuration(incident.created_at, incident.resolved_at)
       : null,
+    timeToDetect: incident.started_at ? fmtDuration(incident.started_at, incident.created_at) : null,
+    totalFromStart: incident.started_at ? fmtDuration(incident.started_at, end) : null,
   };
 }
 

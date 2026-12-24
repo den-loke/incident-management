@@ -372,6 +372,46 @@ export const MCP_TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "set_started_at",
+    description:
+      "Set when the PROBLEM really began, which can be before the incident was raised (e.g. errors started at 03:00, " +
+      "the incident was raised at 06:00), or clear it with null. The raised time never changes. Used for time to " +
+      "detect (started → raised). For something else that happened at a time, use add_timeline_fact instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        incident_id: INCIDENT_ID_SCHEMA,
+        started_at: {
+          type: ["string", "null"],
+          description:
+            "ISO 8601 with a time zone offset or Z, e.g. \"2026-12-23T03:00:00+11:00\", at or before when the incident " +
+            "was raised and at most 30 days before it; or null to clear.",
+        },
+      },
+      required: ["incident_id", "started_at"],
+    },
+    handler: async (env, args, caller) => {
+      const id = incidentIdArg(args);
+      if (!id) throw new Error("incident_id is required");
+      let value: string | null = null;
+      if (args.started_at !== null) {
+        const when = typeof args.started_at === "string" ? args.started_at.trim() : "";
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(when)) {
+          throw new Error("started_at must be ISO 8601 with a time zone (e.g. 2026-12-23T03:00:00+11:00), or null to clear");
+        }
+        value = when;
+      }
+      const { setIncidentStartedAt } = await import("../incidents/startedAt");
+      const r = await setIncidentStartedAt(env, id, value, callerActor(caller));
+      if (!r.ok) throw new Error(r.message);
+      await recordMcpAudit(env, caller, {
+        action: "incident.started_at.set", target_type: "incident", target_id: id, source: "mcp",
+        detail: { started_at: r.startedAt, previous: r.previous },
+      });
+      return { incident_id: id, started_at: r.startedAt };
+    },
+  },
+  {
     name: "set_status",
     description:
       "Move an open incident to investigating, identified or monitoring, with an optional note. Setting the status it already has, without a note, changes nothing and posts nothing (the result says unchanged). Resolving is human-only (joint sign-off) and is not available here.",
