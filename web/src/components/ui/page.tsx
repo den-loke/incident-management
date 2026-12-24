@@ -56,7 +56,7 @@ export function Section({
           <h2 className="text-base font-semibold tracking-tight">{title}</h2>
           {description ? <p className="mt-0.5 text-sm text-muted-foreground">{description}</p> : null}
         </div>
-        {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+        {action ? <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{action}</div> : null}
       </div>
       {children}
     </section>
