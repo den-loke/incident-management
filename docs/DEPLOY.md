@@ -378,8 +378,10 @@ To change that, set the var `CHANNEL_NAME_PATTERN` in the env's `vars` in
 | `{number}` | the incident number (`42` for INC-42) |
 | `{date}` | the UTC date the incident was raised, `yyyy-mm-dd` |
 
-Everything else is fixed text. For example `"eng-incident-{date}-{number}"` gives
-`eng-incident-2026-12-24-42`, and `"incident-{number}"` gives `incident-42`.
+Everything else is fixed text, and the placeholders work in any order. For example
+`"eng-incident-{date}-{number}"` gives `eng-incident-2026-12-24-42`,
+`"eng-incident-{number}-{date}"` gives `eng-incident-42-2026-12-24`, and
+`"incident-{number}"` gives `incident-42`.
 
 - Lowercase letters, digits, `-` and `_` only, at least one placeholder, and short
   enough to leave room for `-drill` within Slack's 80 characters. A pattern that

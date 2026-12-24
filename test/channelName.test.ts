@@ -24,6 +24,24 @@ describe("channel name pattern (#618)", () => {
     expect(channelName({ CHANNEL_NAME_PATTERN: "incident-{number}" }, "INC-7", RAISED)).toBe("incident-7");
     expect(channelName({ CHANNEL_NAME_PATTERN: "Inc-{Date}" }, "INC-7", RAISED)).toBe("inc-2026-12-23"); // lowercased
   });
+  it("placeholders work in any order, with or without the number, and -drill stays last (#620)", () => {
+    const cases: [string, boolean, string][] = [
+      ["eng-incident-{number}-{date}", false, "eng-incident-3-2026-12-23"],
+      ["eng-incident-{number}-{date}", true, "eng-incident-3-2026-12-23-drill"],
+      ["eng-incident-{date}-{number}", false, "eng-incident-2026-12-23-3"],
+      ["eng-incident-{date}-{number}", true, "eng-incident-2026-12-23-3-drill"],
+      ["{date}-inc", false, "2026-12-23-inc"],
+      ["inc-{date}", true, "inc-2026-12-23-drill"],
+      ["{number}_inc_{date}", false, "3_inc_2026-12-23"],
+    ];
+    for (const [pattern, drill, want] of cases) {
+      expect(channelPatternProblem(pattern)).toBeNull();
+      expect(channelName({ CHANNEL_NAME_PATTERN: pattern }, "INC-3", RAISED, drill)).toBe(want);
+    }
+    // Without the number, a taken name is numbered before -drill.
+    expect(nextChannelName(channelName({ CHANNEL_NAME_PATTERN: "inc-{date}" }, "INC-3", RAISED, true), 1)).toBe("inc-2026-12-23-2-drill");
+  });
+
   it("refuses unusable patterns, falling back to the default", () => {
     expect(channelPatternProblem("inc-{number}")).toBeNull();
     expect(channelPatternProblem("inc-{date}")).toBeNull();
