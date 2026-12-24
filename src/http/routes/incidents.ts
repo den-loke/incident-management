@@ -16,6 +16,7 @@ import { recordAudit } from "../../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../../status/types";
 import { resolveNames } from "../../slack/directory";
 import { Body, refuse, pathParam } from "../validate";
+import { defuseUpdateMarkup } from "../../slack/escape";
 import {
   collectUserIds,
   componentsOf,
@@ -323,7 +324,7 @@ export const incidentRoutes: Route[] = [
   authed("POST", /^\/api\/incidents\/([^/]+)\/updates$/, async ({ request, env, session, params }) => {
     const b = await Body.from(request);
     // Zero-width characters alone are not an update (#483).
-    const text = visibleText(b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX }));
+    const text = defuseUpdateMarkup(visibleText(b.string("body", "body_required", { trim: true, max: WEB_TEXT_MAX })));
     if (!text) refuse("body_required");
     // An unknown status is refused, not posted as a plain update (#312).
     const status = b.oneOf("status", isIncidentStatus, "invalid_status");

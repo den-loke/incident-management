@@ -26,7 +26,7 @@ import { visibleText } from "../incidents/visibleText";
 import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";
 import { recordAudit, type AuditEntry } from "../audit/log";
-import { agentLabel, changeByLabel, neutralizeBroadcasts, type ChangeBy } from "../slack/escape";
+import { agentLabel, changeByLabel, defuseUpdateMarkup, type ChangeBy } from "../slack/escape";
 
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = { name: "incident-management", version: "1.0.0" };
@@ -136,7 +136,7 @@ function agentText(v: unknown, field: string, max: number): string | undefined {
   // Zero-width characters alone are no text (#483).
   const t = visibleText(v);
   if (t.length > max) throw new Error(`${field} must be ${max} characters or fewer`);
-  return t ? neutralizeBroadcasts(t) : undefined;
+  return t ? defuseUpdateMarkup(t) : undefined;
 }
 
 const PERIODS = ["7d", "30d", "90d", "all"];
