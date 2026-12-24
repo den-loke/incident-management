@@ -39,17 +39,35 @@ function identifiedOnlyByResolve(row: AckRow): boolean {
   );
 }
 
-/** Seconds from declare to first acknowledgement, or null if there is none yet. */
+/**
+ * Seconds from declare to the first acknowledgement, or null if there is none
+ * yet (#616): whichever came first of
+ *   - a real move to identified (identified_at, unless only stamped by the
+ *     jump straight to resolved);
+ *   - the first update from a person after the declare (kind = 'update':
+ *     automatic summaries, app-recorded events and timeline facts never count);
+ *   - the first time someone took Engineering Lead (from the claim's audit
+ *     row, or the current holder's assigned_at).
+ */
 export async function acknowledgeSeconds(db: Db, row: AckRow): Promise<number | null> {
-  if (row.identified_at && !identifiedOnlyByResolve(row)) {
-    const s = secondsBetween(row.created_at, row.identified_at);
-    return s >= 0 ? s : null;
-  }
+  const candidates: string[] = [];
+  if (row.identified_at && !identifiedOnlyByResolve(row)) candidates.push(row.identified_at);
   const next = await db.get<{ created_at: string }>(
     "SELECT created_at FROM incident_updates WHERE incident_id = ? AND kind = 'update' AND created_at > ? ORDER BY created_at LIMIT 1",
     [row.id, row.created_at],
   );
-  if (!next) return null;
-  const s = secondsBetween(row.created_at, next.created_at);
-  return s >= 0 ? s : null;
+  if (next) candidates.push(next.created_at);
+  const claim = await db.get<{ at: string | null }>(
+    `SELECT MIN(at) AS at FROM (
+       SELECT a.at AS at FROM audit_log a
+        WHERE a.action = 'incident.role.claim' AND a.target_type = 'incident' AND a.target_id = ?
+          AND a.detail LIKE '%"engineering_lead"%'
+       UNION ALL
+       SELECT r.assigned_at AS at FROM incident_roles r WHERE r.incident_id = ? AND r.role = 'engineering_lead'
+     )`,
+    [row.id, row.id],
+  );
+  if (claim?.at) candidates.push(claim.at);
+  const valid = candidates.map((c) => secondsBetween(row.created_at, c)).filter((s) => s >= 0);
+  return valid.length ? Math.min(...valid) : null;
 }

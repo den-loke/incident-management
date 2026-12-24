@@ -11,6 +11,7 @@
 // re-nudging every minute once overdue, we stamp last_reminded_at (migration 0018)
 // and require a full threshold window since the last nudge too.
 
+import { isDrillsOnly } from "./drillsOnly";
 import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { scaledDurationMs } from "../timeScale";
@@ -126,8 +127,12 @@ export async function sweepStakeholderReminders(
   const db = new D1Db(env.DB);
   // Prefer the Customer Support Lead (owns comms); fall back to Engineering Lead.
   const rows = await db.all<OpenIncidentRow>(
+    // The clock runs from the last update from a PERSON (#616): automatic
+    // summaries and app-recorded events don't stop it. (incidents.last_updated_at
+    // still moves on a summary, for the card's and web's "last updated".)
     `SELECT i.id, i.severity, i.status,
-            i.last_updated_at, i.created_at, i.last_reminded_at, i.reminder_count,
+            (SELECT MAX(u.created_at) FROM incident_updates u WHERE u.incident_id = i.id AND u.kind = 'update') AS last_updated_at,
+            i.created_at, i.last_reminded_at, i.reminder_count,
             i.monitoring_until, i.soak_prompted_at,
             ic.channel AS channel,
             COALESCE(csl.slack_user_id, el.slack_user_id) AS lead,
@@ -226,10 +231,13 @@ export async function sweepStakeholderReminders(
       const sinceUpdate = nowMs - new Date(inc.last_updated_at ?? inc.created_at).getTime();
       if (sinceUpdate < threshold) continue; // still fresh
       const who = inc.lead ? `<@${inc.lead}>` : "<!channel>";
+      // Say how to post (#616): a plain "no change" in the channel isn't an update.
+      const cmd = isDrillsOnly(env) ? "/drill" : "/incident";
       text =
         `:hourglass_flowing_sand: ${who} — no update on this incident for ${elapsedLabel(env, sinceUpdate)} ` +
         `(${thresholdLabel(inc.severity, threshold)}). ` +
-        `Post an update for stakeholders — even "no change, still investigating" resets the clock.${tail}`;
+        `Post an update for stakeholders: press *Post update* on the pinned card, use \`${cmd} update <text>\`, ` +
+        `or mention me with it and press *Post update* on my reply. Even "no change, still investigating" counts once it's posted.${tail}`;
       action = "incident.stakeholder_reminder";
     }
 

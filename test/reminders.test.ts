@@ -27,6 +27,9 @@ async function seed(opts: {
     iso(opts.lastUpdatedMinsAgo + 5), iso(opts.lastUpdatedMinsAgo),
     opts.lastRemindedMinsAgo == null ? null : iso(opts.lastRemindedMinsAgo),
   ).run();
+  // The clock runs from the last update from a person (#616), so the seed has one.
+  await env.DB.prepare("INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, 'x', ?, ?)")
+    .bind(`iu_seed_${opts.id}`, opts.id, status, iso(opts.lastUpdatedMinsAgo)).run();
   if (opts.channel !== null) {
     await env.DB.prepare(
       "INSERT INTO incident_channels (channel, incident_id, do_id) VALUES (?, ?, ?)",
@@ -87,6 +90,7 @@ describe("stakeholder-waiting reminders", () => {
     const startMs = new Date(start).getTime();
     await env.DB.prepare("UPDATE incidents SET created_at = ?, last_updated_at = ? WHERE id = 'INC-SCALE'")
       .bind(start, start).run();
+    await env.DB.prepare("UPDATE incident_updates SET created_at = ? WHERE id = 'iu_seed_INC-SCALE'").bind(start).run();
 
     expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold - 1))).reminded).toBe(0);
     expect((await sweepStakeholderReminders(timerEnv, new Date(startMs + threshold))).reminded).toBe(1);
@@ -137,6 +141,7 @@ describe("stakeholder-waiting reminders", () => {
     const t0 = Date.now();
     await env.DB.prepare("UPDATE incidents SET created_at = ?, last_updated_at = ? WHERE id = 'INC-BO'")
       .bind(new Date(t0).toISOString(), new Date(t0).toISOString()).run();
+    await env.DB.prepare("UPDATE incident_updates SET created_at = ? WHERE id = 'iu_seed_INC-BO'").bind(new Date(t0).toISOString()).run();
     // Nudges land at 1x, then +1x, +2x, +4x, +8x threshold gaps.
     let at = T;
     for (let n = 0; n < 5; n++) {
@@ -151,9 +156,26 @@ describe("stakeholder-waiting reminders", () => {
     expect((await sweepStakeholderReminders(env as any, new Date(t0 + 1000 * T))).reminded).toBe(0);
     // An update after the last nudge re-arms the count.
     const upd = new Date(t0 + 1000 * T + 1).toISOString();
-    await env.DB.prepare("UPDATE incidents SET last_updated_at = ? WHERE id = 'INC-BO'").bind(upd).run();
+    await env.DB.prepare("INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES ('iu_bo_2', 'INC-BO', 'still on it', 'investigating', ?)").bind(upd).run();
     expect((await sweepStakeholderReminders(env as any, new Date(t0 + 1001 * T + 1))).reminded).toBe(1);
     expect(fake.posted[5].text).not.toContain("reminder ");
+  });
+
+  it("an automatic summary doesn't stop the clock; a person's update does; the text says how to post (#616)", async () => {
+    await seed({ id: "INC-SUM", severity: "sev1", lastUpdatedMinsAgo: 20, csl: "U_CSL" });
+    // A summary 2 minutes ago, and the incident's last_updated_at moved with it (as the sink does).
+    await env.DB.prepare("INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES ('iu_sum', 'INC-SUM', 'Progress: still looking.', 'investigating', ?, 'summary')").bind(iso(2)).run();
+    await env.DB.prepare("UPDATE incidents SET last_updated_at = ? WHERE id = 'INC-SUM'").bind(iso(2)).run();
+    expect((await sweepStakeholderReminders(env as any)).reminded).toBe(1);
+    const text = fake.posted[0].text;
+    expect(text).toContain("no update on this incident for ~20 min");
+    expect(text).toContain("press *Post update* on the pinned card, use `/incident update <text>`");
+    expect(text).not.toContain("resets the clock");
+
+    // A person's update 1 minute ago: fresh again.
+    await env.DB.prepare("INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES ('iu_hum', 'INC-SUM', '<@U1>: no change', 'investigating', ?)").bind(iso(1)).run();
+    await env.DB.prepare("UPDATE incidents SET last_reminded_at = NULL WHERE id = 'INC-SUM'").run();
+    expect((await sweepStakeholderReminders(env as any)).reminded).toBe(0);
   });
 
   it("falls back to the Engineering Lead, then @channel, when no CSL", async () => {
