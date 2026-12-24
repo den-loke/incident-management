@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { declareIncident, __setDeclareSlackClient } from "../src/incidents/commands";
 import { __setDashboardSlackClient, dashboardBlocks, ARCHIVE_ACTION } from "../src/incidents/dashboard";
-import { archiveIncident, unarchiveIncident, __setArchiveSlackClient } from "../src/incidents/archive";
+import { archiveIncident, unarchiveIncident, sweepAutoArchiveDrills, __setArchiveSlackClient } from "../src/incidents/archive";
 import { loadArchivedIncidents, loadStatus } from "../src/ui/statusPage";
 import { listIncidentHistory } from "../src/reporting/followups";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
@@ -139,5 +139,47 @@ describe("archiving (#624)", () => {
     expect(slack.posted.some((p) => p.channel === d.channelId && p.text.includes(`<@${PERSON}> archived this channel`))).toBe(true);
     expect(slack.archived).toContain(d.channelId);
     expect((await row(d.incidentId))!.archived_by).toBe(`slack:${PERSON}`);
+  });
+
+  it("drills archive themselves 7 days after they close; open drills, real incidents and fresh unarchives don't (#626)", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const now = new Date();
+    const ago = (d: number) => new Date(now.getTime() - d * day).toISOString();
+    const old = await declare("Auto: old drill", { drill: true, resolved: true });
+    const fresh = await declare("Auto: fresh drill", { drill: true, resolved: true });
+    const open = await declare("Auto: open drill", { drill: true });
+    const real = await declare("Auto: real force closed", { forceClosed: true });
+    const back = await declare("Auto: unarchived drill", { drill: true, resolved: true });
+    await env.DB.prepare("UPDATE incidents SET resolved_at = ? WHERE id IN (?, ?, ?)").bind(ago(8), old.incidentId, real.incidentId, back.incidentId).run();
+    await env.DB.prepare("UPDATE incidents SET resolved_at = ? WHERE id = ?").bind(ago(6), fresh.incidentId).run();
+    await env.DB.prepare("UPDATE incidents SET created_at = ? WHERE id = ?").bind(ago(30), open.incidentId).run();
+    await env.DB.prepare("UPDATE incidents SET unarchived_at = ? WHERE id = ?").bind(ago(3), back.incidentId).run();
+
+    await sweepAutoArchiveDrills(E, now);
+    expect((await row(old.incidentId))).toMatchObject({ archived_by: "system:auto-archive" });
+    expect(slack.archived).toContain(old.channelId);
+    expect(slack.posted.some((p) => p.channel === old.channelId && p.text.includes("Archived automatically, 7 days after this drill closed"))).toBe(true);
+    for (const r of [fresh, open, real, back]) expect((await row(r.incidentId))!.archived_at).toBeNull();
+    const audit = await env.DB.prepare("SELECT actor, source FROM audit_log WHERE action = 'incident.archive' AND target_id = ?").bind(old.incidentId).first<{ actor: string; source: string }>();
+    expect(audit).toEqual({ actor: "system:auto-archive", source: "system" });
+
+    // Unarchiving restarts the 7 days from the unarchive.
+    await unarchiveIncident(E, slack, old.incidentId, `web:${PERSON}`, "web");
+    await sweepAutoArchiveDrills(E, new Date(now.getTime() + day));
+    expect((await row(old.incidentId))!.archived_at).toBeNull();
+    await sweepAutoArchiveDrills(E, new Date(now.getTime() + 8 * day));
+    expect((await row(old.incidentId))!.archived_at).not.toBeNull();
+  });
+
+  it("works through a backlog a few at a time", async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 7; n++) ids.push((await declare(`Auto: backlog ${n}`, { drill: true, resolved: true })).incidentId);
+    const long = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000).toISOString();
+    for (const id of ids) await env.DB.prepare("UPDATE incidents SET resolved_at = ? WHERE id = ?").bind(long, id).run();
+    const first = await sweepAutoArchiveDrills(E);
+    expect(first.archived).toBeLessThanOrEqual(5);
+    await sweepAutoArchiveDrills(E);
+    await sweepAutoArchiveDrills(E);
+    for (const id of ids) expect((await row(id))!.archived_at).not.toBeNull();
   });
 });

@@ -48,6 +48,11 @@ export async function runOncallScheduled(
       // SEV1/SEV2 partner or minor incident still without an Engineering Lead
       // after its window: page Engineering on-call once (#368).
       await sweepUnclaimedLeadPages(env).catch(() => ({ paged: 0 }));
+      // Drills closed 7+ days ago archive themselves (#626), a few per tick.
+      {
+        const { sweepAutoArchiveDrills } = await import("../incidents/archive");
+        await sweepAutoArchiveDrills(env).catch(() => ({ archived: 0 }));
+      }
       // Overdue post-mortem follow-ups: DM the owner (#275). Self-throttled.
       await sweepActionItemNudges(env);
       // Partner status-page monitor: piggyback on the 1-min sweep but poll only

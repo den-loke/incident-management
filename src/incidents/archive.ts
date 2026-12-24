@@ -97,3 +97,43 @@ export async function unarchiveIncident(env: Env, slack: SlackClient, incidentId
   await recordAudit(env, { actor, action: "incident.unarchive", target_type: "incident", target_id: incidentId, source, detail: { channel: channelResult, ...(channelError ? { channel_error: channelError } : {}) } });
   return { ok: true, incidentId, channel: channelResult, ...(channelError ? { channelError } : {}) };
 }
+
+/** Drills archive themselves this long after they close, or after an unarchive (#626). */
+export const AUTO_ARCHIVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+/** At most this many per sweep, so a first-run backlog stays inside Slack's rate limits. */
+const AUTO_ARCHIVE_BATCH = 5;
+
+/**
+ * Cron (each minute): archive drills closed (resolved or force closed) at
+ * least 7 days ago, and not unarchived in the last 7 days, through the same
+ * path as the Archive button. One short line goes in the channel first.
+ * Open drills and real incidents (force closed or not) are never archived
+ * automatically. Best-effort: one failure doesn't stop the rest.
+ */
+export async function sweepAutoArchiveDrills(env: Env, now: Date = new Date()): Promise<{ archived: number }> {
+  const cutoff = new Date(now.getTime() - AUTO_ARCHIVE_AFTER_MS).toISOString();
+  const rows = await new D1Db(env.DB).all<{ id: string; channel: string | null }>(
+    `SELECT i.id, (SELECT c.channel FROM incident_channels c WHERE c.incident_id = i.id ORDER BY c.created_at DESC LIMIT 1) AS channel
+       FROM incidents i
+      WHERE i.is_drill = 1 AND i.status = 'resolved' AND i.archived_at IS NULL
+        AND i.resolved_at IS NOT NULL AND i.resolved_at <= ?
+        AND (i.unarchived_at IS NULL OR i.unarchived_at <= ?)
+      ORDER BY i.resolved_at ASC
+      LIMIT ?`,
+    [cutoff, cutoff, AUTO_ARCHIVE_BATCH],
+  );
+  const slack = archiveSlack(env);
+  let archived = 0;
+  for (const r of rows) {
+    try {
+      if (r.channel) {
+        await slack.postMessage(r.channel, ":file_cabinet: Archived automatically, 7 days after this drill closed. The record stays on the incident page.").catch(() => {});
+      }
+      const out = await archiveIncident(env, slack, r.id, "system:auto-archive", "system");
+      if (out.ok && !out.already) archived++;
+    } catch {
+      /* the next sweep tries again */
+    }
+  }
+  return { archived };
+}

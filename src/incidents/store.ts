@@ -224,7 +224,11 @@ export async function markAutoSummary(env: Env, updateId: string): Promise<void>
 
 /** Archive (a time and actor) or unarchive (null) an incident (#624). */
 export async function setArchived(env: Env, incidentId: string, at: string | null, by: string | null): Promise<void> {
-  await new D1Db(env.DB).run("UPDATE incidents SET archived_at = ?, archived_by = ? WHERE id = ?", [at, at ? by : null, incidentId]);
+  // Unarchiving stamps unarchived_at, so automatic archiving waits 7 days from it (#626).
+  await new D1Db(env.DB).run(
+    "UPDATE incidents SET archived_at = ?, archived_by = ?, unarchived_at = CASE WHEN ? IS NULL THEN ? ELSE unarchived_at END WHERE id = ?",
+    [at, at ? by : null, at, new Date().toISOString(), incidentId],
+  );
 }
 
 /** Set or clear when the problem really began (#606). created_at is never touched. */
