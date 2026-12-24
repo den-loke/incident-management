@@ -92,6 +92,40 @@ describe("reporting", () => {
     expect(r.mtta_seconds).toBe((60 + 300) / 2);
   });
 
+  it("MTTA counts the first posted update after the declare, with no opening update, ignoring events and facts (#604)", async () => {
+    const from = "2026-09-01T00:00:00.000Z";
+    const to = "2026-10-01T00:00:00.000Z";
+    // Declared with no description, so no opening update is stored. Never
+    // identified; resolved straight from investigating.
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, created_at, resolved_at, identified_at) VALUES ('U','U','resolved',?,?,?)",
+    )
+      .bind("2026-09-06T00:00:00.000Z", "2026-09-06T01:00:00.000Z", "2026-09-06T01:00:00.000Z")
+      .run();
+    // Events the app recorded (a lead taken at +1m, a page at +2m) are not a response.
+    await env.DB.prepare(
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES ('U1','U','Engineering Lead taken by <@U1>.','investigating','2026-09-06T00:01:00.000Z','event'), ('U2','U','Engineering on-call paged automatically.','investigating','2026-09-06T00:02:00.000Z','event')",
+    ).run();
+    // A fact dated before the declare doesn't count either.
+    await env.DB.prepare(
+      "INSERT INTO incident_facts (id, incident_id, occurred_at, body, added_by, added_at) VALUES ('fU','U','2026-09-05T23:00:00.000Z','errors began','web:U1','2026-09-06T00:03:00.000Z')",
+    ).run();
+    await upd("U3", "U", "2026-09-06T00:07:00.000Z"); // the first real response: +7m
+    await upd("U4", "U", "2026-09-06T00:20:00.000Z");
+    // Old shape still works: an opening update at the declare instant is skipped.
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, created_at, resolved_at, identified_at) VALUES ('V','V','resolved',?,?,?)",
+    )
+      .bind("2026-09-07T00:00:00.000Z", "2026-09-07T01:00:00.000Z", "2026-09-07T01:00:00.000Z")
+      .run();
+    await upd("V0", "V", "2026-09-07T00:00:00.000Z");
+    await upd("V1", "V", "2026-09-07T00:04:00.000Z");
+
+    const r = await buildReport(new D1Db(env.DB), from, to);
+    expect(r.mtta_seconds).toBe((420 + 240) / 2);
+    await env.DB.prepare("DELETE FROM incident_facts WHERE id = 'fU'").run();
+  });
+
   it("returns nulls when nothing resolved/acked", async () => {
     const r = await buildReport(new D1Db(env.DB), "2026-09-01T00:00:00.000Z", "2026-10-01T00:00:00.000Z");
     expect(r.mttr_seconds).toBeNull();
