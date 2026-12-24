@@ -122,14 +122,23 @@ export async function addItem(
   for (let n = 2; taken.has(id); n++) id = `${base}_${n}`;
   const position = items.reduce((max, i) => Math.max(max, i.position), -1) + 1;
   const now = new Date().toISOString();
-  if (kind === "regions") {
-    await env.DB.prepare("INSERT INTO regions (id, label, position, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, label, position, actor, now)
-      .run();
-  } else {
-    await env.DB.prepare("INSERT INTO components (id, name, status, updated_at, position) VALUES (?, ?, 'operational', ?, ?)")
-      .bind(id, label, now, position)
-      .run();
+  try {
+    if (kind === "regions") {
+      await env.DB.prepare("INSERT INTO regions (id, label, position, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(id, label, position, actor, now)
+        .run();
+    } else {
+      await env.DB.prepare("INSERT INTO components (id, name, status, updated_at, position) VALUES (?, ?, 'operational', ?, ?)")
+        .bind(id, label, now, position)
+        .run();
+    }
+  } catch (err) {
+    // A parallel add of the same label got in between the check above and this
+    // insert and took the id: that is a duplicate, not a server error.
+    if (/UNIQUE constraint failed/i.test(String((err as Error)?.message ?? err))) {
+      return { error: "duplicate_label", status: 409 };
+    }
+    throw err;
   }
   await afterChange(env, kind);
   return { ok: { id, label, position, archived: false, archived_at: null } };

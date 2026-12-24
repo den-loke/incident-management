@@ -239,6 +239,16 @@ describe("editable regions and components (#465)", () => {
     expect((await audit("component.archive")).map((a) => a.target_id)).toEqual(["cmp_gift_cards"]);
   });
 
+  it("parallel adds of the same label give one 201 and 409s, never a 500 (#632)", async () => {
+    const c = await cookie();
+    for (const [kind, label] of [["regions", "Parallel Region"], ["components", "Parallel Component"]] as const) {
+      const res = await Promise.all(Array.from({ length: 4 }, () => call("POST", `/api/lists/${kind}`, c, { label })));
+      const codes = res.map((r) => r.status).sort();
+      expect(codes.filter((x) => x === 201)).toHaveLength(1);
+      expect(codes.filter((x) => x === 409)).toHaveLength(3);
+    }
+  });
+
   it("refuses a malformed body", async () => {
     const c = await cookie();
     expect((await call("PATCH", "/api/lists/regions/au", c, {})).status).toBe(400);
