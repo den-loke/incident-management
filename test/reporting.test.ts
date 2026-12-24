@@ -89,7 +89,8 @@ describe("reporting", () => {
 
     const r = await buildReport(new D1Db(env.DB), from, to);
     expect(r.mttr_seconds).toBe((180 + 3600) / 2);
-    expect(r.mtta_seconds).toBe((60 + 300) / 2);
+    // Whichever comes first (#616): T's update at +2m beats its identify at +5m.
+    expect(r.mtta_seconds).toBe((60 + 120) / 2);
   });
 
   it("MTTA counts the first posted update after the declare, with no opening update, ignoring events and facts (#604)", async () => {
@@ -124,6 +125,28 @@ describe("reporting", () => {
     const r = await buildReport(new D1Db(env.DB), from, to);
     expect(r.mtta_seconds).toBe((420 + 240) / 2);
     await env.DB.prepare("DELETE FROM incident_facts WHERE id = 'fU'").run();
+  });
+
+  it("MTTA: an automatic summary never counts; the first Engineering Lead claim does (#616)", async () => {
+    const from = "2026-09-01T00:00:00.000Z";
+    const to = "2026-10-01T00:00:00.000Z";
+    await env.DB.prepare(
+      "INSERT INTO incidents (id, name, status, created_at, resolved_at, identified_at) VALUES ('W','W','resolved',?,?,?)",
+    )
+      .bind("2026-09-08T00:00:00.000Z", "2026-09-08T01:00:00.000Z", "2026-09-08T01:00:00.000Z")
+      .run();
+    // An automatic summary at +1m: not a person.
+    await env.DB.prepare(
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES ('W1','W','Progress so far.','investigating','2026-09-08T00:01:00.000Z','summary')",
+    ).run();
+    // Engineering Lead taken at +3m (audit row), a person's update at +10m.
+    await env.DB.prepare(
+      "INSERT INTO audit_log (id, at, actor, action, target_type, target_id, detail, source) VALUES ('aW', '2026-09-08T00:03:00.000Z', 'slack:U1', 'incident.role.claim', 'incident', 'W', '{\"role\":\"engineering_lead\",\"outcome\":\"claimed\"}', 'slack')",
+    ).run();
+    await upd("W2", "W", "2026-09-08T00:10:00.000Z");
+    const r = await buildReport(new D1Db(env.DB), from, to);
+    expect(r.mtta_seconds).toBe(180);
+    await env.DB.prepare("DELETE FROM audit_log WHERE id = 'aW'").run();
   });
 
   it("returns nulls when nothing resolved/acked", async () => {

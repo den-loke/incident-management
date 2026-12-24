@@ -552,7 +552,10 @@ export class Incident implements DurableObject {
             return false;
           }
           const now = await this.currentStatus(incidentId);
-          await this.buildSink().appendIncidentUpdate(incidentId, summary, now);
+          const update = await this.buildSink().appendIncidentUpdate(incidentId, summary, now);
+          // An automatic summary isn't an update from a person (#616).
+          const { markAutoSummary } = await import("./incidents/store");
+          await markAutoSummary(this.env, update.id).catch(() => {});
           const postedTs = await this.postCurrentSummary(slack, incidentId, channelId, summary);
           await auditSystem(this.env, "alarm", "incident.summary.auto", { type: "incident", id: incidentId }, {
             status: now,
