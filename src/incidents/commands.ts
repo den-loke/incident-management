@@ -418,7 +418,9 @@ export function statusChangeNotice(
     next === "monitoring" && soakMs
       ? `\n:alarm_clock: Checking back in ${soakDurationLabel(soakMs)}. Update reminders are paused until then.`
       : "";
-  return `${STATUS_NOTICE_EMOJI[next]} ${change}${who}${text}${soak}\n_:pushpin: Pinned incident summary updated._`;
+  // No "Pinned incident summary updated." line (#596): it was on every status
+  // change and only added noise; the pinned card still updates.
+  return `${STATUS_NOTICE_EMOJI[next]} ${change}${who}${text}${soak}`;
 }
 
 function statusLabel(status: IncidentStatus): string {
