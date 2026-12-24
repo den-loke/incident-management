@@ -125,7 +125,8 @@ export async function declareIncident(
   const stub = stubForIncident(env, incidentId);
 
   const res = await stub.fetch(
-    commandRequest({ cmd: "declare", name, body, id: incidentId, severity, routingPath }),
+    // The channel name pattern comes from the Worker's env (#618): the DO names the channel.
+    commandRequest({ cmd: "declare", name, body, id: incidentId, severity, routingPath, channelNamePattern: env.CHANNEL_NAME_PATTERN }),
   );
   const { channelId } = (await res.json()) as { channelId: string };
 

@@ -58,7 +58,10 @@ export class FakeSlackClient implements SlackClient {
     this.archived.push(channel);
   }
 
+  /** Tests: refuse a name already created, as Slack does (name_taken). Off by default. */
+  uniqueChannelNames = false;
   async createChannel(name: string): Promise<string> {
+    if (this.uniqueChannelNames && this.created.includes(name)) throw new Error("slack conversations.create failed: name_taken");
     const id = `C_${name}`;
     if (!this.channels.has(id)) this.channels.set(id, []);
     this.created.push(name);
