@@ -52,7 +52,7 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
-      setupFiles: ["./test/applyMigrations.ts"],
+      setupFiles: ["./test/applyMigrations.ts", "./test/offlineNetwork.ts"],
       // Never discover tests inside nested git worktrees (.worktrees/<branch>/):
       // vitest would double-collect them against the shared D1 and they collide.
       exclude: ["**/node_modules/**", "**/.worktrees/**"],
