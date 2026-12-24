@@ -78,6 +78,8 @@ export async function pageDrillOnCall(env: Env, incidentId: string, by: string):
   const alert = await db.get<AlertRow>("SELECT * FROM oncall_alerts WHERE id = ?", [id]);
   const { escalateNew } = await import("../oncall/escalation");
   await escalateNew(env, alert!);
+  const { recordTimelineEvent } = await import("./store");
+  await recordTimelineEvent(env, incidentId, `Drill on-call (<@${target.id}>) paged by <@${actor}>.`);
   await recordAudit(env, {
     actor: by.startsWith("web:") ? by : `slack:${by}`,
     action: "drill.page",

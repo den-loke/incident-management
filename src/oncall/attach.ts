@@ -115,7 +115,7 @@ export async function attachAlertToIncident(
   );
   try {
     await db.run(
-      "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
       [
         `iu_${crypto.randomUUID()}`,
         incidentId,

@@ -68,7 +68,7 @@ export async function setRoutingPath(
   if (!(await swapRoutingPath(env, incidentId, from, to))) return "unchanged";
 
   await db.run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
     [`iu_${crypto.randomUUID()}`, incidentId, `Response set to ${responseLabel(to, inc.severity)}.`, inc.status, new Date().toISOString()],
   );
 

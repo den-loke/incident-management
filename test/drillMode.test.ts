@@ -160,6 +160,9 @@ describe("paging the drill on-call", () => {
     const { incidentId, channelId } = await startDrill();
     const out = await pageDrillOnCall(pagingEnv(), incidentId, "UASKER00001");
     expect(out).toMatchObject({ result: "paged", target: ENG_A });
+    // On the timeline, as an event (#602).
+    const line = await env.DB.prepare("SELECT body, kind FROM incident_updates WHERE incident_id = ? AND body LIKE 'Drill on-call%'").bind(incidentId).first<{ body: string; kind: string }>();
+    expect(line).toEqual({ body: `Drill on-call (<@${ENG_A}>) paged by <@UASKER00001>.`, kind: "event" });
     const page = slack.postedBlocks.at(-1)!;
     expect(page.channel).toBe(channelId);
     expect(JSON.stringify(page.blocks)).toContain(`<@${ENG_A}>`);

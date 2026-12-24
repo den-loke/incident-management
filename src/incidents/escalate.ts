@@ -103,6 +103,15 @@ export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateAr
       (present ? `\n:white_check_mark: <@${a.target}> is already here.` : "")
     : `:warning: <@${a.from}> tried to escalate to <@${a.target}> but the direct message could not be delivered. Mention them here or try someone else.`;
   await slack.postMessage(a.channelId, text).catch(() => {});
+  // On the timeline too (#602), from every path (button, slash, @mention).
+  const { recordTimelineEvent } = await import("./store");
+  await recordTimelineEvent(
+    env,
+    a.incidentId,
+    delivered
+      ? `<@${a.from}> escalated to <@${a.target}>${present ? " (already in the channel)" : ""}.`
+      : `<@${a.from}> tried to escalate to <@${a.target}>, but the direct message couldn't be delivered.`,
+  );
   await auditSlack(env, a.from, "incident.escalate", { type: "incident", id: a.incidentId }, {
     target: a.target,
     via: a.via,

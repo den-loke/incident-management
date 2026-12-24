@@ -91,7 +91,7 @@ export async function setSeverity(
 
   // Record the change on the timeline at the incident's current status.
   await db.run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
     [
       uid("iu"),
       incidentId,
@@ -116,7 +116,7 @@ export async function setSeverity(
       keptFull = await swapRoutingPath(env, incidentId, path, "internal");
       if (keptFull) {
         await db.run(
-          "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
           [uid("iu"), incidentId, "Response kept at Full response: the Engineering Lead is engaged.", inc.status, nowIso()],
         );
       }
