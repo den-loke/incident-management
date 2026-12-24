@@ -187,17 +187,23 @@ export class Incident implements DurableObject {
     summary: string,
   ): Promise<string> {
     const text = neutralizeBroadcasts(summary);
-    const { currentSummaryBlock, refreshDashboard } = await import("./incidents/dashboard");
+    const { currentSummaryBlock } = await import("./incidents/dashboard");
     const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
+    await this.mirrorSummary(incidentId, text);
+    return ts;
+  }
+
+  /** Show a summary that was just posted on the pinned card too. */
+  private async mirrorSummary(incidentId: string, summary: string): Promise<void> {
     try {
       const { setCurrentSummary } = await import("./incidents/store");
-      await setCurrentSummary(this.env, incidentId, text);
+      const { refreshDashboard } = await import("./incidents/dashboard");
+      await setCurrentSummary(this.env, incidentId, neutralizeBroadcasts(summary));
       await refreshDashboard(this.env, incidentId);
     } catch {
       /* non-fatal: the card is a mirror; the summary is already posted */
     }
-    return ts;
   }
 
   /**
@@ -498,6 +504,8 @@ export class Incident implements DurableObject {
       const update = await this.buildSink().appendIncidentUpdate(incidentId, body, now);
       await this.state.storage.put(KEY.status, now);
       const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
+      // The loop now counts everything so far as covered, so the card must show it (#608).
+      await this.mirrorSummary(incidentId, body);
       await this.markSummarized(messages, coveredAt, { ts: postedTs, updateId: update.id });
     });
     return { ok: true };
@@ -556,9 +564,11 @@ export class Incident implements DurableObject {
     }
 
     // Only summarize/post when there is genuinely new activity (a person in the
-    // channel, or an update or status change; not our own posts), but always keep the loop alive so a quiet channel resumes
-    // updates once it speaks.
-    const fresh = (await this.freshMessages(messages)).length > 0 || (await this.hasFreshUpdate(incidentId));
+    // channel, or an update or status change; not our own posts), but always
+    // keep the loop alive so a quiet channel resumes updates once it speaks.
+    // A failed read counts as nothing new: it must not end the loop either.
+    const fresh =
+      (await this.freshMessages(messages)).length > 0 || (await this.hasFreshUpdate(incidentId).catch(() => false));
     if (fresh) {
       // Counted for usage reporting only (#176); never skips a tick.
       if (!overrides.summarizer && !isBypass(this.env)) await recordAiCall(this.env);

@@ -396,10 +396,15 @@ describe("Incident DO lifecycle", () => {
       expect(summarizer.calls).toHaveLength(3);
 
       // Nor does an on-demand summary, which is stored as an ordinary update.
+      // It covers everything so far, so the card carries it.
+      vi.spyOn(summarizer, "summarize").mockResolvedValueOnce("All receipts printed, watching the queue.");
       await stub.fetch(command({ cmd: "summarize" }));
-      expect(summarizer.calls).toHaveLength(4);
+      const card = await env.DB.prepare("SELECT current_summary FROM incidents WHERE id = ?")
+        .bind(incidentId)
+        .first<{ current_summary: string }>();
+      expect(card?.current_summary).toBe("All receipts printed, watching the queue.");
       await tick();
-      expect(summarizer.calls).toHaveLength(4);
+      expect(summarizer.calls).toHaveLength(3);
     } finally {
       vi.useRealTimers();
     }
