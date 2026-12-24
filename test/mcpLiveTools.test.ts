@@ -126,6 +126,38 @@ describe("MCP live-response tools", () => {
     expect(await audit(id, "incident.update.post")).toMatchObject({ actor: `mcp:${AGENT}`, source: "mcp", detail: JSON.stringify({ status: null, agent_token_id: TOKEN_ID }) });
   });
 
+  it.each([
+    ["not_in_channel", /couldn't be posted to the incident's Slack channel\. Don't post it again/],
+    ["is_archived", /archived or gone\. Don't post it again/],
+  ])("post_update and set_status say so when the update is saved but Slack refuses it: %s (#581)", async (code, message) => {
+    const id = await raise();
+    class RefusingSlack extends FakeSlackClient {
+      override async postMessage(): Promise<string> {
+        throw new Error(`slack chat.postMessage failed: ${code}`);
+      }
+    }
+    __setIncidentClientOverrides({ slack: () => new RefusingSlack(false), summarizer: () => new FakeSummarizer(true) });
+
+    const update = await call("post_update", { incident_id: id, body: `Unseen progress, ${code}` });
+    // Not an error: it was saved, and an agent that retried would post it twice.
+    expect(update.isError).toBe(false);
+    expect(JSON.parse(update.content[0].text)).toEqual({
+      incident_id: id, posted: false, warning: "slack_post_failed", message: expect.stringMatching(message),
+    });
+
+    const status = await call("set_status", { incident_id: id, status: "identified", note: `Unseen cause, ${code}` });
+    expect(status.isError).toBe(false);
+    expect(JSON.parse(status.content[0].text)).toEqual({
+      incident_id: id, status: "identified", warning: "slack_post_failed", message: expect.stringMatching(message),
+    });
+
+    // Both are on the timeline once, and the status change applied. (Matched by
+    // code: raise() folds into the still-open incident of the same title.)
+    const rows = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE ?").bind(id, `%Unseen%${code}`).all();
+    expect(rows.results).toHaveLength(2);
+    expect(await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first()).toEqual({ status: "identified" });
+  });
+
   it.each(["investigating", "identified", "monitoring"])("set_status accepts %s and audits the token identity", async (status) => {
     const id = await raise();
     const r = await call("set_status", { incident_id: id, status, note: "Bad config push <!channel>", actor: "human-spoof" });
