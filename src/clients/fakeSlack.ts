@@ -92,8 +92,8 @@ export class FakeSlackClient implements SlackClient {
     if (this.log) console.log(`[fake-slack] postEphemeralBlocks(${channel}, ${user}): ${text}`);
   }
 
-  async postBlocks(channel: string, text: string, blocks: unknown[]): Promise<string> {
-    const ts = await this.postMessage(channel, text);
+  async postBlocks(channel: string, text: string, blocks: unknown[], threadTs?: string): Promise<string> {
+    const ts = await this.postMessage(channel, text, threadTs);
     this.postedBlocks.push({ channel, text, blocks, ts });
     return ts;
   }

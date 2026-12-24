@@ -437,6 +437,23 @@ async function routeEvent(
       intent.action === "summarize" &&
       (isQuestion(event.text ?? "") ||
         (await (await import("../incidents/openGuard")).isIncidentResolved(env, row.incident_id)));
+    // A statement, not a question ("no change", "everyone is good to go", #614):
+    // offer it as an update with a button. Nothing is posted until it's pressed,
+    // and it's only ever an update, never a status change or a resolve.
+    if (intent.action === "unknown" && !readOnlySummary) {
+      const { looksLikeUpdate, offerUpdate } = await import("../incidents/updateSuggestion");
+      const { isIncidentResolved } = await import("../incidents/openGuard");
+      if (looksLikeUpdate(event.text ?? "") && !(await isIncidentResolved(env, row.incident_id))) {
+        const ts = await offerUpdate(env, buildRouterSlack(env), {
+          incidentId: row.incident_id,
+          channel: event.channel,
+          threadTs: answerThreadTs(event) ?? event.ts ?? "",
+          from: event.user ?? "there",
+          raw: event.text ?? "",
+        }).catch(() => null);
+        if (ts) return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "update-offered" };
+      }
+    }
     if (intent.action === "unknown" || readOnlySummary) {
       // Not a mutating command — treat it as a QUESTION and answer it in natural
       // language, grounded in the incident's real state (status, severity, roles,
