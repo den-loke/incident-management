@@ -112,6 +112,54 @@ async function fireLevel(env: Env, alert: AlertRow, level: number): Promise<void
     delivered: results.filter((r) => r.ok).length,
     failed: results.filter((r) => !r.ok).length,
   });
+  await showPageProgress(env, alert, level, target, results);
+}
+
+const DELIVERY_WORD: Record<string, string> = { slack: "Slack message", sms: "text", voice: "call" };
+
+/**
+ * Paging visibility (#637), best-effort. On the incident's timeline: the page
+ * moving on to the next person, the channel broadcast, nobody on call to page,
+ * and failed deliveries. The page messages get their status line rewritten
+ * once there is more than one step or a failure, and the pinned card follows.
+ */
+async function showPageProgress(
+  env: Env,
+  alert: AlertRow,
+  level: number,
+  target: Responder | null,
+  results: { channel: string; ok: boolean }[],
+): Promise<void> {
+  try {
+    const failed = results.filter((r) => !r.ok).map((r) => DELIVERY_WORD[r.channel] ?? r.channel);
+    if (alert.incident_id) {
+      const { recordTimelineEvent } = await import("../incidents/store");
+      const minutes = Number(env.ONCALL_ACK_TIMEOUT_MIN) > 0 ? Number(env.ONCALL_ACK_TIMEOUT_MIN) : DEFAULT_ACK_TIMEOUT_MIN;
+      const lines: string[] = [];
+      if (level >= MAX_LEVEL) {
+        lines.push(`Page sent to everyone in the channel: nobody acknowledged after ${minutes} min at each step.`);
+      } else if (!target) {
+        lines.push(level === 0 ? "Page sent, but nobody is on call to page." : "Nobody else is on call to move the page on to.");
+      } else if (level > 0) {
+        lines.push(`Page moved on to <@${target.id}>: nobody acknowledged after ${minutes} min.`);
+      }
+      if (failed.length) {
+        const to = target ? ` to <@${target.id}>` : "";
+        lines.push(`Page${to} not delivered by ${failed.join(" or ")}.`);
+      }
+      for (const l of lines) await recordTimelineEvent(env, alert.incident_id, l);
+    }
+    if (level > 0 || failed.length) {
+      const fresh = await getAlert(env, alert.id);
+      if (fresh) await refreshAlertMessages(env, fresh, await latestAck(new D1Db(env.DB), alert.id));
+    }
+    if (alert.incident_id) {
+      const { refreshDashboard } = await import("../incidents/dashboard");
+      await refreshDashboard(env, alert.incident_id);
+    }
+  } catch {
+    /* visibility only: the page itself already went out */
+  }
 }
 
 /**
@@ -343,6 +391,20 @@ export async function ackAlert(
   // Show the ack on the page itself so nobody else acks it again (#185).
   const acked = await getAlert(env, alertId);
   if (acked) await refreshAlertMessages(env, acked, await latestAck(db, alertId));
+  // On the incident's timeline and card too (#637). Acknowledging never makes anyone the lead.
+  // An attach acks it as part of adding it, and says so itself.
+  if (acked?.incident_id && acked.attached_by !== userId) {
+    try {
+      const { recordTimelineEvent } = await import("../incidents/store");
+      const { ackerLabel } = await import("./notifier");
+      const by = ackerLabel(userId);
+      await recordTimelineEvent(env, acked.incident_id, by === "phone" ? "Page acknowledged by phone." : `${by} acknowledged the page.`);
+      const { refreshDashboard } = await import("../incidents/dashboard");
+      await refreshDashboard(env, acked.incident_id);
+    } catch {
+      /* best-effort */
+    }
+  }
   return { result: "acked", alertId };
 }
 

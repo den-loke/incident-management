@@ -527,6 +527,15 @@ export async function refreshAlertMessages(
     notes.push(`Fired again ${times}, last at ${slackTime(alert.last_fired_at)}.`);
   }
   if (ack) notes.push(`Acked by ${ackerLabel(ack.by)} at ${slackTime(ack.at)}. Escalation stopped.`);
+  // Who was paged, how, and where it moved on to (#637).
+  let ladder: string | null = null;
+  try {
+    const { alertPage, pageLine } = await import("./pagingStatus");
+    const page = await alertPage(env, alert.id);
+    if (page && (page.steps.length > 1 || page.failed_deliveries > 0)) ladder = `Paged: ${pageLine(page, { outcome: false, label: false })}`;
+  } catch {
+    /* best-effort */
+  }
   if (inc) {
     notes.push(
       alert.attached_by
@@ -535,6 +544,7 @@ export async function refreshAlertMessages(
     );
   }
   if (notes.length) lines.push(`_${notes.join(" ")}_`);
+  if (ladder) lines.push(ladder);
 
   const buttons: unknown[] = [];
   // External notices never page, so they never had an Ack button.

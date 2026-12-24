@@ -10,6 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
 import { IncidentActions, PendingResolveBanner } from "@/components/IncidentActions";
 import { PostmortemSection } from "@/components/PostmortemSection";
+import { PagingSection } from "@/components/PagingSection";
 import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
@@ -870,6 +871,7 @@ export function IncidentDetailPage({
           {/* Two-column: timeline (main) + properties rail (side). */}
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="space-y-4">
+              <PagingSection incidentId={incident.id} refreshKey={incident.updates.length} />
               <IncidentTimeline incident={incident} names={data.user_names} onChange={onChange} />
               {incident.force_closed_at ? (
                 // Force closed (#557): no post-mortem, and out of metrics.
