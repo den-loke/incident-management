@@ -443,7 +443,7 @@ export class Incident implements DurableObject {
   }
 
   /** Resolve the incident, post a final update, and stop the alarm loop. */
-  private async resolve(body?: string, forced = false): Promise<{ ok: true; already?: true }> {
+  private async resolve(body?: string, forced = false): Promise<{ ok: true; already?: true; slackError?: string }> {
     // Idempotent: a second resolve (a duplicate confirm, a retry) must not post
     // "Incident resolved" again or add another Resolved timeline entry.
     if (await this.isResolved()) return { ok: true, already: true };
@@ -458,19 +458,28 @@ export class Incident implements DurableObject {
     );
     await this.state.storage.put(KEY.status, "resolved");
 
+    // The incident is resolved above. If the channel post fails (the channel was
+    // archived, Slack is down) do not throw: a throw reached the web as a 500 for
+    // a resolve that had worked, and skipped stopping the alarm loop (#635).
     const slack = this.buildSlack();
-    if (forced) {
-      // A force close (#557) says so, and never goes to Statuspage: it was not a real incident.
-      await this.postAndRecord(slack, incidentId, channelId, `:no_entry_sign: ${body ?? "This incident was force closed."}`);
-    } else {
-      await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
-      await this.proposeStatuspage(slack, incidentId, body ?? "This incident has been resolved.", "resolved");
+    let slackError: string | undefined;
+    try {
+      if (forced) {
+        // A force close (#557) says so, and never goes to Statuspage: it was not a real incident.
+        await this.postAndRecord(slack, incidentId, channelId, `:no_entry_sign: ${body ?? "This incident was force closed."}`);
+      } else {
+        await this.postAndRecord(slack, incidentId, channelId, body ? `:white_check_mark: *Incident resolved.* ${body}` : ":white_check_mark: *Incident resolved.*");
+        await this.proposeStatuspage(slack, incidentId, body ?? "This incident has been resolved.", "resolved");
+      }
+    } catch (e) {
+      slackError = e instanceof Error ? e.message : String(e);
+      console.error(`[incident] ${incidentId}: resolved, but the channel post failed: ${slackError}`);
     }
 
     // Stop the loop: cancel any pending alarm so alarm() never reschedules.
     await this.state.storage.deleteAlarm();
 
-    return { ok: true };
+    return slackError ? { ok: true, slackError } : { ok: true };
   }
 
   /**

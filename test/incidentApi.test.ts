@@ -290,6 +290,28 @@ describe("incident management API", () => {
     expect((inc as any)?.resolved_at).not.toBeNull();
   });
 
+  it("confirming a resolve whose channel was archived still resolves and does not throw (#635)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (
+      await post("/api/incidents", cookie, { name: "Archived at resolve" })
+    ).json()) as { incidentId: string };
+    await post(`/api/incidents/${incidentId}/resolve`, cookie, { body: "fixed" });
+
+    class ArchivedSlack extends FakeSlackClient {
+      override async postMessage(): Promise<string> {
+        throw new Error("slack chat.postMessage failed: is_archived");
+      }
+    }
+    __setIncidentClientOverrides({
+      slack: () => new ArchivedSlack(false),
+      summarizer: () => new FakeSummarizer(true),
+    });
+    const outcome = await confirmResolve(env as any, incidentId, "web:U_OTHER");
+    expect(outcome.ok).toBe(true);
+    const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string }>();
+    expect(inc?.status).toBe("resolved");
+  });
+
   it("refuses updates, severity changes and resolve requests on a resolved incident (409)", async () => {
     const cookie = await authedCookie();
     const { incidentId } = (await (await post("/api/incidents", cookie, { name: "Done" })).json()) as { incidentId: string };
