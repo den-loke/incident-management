@@ -169,6 +169,8 @@ export interface IncidentUpdate {
   body: string;
   status: IncidentStatus;
   created_at: string;
+  /** 'update' for a posted update or summary; 'event' for a line the app records (#602). */
+  kind?: "update" | "event";
 }
 
 export interface OpenIncidentInput {

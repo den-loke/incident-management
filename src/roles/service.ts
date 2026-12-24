@@ -214,6 +214,11 @@ export async function claimRole(
   if (!changed) return { kind: "unchanged" };
   const outcome: ClaimOutcome = previous ? { kind: "takeover", previous } : { kind: "claimed" };
 
+  if (outcome.kind === "claimed") {
+    // The first holder of a role goes on the timeline too (#602).
+    const { recordTimelineEvent } = await import("../incidents/store");
+    await recordTimelineEvent(env, incidentId, `${ROLE_LABEL[role]} taken by <@${slackUserId}>.`);
+  }
   if (outcome.kind === "takeover") {
     // Record the hand-off on the timeline (web Activity + post-mortem draft)
     // at the incident's current status. Best-effort: never lose the claim.
@@ -221,7 +226,7 @@ export async function claimRole(
       const inc = await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
       if (inc) {
         await db.run(
-          "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
           [
             `iu_${crypto.randomUUID()}`,
             incidentId,

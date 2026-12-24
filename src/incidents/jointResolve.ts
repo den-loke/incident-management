@@ -62,7 +62,7 @@ async function recordSignoffStep(env: Env, incidentId: string, body: string): Pr
     const inc = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
     if (!inc) return;
     await env.DB.prepare(
-      "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
     )
       .bind(`iu_${crypto.randomUUID()}`, incidentId, body, inc.status, new Date().toISOString())
       .run();

@@ -173,6 +173,7 @@ describe("role claims follow the routing path (#160)", () => {
   });
   afterEach(async () => {
     __setRolesSlackClient(undefined);
+    await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id IN ('inc_ext', 'inc_int')").run();
     await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id IN ('inc_ext', 'inc_int')").run();
     await env.DB.prepare("DELETE FROM incidents WHERE id IN ('inc_ext', 'inc_int')").run();
   });

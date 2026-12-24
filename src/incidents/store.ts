@@ -88,7 +88,10 @@ export async function swapIncidentField(
   return res.meta?.changes === 1;
 }
 
-/** Append a system line to the incident timeline at the given status. */
+/**
+ * Append a system line (an event, not a person's update) to the incident
+ * timeline at the given status. Marked kind = 'event' (#602).
+ */
 export async function recordTimelineEntry(
   env: Env,
   incidentId: string,
@@ -96,9 +99,23 @@ export async function recordTimelineEntry(
   status: IncidentStatus,
 ): Promise<void> {
   await new D1Db(env.DB).run(
-    "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
     [`iu_${crypto.randomUUID()}`, incidentId, body, status, new Date().toISOString()],
   );
+}
+
+/**
+ * Record that something happened (#602): a lead taken, an escalation, an
+ * automatic page. Timeline only, no channel message, at the incident's current
+ * status. Best-effort: never throws, so the action itself is never lost.
+ */
+export async function recordTimelineEvent(env: Env, incidentId: string, body: string): Promise<void> {
+  try {
+    const inc = await new D1Db(env.DB).get<{ status: IncidentStatus }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+    if (inc) await recordTimelineEntry(env, incidentId, body, inc.status);
+  } catch {
+    /* the action stands without its timeline line */
+  }
 }
 
 /** Rows a statement changed (0 when the driver reports nothing). */

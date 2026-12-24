@@ -114,6 +114,12 @@ async function pageForLead(env: Env, r: Candidate, nowIso: string): Promise<bool
   const alert = await db.get<AlertRow>("SELECT * FROM oncall_alerts WHERE id = ?", [alertId]);
   const { escalateNew } = await import("../oncall/escalation");
   await escalateNew(env, alert!);
+  const { recordTimelineEvent } = await import("./store");
+  await recordTimelineEvent(
+    env,
+    r.id,
+    `${r.is_drill === 1 ? "Drill on-call" : "Engineering on-call"} paged automatically: ${sev} with no Engineering Lead after ${minutes} min.`,
+  );
   await auditSystem(env, "cron", "incident.lead_unclaimed.page", { type: "incident", id: r.id }, {
     alert_id: alertId,
     severity: r.severity,

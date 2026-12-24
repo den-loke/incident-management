@@ -42,6 +42,7 @@ describe("RoleStore", () => {
     ).run();
   });
   afterEach(async () => {
+    await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = 'inc_roles_store'").run();
     await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id = 'inc_roles_store'").run();
     await env.DB.prepare("DELETE FROM incidents WHERE id = 'inc_roles_store'").run();
   });
@@ -90,6 +91,7 @@ describe("interactivity endpoint", () => {
   beforeEach(() => __setRolesSlackClient(() => new FakeSlackClient(false)));
   afterEach(async () => {
     __setRolesSlackClient(undefined);
+    await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = 'inc_role'").run();
     await env.DB.prepare("DELETE FROM incident_roles WHERE incident_id = 'inc_role'").run();
     await env.DB.prepare("DELETE FROM incident_channels WHERE incident_id = 'inc_role'").run();
     await env.DB.prepare("DELETE FROM incidents WHERE id = 'inc_role'").run();

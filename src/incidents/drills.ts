@@ -120,6 +120,7 @@ const CHILD_TABLES = [
   "incident_external_links",
   "incident_channels",
   "incident_lead_pages",
+  "incident_facts", // #600
 ] as const;
 
 export interface PurgeResult {

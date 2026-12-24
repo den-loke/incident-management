@@ -50,7 +50,7 @@ async function clean() {
   for (const id of ids) {
     await env.DB.prepare("DELETE FROM oncall_escalations WHERE alert_id IN (SELECT id FROM oncall_alerts WHERE incident_id = ?)").bind(id).run();
     await env.DB.prepare("DELETE FROM oncall_alerts WHERE incident_id = ?").bind(id).run();
-    for (const t of ["incident_lead_pages", "incident_roles", "incident_channels"]) {
+    for (const t of ["incident_updates", "incident_lead_pages", "incident_roles", "incident_channels"]) {
       await env.DB.prepare(`DELETE FROM ${t} WHERE incident_id = ?`).bind(id).run();
     }
     await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
@@ -92,6 +92,9 @@ describe("page Engineering on-call when a severity-driven Full response has no E
     await sweepUnclaimedLeadPages(env as any);
     await sweepUnclaimedLeadPages(env as any);
     expect(await alertsFor(id)).toHaveLength(1);
+    // On the timeline once, as an event (#602).
+    const lines = await env.DB.prepare("SELECT body, kind FROM incident_updates WHERE incident_id = ? AND body LIKE '%paged automatically%'").bind(id).all<{ body: string; kind: string }>();
+    expect(lines.results).toEqual([{ body: "Engineering on-call paged automatically: SEV1 with no Engineering Lead after 5 min.", kind: "event" }]);
   });
 
   it("SEV2 minor incident waits 10 min", async () => {
