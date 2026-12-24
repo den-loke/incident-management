@@ -139,7 +139,8 @@ describe("paging an incident (#637)", () => {
   it("puts each step, failed texts and the acknowledgement on the timeline, the page message and the card", async () => {
     __setNotifierTwilioClient(() => new FailingSms());
     const id = `alert_pgv_${crypto.randomUUID()}`;
-    await insertIncidentPage(E, { id, source: "lead_unclaimed", title: "INC needs a lead", body: "b", severity: "sev1", receivedAt: new Date().toISOString(), incidentId: INC, attachedBy: null, isDrill: false });
+    // attachedBy = who asked for the page, as a drill page records it: their own ack still shows (#637).
+    await insertIncidentPage(E, { id, source: "lead_unclaimed", title: "INC needs a lead", body: "b", severity: "sev1", receivedAt: new Date().toISOString(), incidentId: INC, attachedBy: RESP[1], isDrill: false });
     const alert = (await env.DB.prepare("SELECT * FROM oncall_alerts WHERE id = ?").bind(id).first<AlertRow>())!;
     await escalateNew(E, alert);
     expect(await timeline()).toContain(`Page to <@${RESP[0]}> not delivered by text.`);

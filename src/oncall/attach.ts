@@ -129,7 +129,7 @@ export async function attachAlertToIncident(
   }
 
   // Stop the ladder; ackAlert rewrites the page when it acks.
-  const acked = await ackAlert(env, alertId, by).catch(() => null);
+  const acked = await ackAlert(env, alertId, by, { viaAttach: true }).catch(() => null);
   if (acked?.result !== "acked") {
     const fresh = await getAlert(env, alertId);
     if (fresh) await refreshAlertMessages(env, fresh, await latestAck(db, alertId));
