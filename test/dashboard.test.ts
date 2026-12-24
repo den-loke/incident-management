@@ -429,9 +429,11 @@ describe("latestUpdateParts / statusChangeNotice (#224)", () => {
   it("announces the change, who made it and the note", () => {
     const n = statusChangeNotice("identified", "monitoring", "<@U1>", "4.17 is live");
     expect(n).toContain("Status changed from Identified to *Monitoring* by <@U1>: 4.17 is live");
-    expect(n).toContain("Pinned incident summary updated");
+    // No "Pinned incident summary updated." line (#596).
+    expect(n).not.toMatch(/Pinned incident summary|:pushpin:/);
+    expect(n).toBe(":eyes: Status changed from Identified to *Monitoring* by <@U1>: 4.17 is live");
   });
   it("no previous status or no note still reads well", () => {
-    expect(statusChangeNotice(undefined, "identified", undefined, undefined)).toMatch(/^:wrench: Status set to \*Identified\*\.\n/);
+    expect(statusChangeNotice(undefined, "identified", undefined, undefined)).toBe(":wrench: Status set to *Identified*.");
   });
 });
