@@ -222,6 +222,11 @@ export async function markAutoSummary(env: Env, updateId: string): Promise<void>
   await new D1Db(env.DB).run("UPDATE incident_updates SET kind = 'summary' WHERE id = ?", [updateId]);
 }
 
+/** Archive (a time and actor) or unarchive (null) an incident (#624). */
+export async function setArchived(env: Env, incidentId: string, at: string | null, by: string | null): Promise<void> {
+  await new D1Db(env.DB).run("UPDATE incidents SET archived_at = ?, archived_by = ? WHERE id = ?", [at, at ? by : null, incidentId]);
+}
+
 /** Set or clear when the problem really began (#606). created_at is never touched. */
 export async function setStartedAt(env: Env, incidentId: string, startedAt: string | null, by: string | null): Promise<void> {
   await new D1Db(env.DB).run("UPDATE incidents SET started_at = ?, started_at_by = ? WHERE id = ?", [startedAt, startedAt ? by : null, incidentId]);

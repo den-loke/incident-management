@@ -466,6 +466,64 @@ function localNow(): string {
   return d.toISOString().slice(0, 16);
 }
 
+/** Closed and a drill or force closed: can be archived (#624). */
+export function isArchivable(i: Incident): boolean {
+  return i.status === "resolved" && (!!i.is_drill || !!i.force_closed_at);
+}
+
+/**
+ * Archive or unarchive a closed drill or force-closed incident (#624). Archive
+ * closes the Slack channel for everyone and takes it out of the lists; the
+ * record stays here. Asks first.
+ */
+function ArchiveBar({ incident, names, onChange }: { incident: Incident; names?: Record<string, string>; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!incident.archived_at && !isArchivable(incident)) return null;
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      onChange();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't do that.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-md bg-muted/50 px-3 py-2 text-sm" data-testid="archive-bar">
+      {incident.archived_at ? (
+        <>
+          <span>
+            Archived {fmt(incident.archived_at)}
+            {incident.archived_by ? ` by ${actorLabel(incident.archived_by, names)}` : ""}. It's left out of the lists; nothing was deleted.
+          </span>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => api.unarchiveIncident(incident.id))}>Unarchive</Button>
+        </>
+      ) : (
+        <>
+          <span className="text-muted-foreground">Closed. Archive it to close its Slack channel and take it out of the lists.</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm("Archive this incident? Its Slack channel is archived for everyone and it leaves the lists. Nothing is deleted, and it can be unarchived here.")) {
+                void run(() => api.archiveIncident(incident.id));
+              }
+            }}
+          >
+            Archive
+          </Button>
+        </>
+      )}
+      {error ? <span className="text-xs text-destructive">{error}</span> : null}
+    </div>
+  );
+}
+
 /** A datetime-local value for an ISO time, in the browser's zone. */
 function localValue(iso: string): string {
   const d = new Date(iso);
@@ -794,6 +852,7 @@ export function IncidentDetailPage({
 
           {incident.is_drill ? <DrillBanner incidentId={incident.id} open={open} /> : null}
           <SoakHint status={incident.status} until={incident.monitoring_until} />
+          <ArchiveBar incident={incident} names={data.user_names} onChange={onChange} />
           <MaintenanceHint windows={incident.maintenance} />
 
           {open ? (

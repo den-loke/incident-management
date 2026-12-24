@@ -586,7 +586,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill and force_closed (true = ended by a force close, not a normal resolve). Real incidents that were force closed are never listed.",
+      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill and force_closed (true = ended by a force close, not a normal resolve). Real incidents that were force closed are never listed. Archived incidents are left out unless include_archived is true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -597,6 +597,10 @@ export const MCP_TOOLS: ToolDef[] = [
           type: "boolean",
           description: "Also list drills (practice incidents), each marked is_drill, and force_closed if it was force closed. Default false. Use it for what is open or running right now.",
         },
+        include_archived: {
+          type: "boolean",
+          description: "Also list archived incidents (archived drills and force-closed incidents, #624). Default false.",
+        },
       },
     },
     handler: async (env, args) => {
@@ -604,7 +608,8 @@ export const MCP_TOOLS: ToolDef[] = [
       const routing_path = routingPathArg(args.routing_path);
       const limit = limitArg(args.limit);
       const include_drills = booleanArg(args.include_drills, "include_drills") ?? false;
-      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit, include_drills }) };
+      const include_archived = booleanArg(args.include_archived, "include_archived") ?? false;
+      return { incidents: await listIncidentHistory(new D1Db(env.DB), { severity, routing_path, limit, include_drills, include_archived }) };
     },
   },
   {

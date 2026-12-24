@@ -21,6 +21,8 @@ export interface SlackClient {
   createChannel(name: string): Promise<string>;
   /** Archive a channel (conversations.archive). Used to clean up drill channels. */
   archiveChannel(channel: string): Promise<void>;
+  /** conversations.unarchive (#624). Optional: a fake may not have it. */
+  unarchiveChannel?(channel: string): Promise<void>;
   /** Post a message to a channel; returns the posted message ts. With
    * `threadTs`, the message is a threaded reply under that message. */
   postMessage(channel: string, text: string, threadTs?: string): Promise<string>;
@@ -130,6 +132,15 @@ export class WebApiSlackClient implements SlackClient {
       { name },
     );
     return data.channel.id;
+  }
+
+  async unarchiveChannel(channel: string): Promise<void> {
+    try {
+      await this.call("conversations.unarchive", { channel });
+    } catch (e) {
+      // Not archived is the outcome we wanted.
+      if (!String(e).includes("not_archived")) throw e;
+    }
   }
 
   async archiveChannel(channel: string): Promise<void> {

@@ -4,6 +4,7 @@
 // same way as Events API requests. We handle `block_actions` for role claims.
 // See ROADMAP.md and docs/ARCHITECTURE.md §4.
 
+import { ARCHIVE_ACTION } from "../incidents/dashboard";
 import { slackClientFor } from "../clients/deps";
 import { SUGGEST_UPDATE_EDIT_ACTION, SUGGEST_UPDATE_POST_ACTION, postSuggestedUpdate, suggestionForEdit } from "../incidents/updateSuggestion";
 import { FORCE_CLOSE_CONFIRM_ACTION, forceCloseIncident } from "../incidents/forceClose";
@@ -152,6 +153,28 @@ export async function handleSlackInteractivity(
     if (action?.action_id === DECLARE_SEV_ACTION) {
       const view = payload.view as { id?: string; hash?: string; private_metadata?: string } | undefined;
       ctx.waitUntil(refreshDeclareModal(env, view, action?.selected_option?.value).catch(() => false));
+      return new Response(null, { status: 200 });
+    }
+    // Archive from the closed card (#624): Slack already asked to confirm.
+    if (action?.action_id === ARCHIVE_ACTION && payload.channel?.id && payload.user?.id) {
+      const channel = payload.channel.id;
+      const userId = payload.user.id;
+      ctx.waitUntil(
+        (async () => {
+          const row = await new D1Db(env.DB).get<{ incident_id: string }>("SELECT incident_id FROM incident_channels WHERE channel = ?", [channel]);
+          if (!row) return;
+          const { archiveIncident, archiveSlack } = await import("../incidents/archive");
+          const slack = archiveSlack(env);
+          // Say so while the channel can still be posted in.
+          const ok = await new D1Db(env.DB).get<{ x: number }>(
+            "SELECT 1 AS x FROM incidents WHERE id = ? AND status = 'resolved' AND archived_at IS NULL AND (is_drill = 1 OR force_closed_at IS NOT NULL)",
+            [row.incident_id],
+          );
+          if (ok) await slack.postMessage(channel, `:file_cabinet: <@${userId}> archived this channel. The record stays on the incident page.`).catch(() => {});
+          const r = await archiveIncident(env, slack, row.incident_id, `slack:${userId}`, "slack");
+          if (!r.ok) await slack.postEphemeral(channel, userId, r.message).catch(() => {});
+        })().catch(() => {}),
+      );
       return new Response(null, { status: 200 });
     }
     // A suggested update (#614). Edit opens the prefilled form, so it needs the

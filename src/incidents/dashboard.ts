@@ -94,7 +94,14 @@ export interface DashboardState {
   monitoringUntil?: string;
   /** Closed by one person without the two-person resolve (#557). */
   forceClosed?: boolean;
+  /** A drill (#317); with forceClosed, decides whether the closed card offers Archive (#624). */
+  isDrill?: boolean;
+  /** Archived (#624). */
+  archived?: boolean;
 }
+
+/** The closed card's Archive button (#624), with a confirm: it archives the channel for everyone. */
+export const ARCHIVE_ACTION = "inc_archive";
 
 /** The status as the card and topic show it: "Force closed" for a force close (#557). */
 function statusText(s: DashboardState): string {
@@ -269,6 +276,31 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
     });
   }
 
+  // A closed drill or force-closed incident can be archived from here (#624).
+  if (resolved && (s.isDrill || s.forceClosed) && !s.archived) {
+    blocks.push({
+      type: "actions",
+      block_id: "inc_dash_archive",
+      elements: [
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Archive" },
+          action_id: ARCHIVE_ACTION,
+          value: s.incidentId,
+          confirm: {
+            title: { type: "plain_text", text: "Archive this channel?" },
+            text: {
+              type: "mrkdwn",
+              text: "The channel is archived for everyone and the incident leaves the lists. Nothing is deleted: the incident page keeps the record, and it can be unarchived there.",
+            },
+            confirm: { type: "plain_text", text: "Archive" },
+            deny: { type: "plain_text", text: "Cancel" },
+          },
+        },
+      ],
+    });
+  }
+
   if (s.appBaseUrl) {
     const url = `${s.appBaseUrl.replace(/\/$/, "")}/incidents/${s.incidentId}`;
     blocks.push({
@@ -366,8 +398,10 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     current_summary_at: string | null;
     monitoring_until: string | null;
     force_closed_at: string | null;
+    is_drill: number | null;
+    archived_at: string | null;
   }>(
-    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at, monitoring_until, force_closed_at FROM incidents WHERE id = ?",
+    "SELECT name, status, severity, routing_path, regions, components, created_at, resolved_at, latest_update, latest_update_by, latest_update_at, current_summary, current_summary_at, monitoring_until, force_closed_at, is_drill, archived_at FROM incidents WHERE id = ?",
     [incidentId],
   );
   if (!inc) return undefined;
@@ -399,6 +433,8 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     maintenance: await loadIncidentMaintenance(env, inc),
     monitoringUntil: inc.monitoring_until ?? undefined,
     forceClosed: !!inc.force_closed_at,
+    isDrill: inc.is_drill === 1,
+    archived: !!inc.archived_at,
   };
 }
 

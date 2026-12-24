@@ -94,7 +94,8 @@ async function recentIncidents(
       "LEFT JOIN incident_channels c ON c.incident_id = i.id " +
       // Drills (E2E/practice) never show on anyone's Home tab, except in
       // drills-only mode (#547), where they are all there is (#550).
-      "WHERE i.is_drill = ? " +
+      // Archived incidents (#624) never show on the Home tab.
+      "WHERE i.is_drill = ? AND i.archived_at IS NULL " +
       "ORDER BY i.created_at DESC LIMIT ?",
     [drillsOnly ? 1 : 0, limit],
   );

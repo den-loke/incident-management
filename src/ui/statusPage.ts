@@ -75,6 +75,13 @@ export function slackChannelUrl(env: Pick<Env, "SLACK_TEAM_ID">, channel: string
 }
 
 /** Fetch components + recent incidents (with their update timelines) from D1. */
+/** Archived incidents (#624), newest archived first, for the list's "Show archived". */
+export async function loadArchivedIncidents(env: Env, limit = 50): Promise<IncidentView[]> {
+  const db = new D1Db(env.DB);
+  const rows = await db.all<Incident>("SELECT * FROM incidents WHERE archived_at IS NOT NULL ORDER BY archived_at DESC LIMIT ?", [limit]);
+  return toIncidentViews(env, db, rows);
+}
+
 export async function loadStatus(
   env: Env,
   session: Session,
@@ -88,8 +95,9 @@ export async function loadStatus(
   // can never push real incidents off the page. The UI lists drills apart.
   const order = "ORDER BY (status != 'resolved') DESC, COALESCE(resolved_at, created_at) DESC";
   const incidents = [
-    ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 0 ${order} LIMIT 25`)),
-    ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 1 ${order} LIMIT 10`)),
+    // Archived incidents (#624) are left out; "Show archived" loads them apart.
+    ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 0 AND archived_at IS NULL ${order} LIMIT 25`)),
+    ...(await db.all<Incident>(`SELECT * FROM incidents WHERE is_drill = 1 AND archived_at IS NULL ${order} LIMIT 10`)),
   ];
   const views = await toIncidentViews(env, db, incidents);
 

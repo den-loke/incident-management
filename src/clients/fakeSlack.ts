@@ -54,6 +54,12 @@ export class FakeSlackClient implements SlackClient {
     if (this.log) console.log(`[fake-slack] setTopic(${channel}): ${topic}`);
   }
 
+  unarchived: string[] = [];
+  async unarchiveChannel(channel: string): Promise<void> {
+    this.archived = this.archived.filter((c) => c !== channel);
+    this.unarchived.push(channel);
+  }
+
   async archiveChannel(channel: string): Promise<void> {
     this.archived.push(channel);
   }
