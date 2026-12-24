@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createAgentToken } from "../src/mcp/agentTokens";
 import { __setUsergroupClient } from "../src/teams/service";
 import { getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../src/incidents/read";
+import { recordAudit } from "../src/audit/log";
 
 const CREATOR = "U_MCP_READ_CREATOR";
 let TOKEN = "";
@@ -63,11 +64,33 @@ describe("per-incident read helpers + MCP tools", () => {
     const d = await getIncidentDetail(env as any, "INC-100");
     expect(d).not.toBeNull();
     expect(d!.id).toBe("INC-100");
-    expect(d!.updates.map((u) => u.body)).toEqual(["Investigating", "Fixed"]);
+    // The opened entry first (#594), then the posted updates.
+    expect(d!.updates.map((u) => u.body)).toEqual([expect.stringMatching(/^Incident declared/), "Investigating", "Fixed"]);
+    expect(d!.updates[0]).toMatchObject({ event: "opened", created_at: d!.created_at });
     // total 40m, TTI 10m, TTR 40m.
     expect(d!.durations.total_seconds).toBe(2400);
     expect(d!.durations.time_to_identify_seconds).toBe(600);
     expect(d!.durations.time_to_resolve_seconds).toBe(2400);
+  });
+
+  it("MCP get_incident_timeline starts with when it was opened, by whom and at what severity (#594)", async () => {
+    await seedIncident2("INC-102"); // now sev2, opened 01:00
+    await recordAudit(env as any, {
+      actor: "slack:U_OPENER", action: "incident.declare", target_type: "incident", target_id: "INC-102",
+      source: "slack", detail: { severity: "sev3", routing_path: "internal" },
+    });
+    await env.DB.prepare(
+      "INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES ('iu_3', 'INC-102', 'Looking', 'investigating', '2026-09-02T01:13:00.000Z')",
+    ).run();
+    const res = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_incident_timeline", arguments: { incident_id: "INC-102" } } });
+    const text = ((await res.json()) as any).result.content[0].text as string;
+    const parsed = JSON.parse(text);
+    const list = Array.isArray(parsed) ? parsed : parsed.timeline ?? parsed.updates;
+    // Declared at SEV3 (the starting severity, not today's SEV2), by the person who raised it.
+    expect(list[0]).toMatchObject({ event: "opened", created_at: "2026-09-02T01:00:00.000Z" });
+    expect(list[0].body).toMatch(/^Incident declared by <@U_OPENER> as SEV3 /);
+    expect(list.map((u: any) => u.body).slice(1)).toEqual(["Looking"]);
+    await env.DB.prepare("DELETE FROM audit_log WHERE target_id = 'INC-102'").run();
   });
 
   it("getIncidentDetail returns null for an unknown incident", async () => {
@@ -77,7 +100,7 @@ describe("per-incident read helpers + MCP tools", () => {
   it("getIncidentTimeline returns updates chronologically; null when unknown", async () => {
     await seedIncident("INC-101");
     const t = await getIncidentTimeline(env as any, "INC-101");
-    expect(t!.map((u) => u.status)).toEqual(["investigating", "resolved"]);
+    expect(t!.map((u) => u.event ?? u.status)).toEqual(["opened", "investigating", "resolved"]);
     expect(await getIncidentTimeline(env as any, "INC-nope")).toBeNull();
   });
 
