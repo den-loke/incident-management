@@ -8,7 +8,7 @@
 // clause counts ("…, and set severity to sev1"), not talk about one ("we set
 // severity to sev1", "if it gets worse, page @A").
 
-import { parseSeverity, severityCode } from "../status/severityScheme";
+import { parseSeverity, severityCode, severityScheme } from "../status/severityScheme";
 
 type CommandKind = "update" | "status" | "severity" | "escalate" | "resolve" | "route";
 
@@ -28,13 +28,15 @@ interface TypedCommand {
 const IT = String.raw`(?:(?:it|this|the\s+incident)\s+)?`;
 const CHANGE = "(?:set|change|move|switch|update|raise|lower|bump|drop|upgrade|downgrade|make)";
 const LEVEL = String.raw`(sev(?:erity)?[\s-]?\d|p\d)\b`;
+/** A bare level ("set sev to 3", #631), only straight after the joining word: "drop severity 2 notches" names no level. */
+const LEVEL_OR_NUMBER = String.raw`(sev(?:erity)?[\s-]?\d|p\d|(?<=(?:\bto|\bas|:|=)\s*)\d)\b`;
 const STATUS = String.raw`(investigating|identified|monitoring)\b`;
 
 /** The start of a clause: the start of the text, or after punctuation or a joining word. */
 const CLAUSE = String.raw`(?:^|[,;:.!?]\s+|\n\s*|&\s*|\b(?:and|then|also|plus)\s+)(?:(?:and|then|also|plus|please|pls|can\s+you|could\s+you)[\s,]+)*`;
 
 const COMMANDS: [CommandKind, string][] = [
-  ["severity", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?(?:severity|sev)\s*(?:to|as|:|=)?\s*${LEVEL}`],
+  ["severity", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?(?:severity|sev)\s*(?:to|as|:|=)?\s*${LEVEL_OR_NUMBER}`],
   ["severity", String.raw`${CHANGE}\s+(?:it|this|the\s+incident)\s+(?:to\s+|a\s+)?${LEVEL}`],
   ["severity", String.raw`(?:this|it)(?:\s+is|['’]s)\s+(?:an?\s+)?${LEVEL}`],
   ["status", String.raw`${CHANGE}\s+(?:the\s+)?(?:incident\s+)?status\s*(?:to|as|:|=)?\s*${STATUS}`],
@@ -44,6 +46,9 @@ const COMMANDS: [CommandKind, string][] = [
   ["escalate", String.raw`(?:escalate\s+(?:this\s+|it\s+)?to|page|pull\s+in)\s+<(?:@|!subteam\^)`],
   ["update", String.raw`(?:(?:post|send|add|give)\s+(?:an?\s+|the\s+)?(?:(?:status|incident)\s+)?update\b|(?:incident\s+)?update(?=\s*:))(?:\s*:\s*([\s\S]*\S))?`],
 ];
+
+/** "resolve" with no object. "resolve the dns issue" is work for a person, not a command to the bot. */
+const BARE_RESOLVE = String.raw`resolve(?=\s*(?:$|[.,;!&\n]|(?:and|then|also|plus|please|pls|now)\b))`;
 
 /** A clause about later, or about what someone else will do, is not a command to the bot. */
 const LATER = /\b(?:if|when|once|unless|after|will|should|going\s+to)\b|['’]ll\b/i;
@@ -55,10 +60,19 @@ const LATER = /\b(?:if|when|once|unless|after|will|should|going\s+to)\b|['’]ll
  */
 const MAX_LENGTH = 3000;
 
+/** The severity a typed level names; a bare number is a level of the scheme in use. */
+function typedSeverity(value: string) {
+  const v = value.toLowerCase();
+  if (/^\d$/.test(v)) return parseSeverity(`${severityScheme() === "sev" ? "sev" : "p"}${v}`);
+  return parseSeverity(v.replace(/^sev(?:erity)?[\s-]?/, "sev"));
+}
+
 /** The explicit commands in a message, with the bot mention already stripped, in the order typed. */
 function typedCommands(text: string): TypedCommand[] {
   const found: TypedCommand[] = [];
   if (text.length > MAX_LENGTH) return found;
+  // Every command matched, with the joining words before it, even one naming a level that doesn't exist.
+  const spans: { from: number; end: number }[] = [];
   for (const [kind, pattern] of COMMANDS) {
     for (const m of text.matchAll(new RegExp(`(${CLAUSE})${pattern}`, "gi"))) {
       const sentence = text.slice(0, m.index).split(/[.!?;\n]\s*/).pop() ?? "";
@@ -66,10 +80,11 @@ function typedCommands(text: string): TypedCommand[] {
       // "this is sev1" is a command at the start of a message, and only talk later on.
       if (m.index > 0 && /^(?:this|it)\b/i.test(m[0].slice(m[1].length))) continue;
       const value = m[2];
+      spans.push({ from: m.index, end: m.index + m[0].length });
       const at = { kind, start: m.index + m[1].length, end: m.index + m[0].length };
       switch (kind) {
         case "severity": {
-          const sev = parseSeverity(value.toLowerCase().replace(/^sev(?:erity)?[\s-]?/, "sev"));
+          const sev = typedSeverity(value);
           if (!sev) break;
           const code = severityCode(sev);
           found.push({ ...at, undone: `the severity was not set to ${code}`, send: `set severity to ${code}` });
@@ -93,6 +108,16 @@ function typedCommands(text: string): TypedCommand[] {
           break;
       }
     }
+  }
+  // A bare "resolve" counts only right next to another command (#631): in
+  // "restart the db, then resolve" it is talk about the work.
+  for (const m of text.matchAll(new RegExp(`(${CLAUSE})${BARE_RESOLVE}`, "gi"))) {
+    const start = m.index + m[1].length;
+    const end = m.index + m[0].length;
+    // An escalate match stops inside the mention, so the rest of it may come first.
+    const follows = spans.some((s) => s.end <= m.index && /^(?:[^\s<>]*>)?\s*$/.test(text.slice(s.end, m.index)));
+    const leads = m.index === 0 && spans.some((s) => s.from >= end && !text.slice(end, s.from).trim());
+    if (follows || leads) found.push({ kind: "resolve", start, end, undone: "resolve was not requested", send: "resolve" });
   }
   return found.sort((a, b) => a.start - b.start);
 }
@@ -118,6 +143,7 @@ function carries(note: string, body: string): boolean {
 /** Is this text nothing but a command to the bot ("and set status to identified")? Then it is no message to a person. */
 export function isOnlyCommand(text: string): boolean {
   const t = text.trim().replace(/[\s.!]+$/, "");
+  if (/^(?:(?:and|then|also|plus|please|pls)[\s,]+)*resolve$/i.test(t)) return true;
   return typedCommands(t).some((c) => c.kind !== "update" && c.end === t.length && /^(?:(?:and|then|also|plus|please|pls)[\s,]*)*$/i.test(t.slice(0, c.start)));
 }
 
@@ -139,4 +165,14 @@ export function leftOutNotice(text: string, handled: string, postedNote = ""): s
   const undone = left.map((c) => c.undone);
   const list = undone.length === 1 ? undone[0] : `${undone.slice(0, -1).join(", ")} and ${undone[undone.length - 1]}`;
   return `I do one thing per message, so ${list}. Send ${left.length === 1 ? "that" : "each"} separately: ${left.map((c) => `\`${c.send}\``).join(", ")}.`;
+}
+
+/**
+ * The reply when the classifier couldn't pick one action from a message holding
+ * several commands: none was done, so name them all (#631). Undefined when the
+ * message holds fewer than two.
+ */
+export function noneDoneNotice(text: string): string | undefined {
+  const kinds = new Set(typedCommands(text).map((c) => c.kind));
+  return kinds.size > 1 ? leftOutNotice(text, "none") : undefined;
 }

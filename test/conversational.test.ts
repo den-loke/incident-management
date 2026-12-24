@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, mentionEscalateTargets, OpenAiIntentClassifier, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { isOnlyCommand, leftOutNotice, statusNote } from "../src/incidents/otherCommands";
+import { isOnlyCommand, leftOutNotice, noneDoneNotice, statusNote } from "../src/incidents/otherCommands";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "../src/incidents/commands";
 import {
@@ -381,6 +381,50 @@ describe("conversational control — router dispatch", () => {
       const inc = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
       expect(inc?.status).toBe("investigating");
     }
+  });
+
+  it("@bot resolve with a severity in one message says the severity was not set, also when resolve is already pending (#631)", async () => {
+    const { incidentId, channelId } = await declareInChannel("CV resolve and sev");
+    for (const text of ["set sev to 3 and resolve", "resolve and set sev to 3"]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(channelId, `<@U_BOT> ${text}`), env as any);
+      expect(res.intent).toBe("resolve");
+      const notices = slack.posted.filter((p) => p.channel === channelId && p.text.includes("one thing per message"));
+      expect(notices).toHaveLength(1);
+      expect(notices[0].text).toContain("the severity was not set to SEV3");
+    }
+    expect((await getResolutionRequest(env as any, incidentId))?.requested_by).toBe("U_DEN");
+  });
+
+  it("@bot with two commands the classifier can't choose between does neither and says so (#631)", async () => {
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "unknown" as const }) }));
+    const { incidentId, channelId } = await declareInChannel("CV neither");
+    slack.posted.length = 0;
+    const res = await routeSlackEvent(mention(channelId, "<@U_BOT> set severity to sev3 and set status to monitoring"), env as any);
+    __setIntentClassifier(() => new FakeIntentClassifier());
+    expect(res).toMatchObject({ action: "answered", intent: "several-commands" });
+    const text = slack.posted.filter((p) => p.channel === channelId).map((p) => p.text).join("\n");
+    expect(text).toContain("the severity was not set to SEV3 and the status was not set to monitoring");
+    expect(text).not.toContain("want to post an update");
+    const row = await new D1Db(env.DB).get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+    expect(row?.status).toBe("investigating");
+  });
+
+  it("a bare number and a bare resolve are commands only where they read as one (#631)", () => {
+    expect(leftOutNotice("set sev to 3 and resolve", "resolve")).toContain("not set to SEV3");
+    expect(leftOutNotice("set severity to sev3, then resolve please", "severity")).toContain("resolve was not requested");
+    expect(leftOutNotice("resolve and set sev to 3", "severity")).toContain("resolve was not requested");
+    expect(leftOutNotice("set sev to 7 and resolve", "severity")).toContain("resolve was not requested");
+    expect(leftOutNotice("page <@UA> and resolve", "escalate")).toContain("resolve was not requested");
+    expect(isOnlyCommand("and resolve")).toBe(true);
+    for (const [text, handled] of [
+      ["drop severity 2 notches and resolve", "resolve"],
+      ["update: restart the db, then resolve", "update"],
+      ["set severity to sev3 and resolve the dns issue", "severity"],
+      ["if it holds, set sev to 3 and resolve", "resolve"],
+    ]) expect(leftOutNotice(text, handled)).toBeUndefined();
+    expect(noneDoneNotice("set severity to sev3")).toBeUndefined();
+    expect(noneDoneNotice("db restarted, all good")).toBeUndefined();
   });
 
   it("@bot with a status and an update does both, and says nothing extra (#543)", async () => {
