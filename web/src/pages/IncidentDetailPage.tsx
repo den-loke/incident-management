@@ -255,8 +255,9 @@ function PropertiesRail({
   );
 }
 
-/** Affected regions, with an inline editor (works on resolved incidents too, to correct the record). */
+/** Affected regions, with an inline editor while the incident is open (resolved incidents are read-only, #312). */
 function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () => void }) {
+  const open = incident.status !== "resolved";
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<RegionId[]>(incident.regions ?? []);
   const [busy, setBusy] = useState(false);
@@ -270,7 +271,8 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
       setEditing(false);
       onChange();
     } catch (e) {
-      setErr(String((e as Error).message));
+      const msg = String((e as Error).message);
+      setErr(msg === "resolved" ? "this incident was resolved, so regions can no longer be changed" : msg);
     } finally {
       setBusy(false);
     }
@@ -282,17 +284,19 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
         <span className="text-muted-foreground">Regions</span>
         <span className="flex items-baseline gap-2 text-right">
           <span className="font-medium">{regionsLabel(incident.regions)}</span>
-          <button
-            type="button"
-            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            onClick={() => {
-              // An archived region can't be picked again, so editing starts without it (#465).
-              setValue((incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id)));
-              setEditing(true);
-            }}
-          >
-            Edit
-          </button>
+          {open ? (
+            <button
+              type="button"
+              className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              onClick={() => {
+                // An archived region can't be picked again, so editing starts without it (#465).
+                setValue((incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id)));
+                setEditing(true);
+              }}
+            >
+              Edit
+            </button>
+          ) : null}
         </span>
       </div>
     );
