@@ -14,7 +14,6 @@
 // cache at once; other isolates catch up within CACHE_MS.
 
 import type { Env } from "../env";
-import { escapeMrkdwn } from "../slack/escape";
 import { visibleText } from "../incidents/visibleText";
 import { INCIDENT_SEVERITIES, isIncidentSeverity, needsFullResponse, SEVERITY_LABEL, type IncidentSeverity } from "./types";
 import { pickerLabel, selectableSeverities, severityCode, tierMarker } from "./severityScheme";
@@ -204,32 +203,6 @@ export function definitionsForAgents(): string {
     .join(" ");
 }
 
-/** A Slack static_select option per pickable tier: the label, and the short definition as its description. */
-export function slackSeverityOption(sev: IncidentSeverity) {
-  return {
-    text: { type: "plain_text", text: pickerLabel(sev) },
-    description: { type: "plain_text", text: severityDefinition(sev).short.slice(0, SHORT_MAX) },
-    value: sev,
-  };
-}
-
-/**
- * Slack context blocks with each pickable tier's full definition, for under a
- * severity selector. One block per tier: escaping can make a 500-character
- * definition up to 2000 characters, and a context text caps at 3000.
- */
-export function slackDefinitionsContext() {
-  return selectableSeverities().map((s) => ({
-    type: "context",
-    elements: [
-      {
-        type: "mrkdwn",
-        text: `*${severityCode(s)}:* ${escapeMrkdwn(severityDefinition(s).full).replace(/\s*\n+\s*/g, " ")}`,
-      },
-    ],
-  }));
-}
-
 /** When to move a tier up (to the one above), per rank. Worded without codes. */
 const UP_WHEN: Partial<Record<IncidentSeverity, string>> = {
   sev2: "it's a wide outage, or a Tier-1 org can't transact",
@@ -269,4 +242,43 @@ export function slackSeverityRadioOption(sev: IncidentSeverity) {
     description: { type: "plain_text", text: severityDefinition(sev).short.slice(0, SHORT_MAX) },
     value: sev,
   };
+}
+
+/**
+ * The severity picker shared by the declare and Change severity modals (#583,
+ * #612): radio buttons (one short line each), then one or two lines for the
+ * selected tier only. dispatch_action sends a block action on each pick so the
+ * modal can be rebuilt with that tier's guide (views.update). With nothing
+ * selected there is no initial option (the input stays required) and the guide
+ * says to pick one.
+ */
+export function slackSeverityPicker(opts: {
+  blockId: string;
+  actionId: string;
+  guideBlockId: string;
+  selected?: IncidentSeverity | null;
+  label?: string;
+}): unknown[] {
+  const tiers = selectableSeverities();
+  const sel = opts.selected && tiers.includes(opts.selected) ? opts.selected : null;
+  return [
+    {
+      type: "input",
+      block_id: opts.blockId,
+      dispatch_action: true,
+      label: { type: "plain_text", text: opts.label ?? "Severity" },
+      element: {
+        type: "radio_buttons",
+        action_id: opts.actionId,
+        // initial_option must match an option exactly, description included.
+        ...(sel ? { initial_option: slackSeverityRadioOption(sel) } : {}),
+        options: tiers.map(slackSeverityRadioOption),
+      },
+    },
+    {
+      type: "context",
+      block_id: opts.guideBlockId,
+      elements: [{ type: "mrkdwn", text: sel ? severityGuide(sel) : "Pick a severity to see who leads and when to move it." }],
+    },
+  ];
 }

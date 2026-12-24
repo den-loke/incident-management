@@ -10,6 +10,7 @@ import {
   __setStakeholderSlackClient,
 } from "../src/stakeholders/service";
 import { severityGuide } from "../src/status/severityDefinitions";
+import { SEV_SELECT_ACTION, SEV_GUIDE_BLOCK, severityModalView, __setControlsSlackClient } from "../src/incidents/controls";
 import { configureSeverityScheme } from "../src/status/severityScheme";
 import type { Env } from "../src/env";
 
@@ -110,5 +111,49 @@ describe("declare modal severity radio buttons (#582)", () => {
     expect(await refreshDeclareModal(E, undefined, "sev1")).toBe(false);
     expect(await refreshDeclareModal(E, { id: "V1" }, "sev9")).toBe(false);
     expect(slack.updatedViews).toHaveLength(0);
+  });
+
+  it("Change severity uses the same picker: current severity on top, nothing preselected, guide follows the pick (#612)", async () => {
+    configureSeverityScheme({ SEVERITY_SCHEME: "p0" });
+    __setControlsSlackClient(() => slack);
+    try {
+      const incidentId = "INC-RADIO-SEV";
+      await env.DB.prepare("INSERT OR REPLACE INTO incidents (id, name, status, severity, routing_path, created_at) VALUES (?, 'Change severity radios', 'investigating', 'sev2', 'internal', ?)").bind(incidentId, new Date().toISOString()).run();
+      const open = severityModalView(incidentId, "sev2");
+      const radio = radioOf(open);
+      expect(radio.dispatch_action).toBe(true);
+      expect(radio.element.initial_option).toBeUndefined();
+      expect(radio.element.options.map((o: any) => o.text.text)).toEqual(radioOf(declareModalView(true)).element.options.map((o: any) => o.text.text));
+      expect(JSON.stringify(open)).toContain("Currently *P1 · Partial*.");
+      expect(blocksOf(open).find((b) => b.block_id === SEV_GUIDE_BLOCK)!.elements![0].text).toMatch(/^Pick a severity/);
+      for (const o of radio.element.options) expect(o.description.text.length).toBeLessThanOrEqual(75);
+
+      const payload = {
+        type: "block_actions",
+        user: { id: "URADIO02" },
+        view: { id: "V456", hash: "h2", private_metadata: incidentId },
+        actions: [{ action_id: SEV_SELECT_ACTION, selected_option: { value: "sev1" } }],
+      };
+      const raw = `payload=${encodeURIComponent(JSON.stringify(payload))}`;
+      const ts = String(Math.floor(Date.now() / 1000));
+      const ctx = createExecutionContext();
+      await handleSlackInteractivity(
+        new Request("https://x/slack/interactivity", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded", "X-Slack-Request-Timestamp": ts, "X-Slack-Signature": await sign(raw, ts) },
+          body: raw,
+        }),
+        E,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      const upd = slack.updatedViews.at(-1)!;
+      expect([upd.viewId, upd.hash]).toEqual(["V456", "h2"]);
+      expect(radioOf(upd.view).element.initial_option.value).toBe("sev1");
+      expect(blocksOf(upd.view).find((b) => b.block_id === SEV_GUIDE_BLOCK)!.elements![0].text).toBe(severityGuide("sev1"));
+      await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(incidentId).run();
+    } finally {
+      __setControlsSlackClient(undefined);
+    }
   });
 });

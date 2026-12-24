@@ -87,22 +87,16 @@ describe("severity definitions (#383)", () => {
       expect(radio.element.options.find((o: any) => o.value === "sev1").description.text).toBe("Checkout down for some venues");
       expect(JSON.stringify(blocks)).not.toContain("Core ordering is down");
     }
-    for (const view of [severityModalView("INC-1")]) {
-      const blocks = (view as { blocks: any[] }).blocks;
-      const select = blocks.find((b) => b.element?.type === "static_select" && b.element.options.some((o: any) => o.value === "sev1"));
-      const sev1 = select.element.options.find((o: any) => o.value === "sev1");
-      expect(sev1.description).toEqual({ type: "plain_text", text: "Checkout down for some venues" });
-      const sev3 = select.element.options.find((o: any) => o.value === "sev3");
-      expect(sev3.description.text).toBe(DEFAULT_DEFINITIONS.sev3.short);
-      const context = JSON.stringify(blocks.filter((b) => b.type === "context"));
-      // Escaped, so a definition can never ping the channel.
-      expect(context).toContain("*SEV1:* Core ordering is down &lt;!channel&gt; &amp; Engineering joins now.");
-      expect(context).not.toContain("<!channel>");
-    }
-    // Worst case: a full definition of 500 characters that all need escaping.
-    await saveSeverityDefinitions(env as any, [{ severity: "sev2", short: "x", full: "<".repeat(FULL_MAX) }], "web:U_SEVDEF");
-    for (const b of (severityModalView("INC-1") as { blocks: any[] }).blocks.filter((b) => b.type === "context")) {
-      expect(b.elements[0].text.length).toBeLessThanOrEqual(3000);
+    // Change severity uses the same picker (#612): radios with the short line,
+    // no paragraphs, nothing preselected, and the current severity on top.
+    {
+      const blocks = (severityModalView("INC-1", "sev2") as { blocks: any[] }).blocks;
+      const radio = blocks.find((b) => b.element?.type === "radio_buttons");
+      expect(radio.element.options.find((o: any) => o.value === "sev1").description.text).toBe("Checkout down for some venues");
+      expect(radio.element.options.find((o: any) => o.value === "sev3").description.text).toBe(DEFAULT_DEFINITIONS.sev3.short);
+      expect(radio.element.initial_option).toBeUndefined();
+      expect(JSON.stringify(blocks)).not.toContain("Core ordering is down");
+      expect(JSON.stringify(blocks)).toContain("Currently *SEV2");
     }
     // The declare modal's initial option matches an option exactly (Slack rejects it otherwise).
     const declare = (declareModalView() as { blocks: any[] }).blocks.find((b) => b.element?.initial_option);
