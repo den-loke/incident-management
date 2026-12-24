@@ -427,7 +427,9 @@ async function readState(env: Env, incidentId: string): Promise<DashboardState |
     latestUpdate: inc.latest_update
       ? { text: inc.latest_update, by: inc.latest_update_by ?? undefined, at: inc.latest_update_at ?? undefined }
       : undefined,
-    currentSummary: inc.current_summary
+    // The loop stops at resolve, so the last summary predates the fix ("we're
+    // investigating…"). A resolved card leaves it off (#608).
+    currentSummary: inc.current_summary && inc.status !== "resolved"
       ? { text: inc.current_summary, at: inc.current_summary_at ?? undefined }
       : undefined,
     maintenance: await loadIncidentMaintenance(env, inc),
