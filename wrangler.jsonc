@@ -113,6 +113,8 @@
         // account, and nothing real is processed until this is removed.
         "DRILLS_ONLY": "true",
         "SEVERITY_SCHEME": "p0",
+        // Incident channel names (#618, #620): e.g. eng-incident-4-2026-12-24 (UTC date raised).
+        "CHANNEL_NAME_PATTERN": "eng-incident-{number}-{date}",
         "OPENAI_MODEL_FAST": "gpt-6-luna",
         "OPENAI_MODEL_SMART": "gpt-6.2-sol",
         "ONCALL_TZ": "Australia/Melbourne",
