@@ -12,7 +12,7 @@ import type { Env } from "../env";
 import type { Session } from "../auth/session";
 import type { RoleAssignment } from "../roles/types";
 import type { ExternalLink } from "../incidents/externalLinks";
-import type { IncidentMessage } from "../incidents/messages";
+import { sortTranscript, type IncidentMessage } from "../incidents/messages";
 import { listMaintenance, type MaintenanceWindow } from "../maintenance/service";
 import { loadMaintenanceRows, maintenanceForIncident, type IncidentMaintenance, type MaintenanceWindowRow } from "../maintenance/overlap";
 
@@ -185,7 +185,7 @@ async function toIncidentViews(env: Env, db: D1Db, incs: Incident[]): Promise<In
       channel,
       channel_url: channel ? slackChannelUrl(env, channel) : null,
       external_links: byLinks.get(inc.id) ?? [],
-      messages: byMessages.get(inc.id) ?? [],
+      messages: sortTranscript(byMessages.get(inc.id) ?? []),
       maintenance: maintenanceForIncident(windows, inc as Incident & { regions?: string; components?: string }, now),
     } as IncidentView;
   });
