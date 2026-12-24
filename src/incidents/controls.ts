@@ -140,7 +140,7 @@ const STATUS_SELECT_ACTION = "s_sel_a";
 const STATUS_NOTE_BLOCK = "s_note_b";
 const STATUS_NOTE_ACTION = "s_note_a";
 const ESCALATE_USER_BLOCK = "e_user_b";
-const ESCALATE_USER_ACTION = "e_user_a";
+export const ESCALATE_USER_ACTION = "e_user_a";
 const ESCALATE_MSG_BLOCK = "e_msg_b";
 const ESCALATE_MSG_ACTION = "e_msg_a";
 const SEV_SELECT_BLOCK = "v_sel_b";
@@ -195,16 +195,71 @@ export function statusModalView(incidentId: string): unknown {
   ]);
 }
 
-export function escalateModalView(incidentId: string): unknown {
+/** The Escalate form's "Also text and call them" tick box (#641). */
+export const ESCALATE_PHONE_BLOCK = "esc_phone_b";
+export const ESCALATE_PHONE_ACTION = "esc_phone_a";
+
+/**
+ * The Escalate form. Picking a person rebuilds it (refreshEscalateModal) to say
+ * whether they have a phone number on file for the text-and-call tick box,
+ * which is off by default so a quiet Slack message is still the default.
+ */
+export function escalateModalView(incidentId: string, picked?: { user: string; hasPhone: boolean }): unknown {
   return modal(ESCALATE_MODAL_CALLBACK, "Escalate", "Page", incidentId, [
     {
       type: "input",
       block_id: ESCALATE_USER_BLOCK,
+      dispatch_action: true,
       label: { type: "plain_text", text: "Who to page" },
-      element: { type: "users_select", action_id: ESCALATE_USER_ACTION },
+      element: { type: "users_select", action_id: ESCALATE_USER_ACTION, ...(picked ? { initial_user: picked.user } : {}) },
     },
     { ...textInput(ESCALATE_MSG_BLOCK, ESCALATE_MSG_ACTION, "Message (optional)", "Need eyes on the DB…"), optional: true },
+    {
+      type: "input",
+      block_id: ESCALATE_PHONE_BLOCK,
+      optional: true,
+      label: { type: "plain_text", text: "Wake them up" },
+      element: {
+        type: "checkboxes",
+        action_id: ESCALATE_PHONE_ACTION,
+        options: [
+          {
+            text: { type: "plain_text", text: "Also text and call them" },
+            description: { type: "plain_text", text: "Left off, they get a Slack message only." },
+            value: "phone",
+          },
+        ],
+      },
+    },
+    ...(picked
+      ? [{
+          type: "context",
+          elements: [{
+            type: "mrkdwn",
+            text: picked.hasPhone
+              ? `<@${picked.user}> has a phone number on file.`
+              : `:warning: <@${picked.user}> has no phone number on file, so only the Slack message will go.`,
+          }],
+        }]
+      : []),
   ]);
+}
+
+/** Rebuild the Escalate form for the person just picked (#641). */
+export async function refreshEscalateModal(
+  env: Env,
+  view: { id?: string; hash?: string; private_metadata?: string } | undefined,
+  user: string | undefined,
+): Promise<boolean> {
+  const incidentId = view?.private_metadata ?? "";
+  if (!view?.id || !incidentId || !user) return false;
+  const slack = buildSlack(env);
+  if (!slack.viewsUpdate) return false;
+  const { phoneOnFile } = await import("./escalate");
+  const { isDrillIncident } = await import("./drills");
+  const hasPhone = !!(await phoneOnFile(env, user, await isDrillIncident(env, incidentId)).catch(() => null));
+  await slack.viewsUpdate(view.id, escalateModalView(incidentId, { user, hasPhone }), view.hash);
+  return true;
 }
 
 export const SEV_GUIDE_BLOCK = "sev_guide_b";
@@ -345,7 +400,7 @@ interface ViewSubmission {
         string,
         Record<
           string,
-          { value?: string; selected_option?: { value?: string }; selected_user?: string }
+          { value?: string; selected_option?: { value?: string }; selected_user?: string; selected_options?: { value?: string }[] }
         >
       >;
     };
@@ -423,6 +478,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
     case ESCALATE_MODAL_CALLBACK: {
       const target = val(sub, ESCALATE_USER_BLOCK, ESCALATE_USER_ACTION)?.selected_user;
       const msg = val(sub, ESCALATE_MSG_BLOCK, ESCALATE_MSG_ACTION)?.value?.trim();
+      const phone = (val(sub, ESCALATE_PHONE_BLOCK, ESCALATE_PHONE_ACTION)?.selected_options ?? []).some((o: { value?: string }) => o.value === "phone");
       if (target) {
         // The modal may have been opened before the resolve (#540).
         const { isIncidentResolved } = await import("./openGuard");
@@ -441,7 +497,7 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
           // The user picker also lists apps and yourself (#335).
           const why = await escalateRefusal(slack, userId, target);
           if (why) await slack.postEphemeral(chan.channel, userId, why).catch(() => {});
-          else await escalateToUser(env, slack, { incidentId, channelId: chan.channel, from: userId, target, reason, via: "modal" });
+          else await escalateToUser(env, slack, { incidentId, channelId: chan.channel, from: userId, target, reason, via: "modal", phone });
         }
       }
       return true;

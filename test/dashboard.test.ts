@@ -260,10 +260,11 @@ describe("sticky incident dashboard", () => {
     const rolesBlock = actionBlocks.find((b) => b.block_id === "inc_dash_roles");
     const controlsBlock = actionBlocks.find((b) => b.block_id === "inc_dash_controls");
     expect(rolesBlock.elements.length).toBe(2); // two roles internally
-    // Five buttons (Escalate and Change severity out of the menu, #582) plus an
-    // overflow menu with the route switch and Force close (#219).
+    // Six buttons (Escalate and Change severity out of the menu, #582; Page
+    // on-call beside Escalate, #641) plus an overflow menu with the route
+    // switch and Force close (#219).
     expect(controlsBlock.elements.map((e: any) => e.text?.text ?? e.type)).toEqual([
-      "Post update", "Change status", "Escalate", "Change severity", "Request resolve", "overflow",
+      "Post update", "Change status", "Escalate", "Page on-call", "Change severity", "Request resolve", "overflow",
     ]);
     expect(controlsBlock.elements.find((e: any) => e.text?.text === "Request resolve").style).toBe("primary");
     const more = controlsBlock.elements.find((e: any) => e.type === "overflow");

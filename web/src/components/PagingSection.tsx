@@ -31,6 +31,9 @@ interface EscalationState {
   at: string;
   status: "waiting" | "answered" | "here" | "failed";
   answered_at: string | null;
+  /** When texts and calls were asked for (#641). */
+  deliveries?: { channel: Channel; ok: boolean }[];
+  phone_skipped?: "no_phone" | "not_set_up";
 }
 export interface IncidentPaging {
   pages: PageState[];
@@ -107,6 +110,21 @@ export function PagingSection({ incidentId, refreshKey }: { incidentId: string; 
           <div key={`esc-${i}`} className="flex flex-wrap items-center gap-2">
             <span>
               <span className="font-medium">Escalated</span> to {who(e.target, names)} by {who(e.from, names)} · {fmt(e.at)}
+              {e.deliveries ? (
+                <>
+                  {" · "}
+                  {e.deliveries.map((d, j) => (
+                    <span key={j}>
+                      {j > 0 ? ", " : ""}
+                      {d.ok ? WORD[d.channel] : <span className="font-medium text-destructive">{WORD[d.channel]} failed</span>}
+                    </span>
+                  ))}
+                </>
+              ) : e.phone_skipped === "no_phone" ? (
+                " · Slack only: no phone number on file"
+              ) : e.phone_skipped === "not_set_up" ? (
+                " · Slack only: texts and calls aren't set up"
+              ) : null}
             </span>
             {e.status === "failed" ? (
               <Badge variant="outline" className="border-destructive text-destructive">Direct message not delivered</Badge>
