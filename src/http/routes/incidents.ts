@@ -172,6 +172,40 @@ export const incidentRoutes: Route[] = [
     return json({ ok: true, drill: out.drill });
   }),
 
+  // Archiving drills and force-closed incidents (#624). Nothing is deleted.
+  // GET /api/archived-incidents — the archived ones, for the list's "Show archived".
+  authed("GET", "/api/archived-incidents", async ({ env }) => {
+    const { loadArchivedIncidents } = await import("../../ui/statusPage");
+    const incidents = await loadArchivedIncidents(env);
+    return json({ incidents });
+  }),
+  // POST /api/incidents/:id/archive and /unarchive.
+  authed("POST", /^\/api\/incidents\/([^/]+)\/(archive|unarchive)$/, async ({ env, session, params }) => {
+    const id = pathParam(params[1]);
+    const { archiveIncident, unarchiveIncident } = await import("../../incidents/archive");
+    const { slackClientFor } = await import("../../clients/deps");
+    const slack = slackClientFor("archive", env);
+    const r = params[2] === "archive"
+      ? await archiveIncident(env, slack, id, `web:${session.user_id}`, "web")
+      : await unarchiveIncident(env, slack, id, `web:${session.user_id}`, "web");
+    if (!r.ok) return json({ error: r.error, message: r.message }, r.error === "not_found" ? 404 : 409);
+    return json(r);
+  }),
+  // POST /api/archive {ids: [...]} — several at once from the list; each answered on its own.
+  authed("POST", "/api/archive", async ({ request, env, session }) => {
+    const b = await Body.from(request);
+    const ids = b.raw.ids;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50 || ids.some((i) => typeof i !== "string" || !i || i.length > 40)) {
+      return json({ error: "invalid_ids", message: "ids must be 1 to 50 incident ids." }, 400);
+    }
+    const { archiveIncident } = await import("../../incidents/archive");
+    const { slackClientFor } = await import("../../clients/deps");
+    const slack = slackClientFor("archive", env);
+    const results = [];
+    for (const id of ids as string[]) results.push(await archiveIncident(env, slack, id, `web:${session.user_id}`, "web"));
+    return json({ results });
+  }),
+
   // POST /api/incidents/:id/started-at {started_at: ISO with zone | null} — when the
   // problem really began (#606); null clears it. The raised time never changes.
   authed("POST", /^\/api\/incidents\/([^/]+)\/started-at$/, async ({ request, env, session, params }) => {

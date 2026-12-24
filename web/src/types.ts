@@ -218,6 +218,9 @@ export interface Incident {
   is_drill?: number;
   /** Set when one person force closed it (#557): left out of metrics, no post-mortem. */
   force_closed_at?: string | null;
+  /** Archived (#624): out of the default lists; nothing deleted. */
+  archived_at?: string | null;
+  archived_by?: string | null;
   force_closed_by?: string | null;
   force_close_reason?: string | null;
   force_close_note?: string | null;

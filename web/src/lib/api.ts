@@ -635,3 +635,29 @@ export function updateFeatureRequest(
 export function deleteFeatureRequest(id: string): Promise<{ ok: true }> {
   return requestCall(`/api/feature-requests/${encodeURIComponent(id)}`, "DELETE");
 }
+
+// --- Archive (#624): drills and force-closed incidents; nothing is deleted. ---
+
+export function archiveIncident(incidentId: string): Promise<void> {
+  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/archive`, {});
+}
+
+export function unarchiveIncident(incidentId: string): Promise<void> {
+  return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/unarchive`, {});
+}
+
+/** Archive several at once; each is answered on its own. */
+export async function archiveIncidents(ids: string[]): Promise<{ results: { ok: boolean; incidentId: string; message?: string }[] }> {
+  const res = await fetch("/api/archive", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (!res.ok) throw new Error(`archive failed (${res.status})`);
+  return (await res.json()) as { results: { ok: boolean; incidentId: string; message?: string }[] };
+}
+
+export async function fetchArchivedIncidents(): Promise<Incident[]> {
+  return (await getJson<{ incidents: Incident[] }>("/api/archived-incidents"))?.incidents ?? [];
+}

@@ -126,13 +126,15 @@ interface HistoryRow {
  */
 export async function listIncidentHistory(
   db: Db,
-  opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number; include_drills?: boolean } = {},
+  opts: { severity?: IncidentSeverity; routing_path?: RoutingPath; limit?: number; include_drills?: boolean; include_archived?: boolean } = {},
 ): Promise<HistoryIncident[]> {
   // Drills and force-closed incidents (#557) are left out of history, as of every metric.
   // include_drills adds drills only (#572).
   const where: string[] = opts.include_drills
     ? ["(i.is_drill = 1 OR i.force_closed_at IS NULL)"]
     : ["i.is_drill = 0", "i.force_closed_at IS NULL"];
+  // Archived incidents (#624) are left out unless asked for.
+  if (!opts.include_archived) where.push("i.archived_at IS NULL");
   const params: unknown[] = [];
   if (opts.severity) {
     where.push("i.severity = ?");

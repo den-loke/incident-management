@@ -156,6 +156,9 @@ export interface Incident {
   /** When the problem really began, if someone set it (#606); before or at created_at. */
   started_at?: string | null;
   started_at_by?: string | null;
+  /** Archived (#624): left out of the default lists; nothing deleted. */
+  archived_at?: string | null;
+  archived_by?: string | null;
 }
 
 /** Status rank for lifecycle comparisons (monotonic forward progression). */

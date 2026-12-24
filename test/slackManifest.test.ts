@@ -35,6 +35,7 @@ const METHOD_SCOPES: Record<string, string[]> = {
   "chat.update": ["chat:write"],
   "conversations.create": ["channels:manage"],
   "conversations.archive": ["channels:manage"],
+  "conversations.unarchive": ["channels:manage"],
   "conversations.invite": ["channels:manage"],
   "conversations.setTopic": ["channels:manage"],
   "conversations.info": ["channels:read"],

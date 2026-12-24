@@ -6,7 +6,9 @@ import { fmt, fmtDuration, sortBySeverity } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { regionsLabel } from "@/components/Regions";
 import { EmptyState, PageHeader } from "@/components/ui/page";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import * as api from "@/lib/api";
 import { Select } from "@/components/ui/form";
 import type { Incident, StatusResponse } from "@/types";
 import { responseLabel, SEVERITY_TIERS } from "@/types";
@@ -52,7 +54,25 @@ function Row({ inc, names }: { inc: Incident; names?: Record<string, string> }) 
   );
 }
 
-function Group({ title, items, names }: { title: string; items: Incident[]; names?: Record<string, string> }) {
+/** Closed and a drill or force closed: can be archived (#624). */
+function archivable(i: Incident): boolean {
+  return i.status === "resolved" && !i.archived_at && (!!i.is_drill || !!i.force_closed_at);
+}
+
+function Group({
+  title,
+  items,
+  names,
+  selected,
+  onToggle,
+}: {
+  title: string;
+  items: Incident[];
+  names?: Record<string, string>;
+  /** Multi-select for archiving (#624): only archivable rows get a box. */
+  selected?: Set<string>;
+  onToggle?: (id: string) => void;
+}) {
   if (items.length === 0) return null;
   return (
     <section>
@@ -64,7 +84,19 @@ function Group({ title, items, names }: { title: string; items: Incident[]; name
           {items.map((inc, i) => (
             <div key={inc.id}>
               {i > 0 && <Separator />}
-              <Row inc={inc} names={names} />
+              {selected && onToggle && archivable(inc) ? (
+                <div className="flex items-center gap-2 pl-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${inc.id} to archive`}
+                    checked={selected.has(inc.id)}
+                    onChange={() => onToggle(inc.id)}
+                  />
+                  <div className="min-w-0 flex-1"><Row inc={inc} names={names} /></div>
+                </div>
+              ) : (
+                <Row inc={inc} names={names} />
+              )}
             </div>
           ))}
         </CardContent>
@@ -81,10 +113,43 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
   const me = data.viewer.user_id;
   const isMine = (i: Incident) => i.declared_by?.replace(/^(web|slack|claude):/, "") === me || i.roles.some((r) => r.slack_user_id === me);
   const filtering = Boolean(severity || route || mine);
+  // Archiving (#624): pick closed drills and force-closed incidents, or show the archived ones.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [showArchived, setShowArchived] = useState(false);
+  const [archived, setArchived] = useState<Incident[] | null>(null);
+  const [archiveNote, setArchiveNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!showArchived) return;
+    let live = true;
+    api.fetchArchivedIncidents().then((rows) => { if (live) setArchived(rows); }).catch(() => { if (live) setArchived([]); });
+    return () => { live = false; };
+  }, [showArchived, hidden]);
+  const toggle = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const archiveSelected = async () => {
+    const ids = [...selected];
+    if (!window.confirm(`Archive ${ids.length} incident${ids.length === 1 ? "" : "s"}? Their Slack channels are archived for everyone and they leave the lists. Nothing is deleted.`)) return;
+    try {
+      const { results } = await api.archiveIncidents(ids);
+      const done = results.filter((r) => r.ok).map((r) => r.incidentId);
+      const failed = results.filter((r) => !r.ok);
+      setHidden((prev) => new Set([...prev, ...done]));
+      setSelected(new Set());
+      setArchiveNote(failed.length ? failed.map((f) => f.message ?? f.incidentId).join(" ") : `Archived ${done.length}.`);
+    } catch (e) {
+      setArchiveNote(e instanceof Error ? e.message : "Couldn't archive.");
+    }
+  };
   const real = data.incidents.filter(
-    (i) => !i.is_drill && (!severity || i.severity === severity) && (!route || i.routing_path === route) && (!mine || isMine(i)),
+    (i) => !hidden.has(i.id) && !i.is_drill && (!severity || i.severity === severity) && (!route || i.routing_path === route) && (!mine || isMine(i)),
   );
-  const drills = data.incidents.filter((i) => i.is_drill);
+  const drills = data.incidents.filter((i) => i.is_drill && !hidden.has(i.id));
   // Worst first, then longest open; the resolved list keeps the API's newest-first order.
   const active = sortBySeverity(real.filter((i) => i.status !== "resolved"));
   const resolved = real.filter((i) => i.status === "resolved");
@@ -96,6 +161,15 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
         description="Everything declared so far. Open one to post updates, change severity, resolve it or write the post-mortem."
         actions={
           <>
+            {selected.size > 0 ? (
+              <Button size="sm" variant="ghost" onClick={() => void archiveSelected()}>
+                Archive selected ({selected.size})
+              </Button>
+            ) : null}
+            <label className="flex h-8 items-center gap-1.5 text-sm">
+              <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+              Show archived
+            </label>
             <label className="flex h-8 items-center gap-1.5 text-sm">
               <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
               Mine
@@ -130,8 +204,16 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
             </Card>
           ) : null}
           <Group title="Active" items={active} names={data.user_names} />
-          <Group title="Resolved" items={resolved} names={data.user_names} />
-          {!filtering ? <Group title="Drills (E2E and practice)" items={drills} names={data.user_names} /> : null}
+          {archiveNote ? <p className="text-sm text-muted-foreground">{archiveNote}</p> : null}
+          <Group title="Resolved" items={resolved} names={data.user_names} selected={selected} onToggle={toggle} />
+          {!filtering ? <Group title="Drills (E2E and practice)" items={drills} names={data.user_names} selected={selected} onToggle={toggle} /> : null}
+          {showArchived ? (
+            archived && archived.length ? (
+              <Group title="Archived" items={archived} names={data.user_names} />
+            ) : (
+              <p className="text-sm text-muted-foreground">{archived ? "Nothing archived." : "Loading archived…"}</p>
+            )
+          ) : null}
         </>
       )}
     </div>
