@@ -74,6 +74,8 @@ const KEY = {
   lastMessageCount: "lastMessageCount", // legacy (pre lastSeenTs); no longer read
   lastSeenTs: "lastSeenTs", // newest channel message already covered by a summary
   lastPostedTs: "lastPostedTs", // ts of our last summary post (to learn our bot user id)
+  coveredAt: "coveredAt", // updates saved up to here (ISO) are in the last summary, or predate the loop
+  ownUpdateId: "ownUpdateId", // the update row holding our last summary, so it is never news to us
   botUser: "botUser", // our bot's Slack user id, learned from our own post in history
 } as const;
 
@@ -185,17 +187,23 @@ export class Incident implements DurableObject {
     summary: string,
   ): Promise<string> {
     const text = neutralizeBroadcasts(summary);
-    const { currentSummaryBlock, refreshDashboard } = await import("./incidents/dashboard");
+    const { currentSummaryBlock } = await import("./incidents/dashboard");
     const ts = await slack.postBlocks(channelId, `:memo: Current summary: ${text}`, [currentSummaryBlock(text)]);
     await recordIncidentMessage(this.transcriptDb(), incidentId, { kind: "bot", text });
+    await this.mirrorSummary(incidentId, text);
+    return ts;
+  }
+
+  /** Show a summary that was just posted on the pinned card too. */
+  private async mirrorSummary(incidentId: string, summary: string): Promise<void> {
     try {
       const { setCurrentSummary } = await import("./incidents/store");
-      await setCurrentSummary(this.env, incidentId, text);
+      const { refreshDashboard } = await import("./incidents/dashboard");
+      await setCurrentSummary(this.env, incidentId, neutralizeBroadcasts(summary));
       await refreshDashboard(this.env, incidentId);
     } catch {
       /* non-fatal: the card is a mirror; the summary is already posted */
     }
-    return ts;
   }
 
   /**
@@ -203,10 +211,38 @@ export class Incident implements DurableObject {
    * that came after it, and never to our own posts (which would make every
    * summary trigger the next one).
    */
-  private async markSummarized(messages: SlackMessage[], postedTs?: string): Promise<void> {
-    const newest = Math.max(Number(postedTs) || 0, ...messages.map((m) => Number(m.ts) || 0));
+  private async markSummarized(
+    messages: SlackMessage[],
+    coveredAt: string,
+    posted?: { ts: string; updateId: string },
+  ): Promise<void> {
+    const newest = Math.max(Number(posted?.ts) || 0, ...messages.map((m) => Number(m.ts) || 0));
     await this.state.storage.put(KEY.lastSeenTs, String(newest));
-    if (postedTs) await this.state.storage.put(KEY.lastPostedTs, postedTs);
+    await this.state.storage.put(KEY.coveredAt, coveredAt);
+    if (posted) await this.state.storage.put({ [KEY.lastPostedTs]: posted.ts, [KEY.ownUpdateId]: posted.updateId });
+  }
+
+  /**
+   * Whether an update or status change was posted since the last summary
+   * (#608). Commands, the web and agents all post through our bot, so
+   * freshMessages can't see them; the timeline rows can. Event lines and
+   * automatic summaries have their own `kind` and don't count.
+   */
+  private async hasFreshUpdate(incidentId: string): Promise<boolean> {
+    const db = new D1Db(this.env.DB);
+    let since = await this.state.storage.get<string>(KEY.coveredAt);
+    if (!since) {
+      // Declared before coveredAt existed: go by the summary on the card, if any.
+      const row = await db.get<{ at: string | null }>("SELECT current_summary_at AS at FROM incidents WHERE id = ?", [incidentId]);
+      if (!row?.at) return false;
+      since = row.at;
+    }
+    const own = (await this.state.storage.get<string>(KEY.ownUpdateId)) ?? "";
+    const fresh = await db.get<{ id: string }>(
+      "SELECT id FROM incident_updates WHERE incident_id = ? AND kind = 'update' AND created_at > ? AND id != ? LIMIT 1",
+      [incidentId, since, own],
+    );
+    return !!fresh;
   }
 
   /**
@@ -321,6 +357,7 @@ export class Incident implements DurableObject {
       [KEY.channelId]: channelId,
       [KEY.status]: incident.status,
       [KEY.lastMessageCount]: 0,
+      [KEY.coveredAt]: new Date().toISOString(), // the opening update isn't news
     });
 
     await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
@@ -454,6 +491,7 @@ export class Incident implements DurableObject {
     if (status === "resolved") return { ok: true };
 
     const slack = this.buildSlack();
+    const coveredAt = new Date().toISOString();
     const messages = await slack.history(channelId);
     const body = await this.buildSummarizer().summarize(incidentName, messages);
 
@@ -463,10 +501,12 @@ export class Incident implements DurableObject {
     await this.exclusive(async () => {
       if (await this.isResolved()) return;
       const now = await this.currentStatus(incidentId);
-      await this.buildSink().appendIncidentUpdate(incidentId, body, now);
+      const update = await this.buildSink().appendIncidentUpdate(incidentId, body, now);
       await this.state.storage.put(KEY.status, now);
       const postedTs = await this.postAndRecord(slack, incidentId, channelId, body);
-      await this.markSummarized(messages, postedTs);
+      // The loop now counts everything so far as covered, so the card must show it (#608).
+      await this.mirrorSummary(incidentId, body);
+      await this.markSummarized(messages, coveredAt, { ts: postedTs, updateId: update.id });
     });
     return { ok: true };
   }
@@ -509,6 +549,8 @@ export class Incident implements DurableObject {
     }
 
     const slack = this.buildSlack();
+    // Read before the history, so an update landing meanwhile stays fresh for the next tick.
+    const coveredAt = new Date().toISOString();
     let messages: SlackMessage[];
     try {
       messages = await slack.history(channelId);
@@ -521,11 +563,13 @@ export class Incident implements DurableObject {
       return;
     }
 
-    // Only summarize/post when there is genuinely new activity (not our own
-    // posts), but always keep the loop alive so a quiet channel resumes
-    // updates once it speaks.
-    const fresh = await this.freshMessages(messages);
-    if (fresh.length > 0) {
+    // Only summarize/post when there is genuinely new activity (a person in the
+    // channel, or an update or status change; not our own posts), but always
+    // keep the loop alive so a quiet channel resumes updates once it speaks.
+    // A failed read counts as nothing new: it must not end the loop either.
+    const fresh =
+      (await this.freshMessages(messages)).length > 0 || (await this.hasFreshUpdate(incidentId).catch(() => false));
+    if (fresh) {
       // Counted for usage reporting only (#176); never skips a tick.
       if (!overrides.summarizer && !isBypass(this.env)) await recordAiCall(this.env);
       const summarizer = this.buildSummarizer();
@@ -551,7 +595,7 @@ export class Incident implements DurableObject {
             .get<{ current_summary: string | null }>("SELECT current_summary FROM incidents WHERE id = ?", [incidentId])
             .catch(() => undefined);
           if (isRepeatSummary(prev?.current_summary, summary)) {
-            await this.markSummarized(messages);
+            await this.markSummarized(messages, coveredAt);
             return false;
           }
           const now = await this.currentStatus(incidentId);
@@ -564,7 +608,7 @@ export class Incident implements DurableObject {
             status: now,
           });
           await this.state.storage.put(KEY.status, now);
-          await this.markSummarized(messages, postedTs);
+          await this.markSummarized(messages, coveredAt, { ts: postedTs, updateId: update.id });
           return false;
         });
         // Resolved while we were summarizing: the loop ends here.
