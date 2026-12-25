@@ -7,6 +7,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { setStartedAt } from "./store";
+import { parseTimeStrict } from "./facts";
 
 /** How far before the raise the start may be set. */
 const MAX_BEFORE_RAISE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -34,7 +35,7 @@ export async function setIncidentStartedAt(
     await setStartedAt(env, incidentId, null, null);
     return { ok: true, startedAt: null, previous: inc.started_at };
   }
-  const t = Date.parse(input);
+  const t = parseTimeStrict(input);
   if (!Number.isFinite(t)) return { ok: false, error: "invalid_time", message: "The time couldn't be read." };
   const raised = Date.parse(inc.created_at);
   if (t > raised) {

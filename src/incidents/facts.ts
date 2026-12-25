@@ -48,6 +48,19 @@ export async function listIncidentFacts(db: D1Db, incidentId: string): Promise<I
 
 // --- Time parsing -------------------------------------------------------------
 
+/** True when y-m-d is a real calendar day (rejects 31 November, 30 February). */
+export function isRealDay(y: number, mo: number, d: number): boolean {
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
+/** Like Date.parse for a time a person typed, but NaN for a day that doesn't exist (31 Nov) instead of rolling over. */
+export function parseTimeStrict(input: string): number {
+  const m = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(input);
+  if (m && !isRealDay(+m[1], +m[2], +m[3])) return NaN;
+  return Date.parse(input);
+}
+
 /** The UTC instant of a wall-clock time in an IANA zone. */
 function zonedToUtc(y: number, mo: number, d: number, h: number, mi: number, tz: string): Date {
   const guess = Date.UTC(y, mo - 1, d, h, mi);
@@ -91,13 +104,13 @@ export function parseFactTime(input: string, now: Date, tz: string): string | nu
   const s = input.trim();
   if (/^now$/i.test(s)) return now.toISOString();
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
-    const t = Date.parse(s);
+    const t = parseTimeStrict(s);
     return Number.isFinite(t) ? new Date(t).toISOString() : null;
   }
   const dated = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/);
   if (dated) {
     const [, y, mo, d, h, mi] = dated.map(Number);
-    if (h > 23 || mi > 59 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    if (h > 23 || mi > 59 || !isRealDay(y, mo, d)) return null;
     return zonedToUtc(y, mo, d, h, mi, tz).toISOString();
   }
   const clock = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
@@ -159,7 +172,7 @@ export async function addIncidentFact(
   if (!body || body.length > FACT_MAX) {
     return { ok: false, error: "invalid_fact", message: `A fact must be 1 to ${FACT_MAX} characters.` };
   }
-  const at = Date.parse(input.occurredAt);
+  const at = parseTimeStrict(input.occurredAt);
   if (!Number.isFinite(at)) return { ok: false, error: "invalid_time", message: "The time couldn't be read." };
   if (at > now.getTime() + MAX_FUTURE_MS) {
     return { ok: false, error: "in_future", message: "A fact can't be dated in the future." };
