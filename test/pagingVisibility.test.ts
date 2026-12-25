@@ -126,6 +126,28 @@ describe("paging status text (#637)", () => {
     expect(card[0]).toContain("no answer yet");
   });
 
+  it("an answer marks every earlier waiting escalation to that person as answered (#663)", () => {
+    const now = Date.now();
+    const iso = (ms: number) => new Date(now + ms).toISOString();
+    const esc = (ms: number, from: string, target: string) => ({ at: iso(ms), actor: `slack:${from}`, action: "incident.escalate", detail: JSON.stringify({ target, delivered: true }) });
+    const es = escalationStates([
+      esc(-4 * 3600_000, "U0FROM111", "U0ANSW111"), // too old to count as answered by this arrival
+      esc(-5_000, "U0FROM111", "U0ANSW111"),
+      esc(-3_000, "U0FROM222", "U0ANSW111"),
+      esc(-2_000, "U0FROM111", "U0OTHER11"),
+      { at: iso(0), actor: "slack:U0ANSW111", action: "incident.escalate.ack", detail: null },
+    ]);
+    expect(es.map((e) => [e.target, e.from, e.status])).toEqual([
+      ["U0ANSW111", "U0FROM111", "waiting"],
+      ["U0ANSW111", "U0FROM111", "answered"],
+      ["U0ANSW111", "U0FROM222", "answered"],
+      ["U0OTHER11", "U0FROM111", "waiting"],
+    ]);
+    const card = cardPagingLines({ pages: [], escalations: es }, now);
+    expect(card).toHaveLength(1);
+    expect(card[0]).toContain("<@U0OTHER11>");
+  });
+
   it("the card shows a Paging section only while something is open", () => {
     const base = { incidentId: INC, name: "x", severity: "sev1", routingPath: "internal", holders: {} } as const;
     const text = (s: object) => JSON.stringify(dashboardBlocks({ ...base, ...s } as never));
