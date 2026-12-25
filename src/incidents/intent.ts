@@ -410,6 +410,8 @@ export function buildIntentClassifier(env: Env): IntentClassifier {
 /** What applyIntent did, so the router can report / the bot can confirm. */
 export type IntentOutcome =
   | { applied: "update" | "status" | "severity" | "escalate" | "summarize" | "resolve" | "route" }
+  /** Severity was already that level: nothing changed, so nothing is audited (#656). */
+  | { applied: "severity"; unchanged: true }
   | { applied: "unknown" }
   /** Refused: the incident is resolved, and the asker was told so (ephemeral). */
   | { applied: "refused_resolved" }
@@ -480,7 +482,9 @@ export async function applyIntent(
     case "severity": {
       if (!intent.severity) return { applied: "unknown" };
       const { setSeverity } = await import("./severity");
-      if ((await setSeverity(env, incidentId, intent.severity, userId)) === "resolved") return refuse();
+      const result = await setSeverity(env, incidentId, intent.severity, userId);
+      if (result === "resolved") return refuse();
+      if (result === "unchanged") return { applied: "severity", unchanged: true };
       return { applied: "severity" };
     }
     case "escalate": {

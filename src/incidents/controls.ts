@@ -517,11 +517,15 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
     case SEVERITY_MODAL_CALLBACK: {
       const sev = val(sub, SEV_SELECT_BLOCK, SEV_SELECT_ACTION)?.selected_option?.value;
       if ((INCIDENT_SEVERITIES as readonly string[]).includes(sev ?? "")) {
-        if ((await setSeverity(env, incidentId, sev as IncidentSeverity, userId)) === "resolved") {
+        const result = await setSeverity(env, incidentId, sev as IncidentSeverity, userId);
+        if (result === "resolved") {
           await tellResolved(env, incidentId, userId);
           return true;
         }
-        await auditSlack(env, userId, "incident.severity.set", { type: "incident", id: incidentId }, { severity: sev });
+        // Only a real change is a severity change; the audit log must not record no-ops (#656).
+        if (result === "changed") {
+          await auditSlack(env, userId, "incident.severity.set", { type: "incident", id: incidentId }, { severity: sev });
+        }
       }
       return true;
     }

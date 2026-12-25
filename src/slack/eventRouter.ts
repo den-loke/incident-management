@@ -520,7 +520,7 @@ async function routeEvent(
       resolve: "incident.resolve.request",
       route: "incident.route.set",
     };
-    const audited = MENTION_ACTION[outcome.applied];
+    const audited = "unchanged" in outcome && outcome.unchanged ? undefined : MENTION_ACTION[outcome.applied];
     if (audited) {
       await auditSlack(env, event.user, audited, { type: "incident", id: row.incident_id }, {
         via: "mention",

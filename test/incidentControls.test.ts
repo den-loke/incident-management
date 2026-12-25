@@ -186,6 +186,23 @@ describe("incident controls panel", () => {
     expect(inc?.severity).toBe("sev1");
   });
 
+  it("severity modal submitted with the current severity writes no audit entry (#656)", async () => {
+    const { incidentId } = await declareIncident(env as any, "CTL severity noop");
+    const sub = () =>
+      submission(SEVERITY_MODAL_CALLBACK, incidentId, {
+        v_sel_b: { v_sel_a: { selected_option: { value: "sev1" } } },
+      });
+    const count = async () =>
+      (await new D1Db(env.DB).get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'incident.severity.set' AND target_id = ?",
+        [incidentId],
+      ))!.n;
+    await submitControlModal(env as any, sub());
+    expect(await count()).toBe(1);
+    await submitControlModal(env as any, sub());
+    expect(await count()).toBe(1);
+  });
+
   it("a severity change is announced in the channel, naming who changed it", async () => {
     const { incidentId, channelId } = await declareIncident(env as any, "CTL severity notice");
     const { setSeverity } = await import("../src/incidents/severity");
