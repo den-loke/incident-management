@@ -9,7 +9,7 @@ import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { createAgentToken } from "../src/mcp/agentTokens";
 import { __setUsergroupClient } from "../src/teams/service";
 import { getIncidentTimeline } from "../src/incidents/read";
-import { addIncidentFact, parseFactTime, splitWhenAndFact } from "../src/incidents/facts";
+import { addIncidentFact, parseFactTime, parseTimeStrict, splitWhenAndFact } from "../src/incidents/facts";
 import { buildIncidentContext, renderContext } from "../src/incidents/answerer";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import type { Env } from "../src/env";
@@ -105,6 +105,15 @@ describe("reading a fact's time (#600)", () => {
     expect(parseFactTime("2026-12-23T03:00:00+11:00", now, MEL)).toBe("2026-12-22T16:00:00.000Z");
     expect(parseFactTime("now", now, MEL)).toBe(now.toISOString());
     for (const bad of ["25:00", "13pm", "yesterday", "3", ""]) expect(parseFactTime(bad, now, MEL)).toBeNull();
+  });
+  it("refuses a day that doesn't exist instead of rolling it over (#655)", () => {
+    for (const bad of ["2026-11-31 03:00", "2026-11-31T03:00:00Z", "2026-11-31T09:00:00+11:00", "2026-02-30 03:00", "2026-00-10 03:00"]) {
+      expect(parseFactTime(bad, now, MEL)).toBeNull();
+    }
+    expect(parseFactTime("2028-02-29 03:00", now, MEL)).not.toBeNull(); // leap day is real
+    expect(parseFactTime("2026-11-30 03:00", now, MEL)).not.toBeNull();
+    expect(Number.isNaN(parseTimeStrict("2026-11-31T03:00:00Z"))).toBe(true);
+    expect(parseTimeStrict("2026-11-30T03:00:00Z")).toBe(Date.parse("2026-11-30T03:00:00Z"));
   });
   it("splits the time off the front of a slash command", () => {
     expect(splitWhenAndFact("03:00 servers started crashing", now, MEL)).toEqual({ occurredAt: "2026-12-23T16:00:00.000Z", body: "servers started crashing" });
