@@ -64,6 +64,43 @@ describe("on-call rotation", () => {
     expect(rows?.n).toBe(4);
   });
 
+  async function runDaily(from: string, days: number) {
+    const t0 = Date.parse(from);
+    for (let d = 0; d < days; d++) await generateShifts(env as any, 4, new Date(t0 + d * 86400000));
+    const q = await env.DB.prepare(
+      `SELECT starts_at, ends_at FROM oncall_shifts WHERE is_override = 0 AND responder IN (?,?,?) ORDER BY starts_at`,
+    )
+      .bind(...ALL)
+      .all<{ starts_at: string; ends_at: string }>();
+    return q.results;
+  }
+  const melbHour = (iso: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Melbourne", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso));
+
+  it.each([
+    ["clocks go back (4 Apr 2027)", "2027-03-10T03:00:00Z"],
+    ["clocks go forward (3 Oct 2027)", "2027-09-08T03:00:00Z"],
+  ])("one shift per week, always Monday 10:00 local, %s (#658)", async (_n, from) => {
+    const rows = await runDaily(from, 40);
+    for (const r of rows) {
+      expect(melbHour(r.starts_at)).toBe("Mon 10:00");
+      expect(melbHour(r.ends_at)).toBe("Mon 10:00");
+    }
+    for (let i = 1; i < rows.length; i++) expect(rows[i].starts_at).toBe(rows[i - 1].ends_at);
+    expect(new Set(rows.map((r) => r.starts_at)).size).toBe(rows.length);
+  });
+
+  it("does not add a second set next to shifts stored an hour off (#658)", async () => {
+    // Pre-fix rows: fixed 7x24h from Mon 29 Mar 10:00 AEDT = 28 Mar 23:00Z.
+    await env.DB.prepare(
+      "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES ('shift_658_a', ?, '2027-04-04T23:00:00.000Z', '2027-04-11T23:00:00.000Z', 0)",
+    )
+      .bind(R.a)
+      .run();
+    const r = await generateShifts(env as any, 1, new Date("2027-04-06T00:00:00Z"));
+    expect(r.inserted).toBe(0);
+  });
+
   it("whoIsOnCall returns the responder covering an instant", async () => {
     await generateShifts(env as any, 4);
     const oc = await whoIsOnCall(env as any, new Date());
