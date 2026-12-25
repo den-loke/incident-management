@@ -180,8 +180,12 @@ export function escalationStates(rows: AuditRow[]): EscalationState[] {
       list.push(e);
       latest.set(d.target, e);
     } else if (r.action === "incident.escalate.ack") {
-      const e = latest.get(r.actor.replace(/^slack:/, ""));
-      if (e && e.status === "waiting") {
+      // Every earlier escalation to this person still waiting, within the
+      // acknowledgement window of the answer, counts as answered (#663).
+      const who = r.actor.replace(/^slack:/, "");
+      for (const e of list) {
+        if (e.target !== who || e.status !== "waiting") continue;
+        if (Date.parse(r.at) - Date.parse(e.at) >= ESCALATE_ACK_WINDOW_MS) continue;
         e.status = "answered";
         e.answered_at = r.at;
       }
