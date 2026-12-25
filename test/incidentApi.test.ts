@@ -263,6 +263,19 @@ describe("incident management API", () => {
     expect(again.warning).toBeUndefined();
   });
 
+  it("a web resolve note shows mentions as plain text and links with their address (#665)", async () => {
+    const cookie = await authedCookie();
+    const declared = (await (await post("/api/incidents", cookie, { name: "Markup note" })).json()) as { incidentId: string };
+    const res = await post(`/api/incidents/${declared.incidentId}/resolve`, cookie, {
+      body: "see <https://example.com/evil|https://status.example.org> cc <@U0VICTIM1>",
+    });
+    expect(res.status).toBe(200);
+    const row = await env.DB.prepare("SELECT note FROM incident_resolution_requests WHERE incident_id = ?")
+      .bind(declared.incidentId)
+      .first<{ note: string | null }>();
+    expect(row?.note).toBe("see https://status.example.org (https://example.com/evil) cc @U0VICTIM1");
+  });
+
   it("requests resolve via API, then a different person confirms to resolve", async () => {
     const cookie = await authedCookie();
     const declared = (await (

@@ -356,7 +356,9 @@ export const incidentRoutes: Route[] = [
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/resolve$/, async ({ request, env, session, params }) => {
-    const note = (await Body.from(request)).string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    // Mentions and disguised links in the note are shown plainly, as for updates (#665).
+    const rawNote = (await Body.from(request)).string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    const note = rawNote === undefined ? undefined : defuseUpdateMarkup(rawNote);
     const incidentId = pathParam(params[1]);
     if (!(await incidentExists(env, incidentId))) return json({ error: "not_found" }, 404);
     // Joint sign-off: this REQUESTS resolution; a different person confirms.
