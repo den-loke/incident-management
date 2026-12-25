@@ -118,6 +118,13 @@ describe("web body validation", () => {
     expect(await call("POST", "/api/maintenance", { ...base, components: "cmp_ordering" })).toMatchObject({ status: 400, body: { error: "invalid_components" } });
   });
 
+  it("overrides and maintenance: a day that doesn't exist (30 February) is refused, not moved to March", async () => {
+    const mw = { title: `${PREFIX}feb`, starts_at: "2099-02-30T01:00:00Z", ends_at: "2099-02-30T03:00:00Z" };
+    expect(await call("POST", "/api/maintenance", mw)).toMatchObject({ status: 400, body: { error: "invalid_dates" } });
+    const ov = { responder: RESP, starts_at: "2099-02-28T00:00:00Z", ends_at: "2099-02-30T00:00:00Z" };
+    expect(await call("POST", "/api/oncall/overrides", ov)).toMatchObject({ status: 400, body: { error: "invalid_dates" } });
+  });
+
   it("feature requests: editing details with a wrong type is refused, not a wipe", async () => {
     const fr = await call("POST", "/api/feature-requests", { title: `${PREFIX}idea`, details: "Some detail" });
     expect(fr.status).toBe(201);

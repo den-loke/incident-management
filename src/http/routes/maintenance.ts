@@ -9,6 +9,7 @@ import { Body, isString, refuse, pathParam } from "../validate";
 import { json } from "../respond";
 import { authed, type Route } from "../router";
 import { visibleText } from "../../incidents/visibleText";
+import { parseTimeStrict } from "../../incidents/facts";
 
 const MAINT_MAX_MS = 90 * 24 * 60 * 60 * 1000; // longest maintenance window
 const MAINT_BODY_MAX = 5_000;
@@ -25,7 +26,7 @@ export const maintenanceRoutes: Route[] = [
     const endsAt = b.string("ends_at", MISSING) ?? "";
     if (!title || !startsAt || !endsAt) refuse(MISSING);
     if (title.length > 200) return json({ error: "title_too_long" }, 400);
-    if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
+    if (Number.isNaN(parseTimeStrict(startsAt)) || Number.isNaN(parseTimeStrict(endsAt))) {
       return json({ error: "invalid_dates" }, 400);
     }
     if (Date.parse(endsAt) <= Date.parse(startsAt)) {

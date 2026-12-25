@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 // On-call web section (read + actions). Actions reuse the SAME functions the
 // Slack buttons drive. See docs/SPEC_ONCALL.md §6.
+import { parseTimeStrict } from "../../incidents/facts";
 import { DrillsOnlyError } from "../../incidents/drillsOnly";
 import { recordAudit } from "../../audit/log";
 import { D1Db } from "../../status/d1";
@@ -190,7 +191,7 @@ export const oncallRoutes: Route[] = [
     const startsAt = b.string("starts_at", MISSING) ?? "";
     const endsAt = b.string("ends_at", MISSING) ?? "";
     if (!responder || !startsAt || !endsAt) refuse(MISSING);
-    if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) {
+    if (Number.isNaN(parseTimeStrict(startsAt)) || Number.isNaN(parseTimeStrict(endsAt))) {
       return json({ error: "invalid_dates" }, 400);
     }
     if (Date.parse(endsAt) <= Date.parse(startsAt)) {
