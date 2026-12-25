@@ -94,6 +94,20 @@ describe("web body validation", () => {
     expect(row?.done).toBe(1);
   });
 
+  it("action item: due_at refuses days that don't exist and non-date text, keeps the stored date", async () => {
+    const id = await incidentWithPostmortem();
+    const item = (await call("GET", `/api/incidents/${id}/postmortem`)).body.action_items[0].id as string;
+    expect((await call("POST", `/api/postmortem-action-items/${item}`, { due_at: "2027-03-02T12:00:00.000Z" })).status).toBe(200);
+    for (const bad of ["2027-02-30T12:00:00.000Z", "2027-11-31", "1", "banana 7"]) {
+      const r = await call("POST", `/api/postmortem-action-items/${item}`, { due_at: bad });
+      expect(r, bad).toMatchObject({ status: 400, body: { error: "bad_due_at" } });
+    }
+    const row = await new D1Db(env.DB).get<{ due_at: string }>("SELECT due_at FROM postmortem_action_items WHERE id = ?", [item]);
+    expect(row?.due_at).toBe("2027-03-02T12:00:00.000Z");
+    expect((await call("POST", `/api/postmortem-action-items/${item}`, { due_at: "2027-03-05" })).status).toBe(200);
+    expect((await call("POST", `/api/postmortem-action-items/${item}`, { due_at: null })).status).toBe(200);
+  });
+
   it("responders: a wrong-typed phone is refused (it used to save as no phone)", async () => {
     const r = await call("POST", "/api/oncall/responders", { id: RESP, name: "Val", phone: 61400000000 });
     expect(r).toMatchObject({ status: 400, body: { error: "invalid_phone" } });

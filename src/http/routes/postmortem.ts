@@ -9,6 +9,7 @@ import { buildPostIncidentFlow } from "../../postmortem/postIncidentFlow";
 import { buildIssueTracker } from "../../clients/jira";
 import { Body, refuse, pathParam } from "../validate";
 import { json } from "../respond";
+import { parseTimeStrict } from "../../incidents/facts";
 import { authed, type Route } from "../router";
 
 // Post-mortem edit limits (keeps one request from storing megabytes).
@@ -190,7 +191,7 @@ export const postmortemRoutes: Route[] = [
     }
     if ("due_at" in b) {
       const v = b.due_at;
-      if (v !== null && !(typeof v === "string" && !Number.isNaN(Date.parse(v)))) return json({ error: "bad_due_at" }, 400);
+      if (v !== null && !(typeof v === "string" && /^\d{4}-\d{2}-\d{2}(T|$)/.test(v.trim()) && !Number.isNaN(parseTimeStrict(v)))) return json({ error: "bad_due_at" }, 400);
       patch.due_at = v === null ? null : new Date(v as string).toISOString();
     }
     // An unknown item is a 404 whatever is being changed (#391): done,
