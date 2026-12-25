@@ -287,6 +287,20 @@ describe("channel-scoped commands", () => {
     expect(out).not.toMatch(/<!(channel|here|everyone)/);
   });
 
+  it("status and resolve notes show mentions as plain text and links with their address (#665)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s markup");
+    const markup = "see <https://example.com/evil|https://status.example.org> cc <@U0VICTIM1>";
+    await runCommand({ text: `status identified ${markup}`, user_id: "U_BOB", channel_id: channelId });
+    await runCommand({ text: `resolve ${markup}`, user_id: "U_BOB", channel_id: channelId });
+    const updates = await updateBodies(incidentId);
+    expect(JSON.stringify(updates)).toContain("https://status.example.org (https://example.com/evil) cc @U0VICTIM1");
+    const req = await env.DB.prepare("SELECT note FROM incident_resolution_requests WHERE incident_id = ?").bind(incidentId).first<{ note: string | null }>();
+    expect(req?.note).toBe("see https://status.example.org (https://example.com/evil) cc @U0VICTIM1");
+    const out = [...fake.posted.map((p) => p.text), ...fake.postedBlocks.map((p) => p.text + JSON.stringify(p.blocks))].join("\n");
+    expect(out).not.toContain("<@U0VICTIM1>");
+    expect(out).not.toContain("<https://example.com/evil|");
+  });
+
   it("update in a non-incident channel is refused with guidance", async () => {
     const { text } = await runCommand({
       text: "update nothing here",

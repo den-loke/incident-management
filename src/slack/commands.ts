@@ -565,7 +565,7 @@ async function handleStatus(
   const typed = arg.trim().match(/^([a-z]+)(?:[\s:,.;\-—–]+([\s\S]*))?$/i);
   const status = (typed?.[1] ?? "").toLowerCase();
   // A note of only zero-width characters is no note (#483).
-  const note = visibleText(typed?.[2]);
+  const note = defuseUpdateMarkup(visibleText(typed?.[2]));
   const allowed = SETTABLE_STATUSES as readonly string[];
   if (!allowed.includes(status)) {
     return ephemeral(
@@ -657,6 +657,8 @@ async function handleResolve(
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
   if (await isIncidentResolved(env, incidentId)) return ephemeral(resolvedNotice(incidentId));
+  // Mentions and disguised links in the note are shown plainly, as for updates (#665).
+  note = defuseUpdateMarkup(note);
   const elsewhere = await wrongIncidentNamed(env, note, incidentId);
   if (elsewhere) return ephemeral(elsewhere);
   ctx.waitUntil(
