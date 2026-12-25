@@ -121,6 +121,25 @@ function lastChangeoverBefore(at: Date, timeZone: string): Date {
   return guess;
 }
 
+/**
+ * The UTC instant of CHANGEOVER_HOUR:00 local on the calendar date `dayOffset`
+ * days after the local date of `anchor`. Each window edge is derived from its
+ * own local date, so a clock change inside the horizon does not move it (#658).
+ */
+function changeoverOnLocalDay(anchor: Date, dayOffset: number, timeZone: string): Date {
+  const a = partsInTz(anchor, timeZone);
+  // Date.UTC normalises overflowing days, so this is plain calendar arithmetic.
+  const wantedWall = Date.UTC(a.year, a.month - 1, a.day + dayOffset, CHANGEOVER_HOUR, 0, 0);
+  let guess = wantedWall;
+  for (let i = 0; i < 3; i++) {
+    const p = partsInTz(new Date(guess), timeZone);
+    const gotWall = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    if (gotWall === wantedWall) break;
+    guess -= gotWall - wantedWall;
+  }
+  return new Date(guess);
+}
+
 async function activeResponders(db: D1Db): Promise<Responder[]> {
   return db.all<Responder>(
     "SELECT id, name, phone, active, sort_order FROM oncall_responders WHERE active = 1 ORDER BY sort_order, id",
@@ -150,13 +169,16 @@ export async function generateShifts(
 
   let inserted = 0;
   for (let w = 0; w < weeksAhead; w++) {
-    const s = new Date(start.getTime() + w * days * DAY_MS);
-    const e = new Date(s.getTime() + days * DAY_MS);
+    const s = changeoverOnLocalDay(start, w * days, tz(env));
+    const e = changeoverOnLocalDay(start, (w + 1) * days, tz(env));
     const startsAt = s.toISOString();
 
+    // Match within 3 hours, not exactly: shifts stored before #658 were stepped in
+    // fixed 24-hour blocks and sit an hour off after a clock change; a second set
+    // must not be added next to them.
     const existing = await db.get<{ id: string }>(
-      "SELECT id FROM oncall_shifts WHERE starts_at = ? AND is_override = 0",
-      [startsAt],
+      "SELECT id FROM oncall_shifts WHERE starts_at >= ? AND starts_at <= ? AND is_override = 0",
+      [new Date(s.getTime() - 3 * 3600_000).toISOString(), new Date(s.getTime() + 3 * 3600_000).toISOString()],
     );
     if (existing) continue;
 
