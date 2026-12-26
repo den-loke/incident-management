@@ -75,7 +75,17 @@ describe("archiving (#624)", () => {
     const status = await loadStatus(E, makeSession({ user_id: PERSON, team_id: "T_E2E", name: "Pat" }));
     expect(status.incidents.some((i) => i.id === d.incidentId)).toBe(false);
     expect((await listIncidentHistory(new D1Db(env.DB), { include_drills: true })).some((i) => i.id === d.incidentId)).toBe(false);
-    expect((await listIncidentHistory(new D1Db(env.DB), { include_drills: true, include_archived: true })).some((i) => i.id === d.incidentId)).toBe(true);
+    const open = await declare("Archive: drill not archived", { drill: true });
+    const withArchived = await listIncidentHistory(new D1Db(env.DB), { include_drills: true, include_archived: true, limit: 500 });
+    expect(withArchived.find((i) => i.id === d.incidentId)).toMatchObject({ archived: true, is_drill: true });
+    expect(withArchived.find((i) => i.id === open.incidentId)).toMatchObject({ archived: false });
+    // On its own include_archived adds no rows, but still marks them (#670).
+    const alone = await listIncidentHistory(new D1Db(env.DB), { include_archived: true, limit: 500 });
+    expect(alone.some((i) => i.id === d.incidentId)).toBe(false);
+    expect(alone.every((i) => i.archived === false)).toBe(true);
+    // Without it, rows carry no archived field.
+    const plain = await listIncidentHistory(new D1Db(env.DB), { include_drills: true, limit: 500 });
+    expect(plain.find((i) => i.id === open.incidentId)).not.toHaveProperty("archived");
     expect((await loadArchivedIncidents(E)).some((i) => i.id === d.incidentId)).toBe(true);
     const audit = await env.DB.prepare("SELECT actor FROM audit_log WHERE action = 'incident.archive' AND target_id = ?").bind(d.incidentId).first<{ actor: string }>();
     expect(audit!.actor).toBe(`web:${PERSON}`);
@@ -94,6 +104,9 @@ describe("archiving (#624)", () => {
     const r = await archiveIncident(E, slack, f.incidentId, `slack:${PERSON}`, "slack");
     expect(r).toMatchObject({ ok: true, channel: "failed" });
     expect((await row(f.incidentId))!.archived_at).not.toBeNull();
+    // A real force-closed incident is never listed, whatever is asked for (#557, #670).
+    const all = await listIncidentHistory(new D1Db(env.DB), { include_drills: true, include_archived: true, limit: 500 });
+    expect(all.some((i) => i.id === f.incidentId)).toBe(false);
   });
 
   it("the web archives one, several at once, and lists the archived", async () => {
