@@ -407,11 +407,11 @@ export const MCP_TOOLS: ToolDef[] = [
       const { setIncidentStartedAt } = await import("../incidents/startedAt");
       const r = await setIncidentStartedAt(env, id, value, callerActor(caller));
       if (!r.ok) throw new Error(r.message);
-      await recordMcpAudit(env, caller, {
+      if (r.changed) await recordMcpAudit(env, caller, {
         action: "incident.started_at.set", target_type: "incident", target_id: id, source: "mcp",
         detail: { started_at: r.startedAt, previous: r.previous },
       });
-      return { incident_id: id, started_at: r.startedAt };
+      return { incident_id: id, started_at: r.startedAt, ...(r.changed ? {} : { unchanged: true }) };
     },
   },
   {

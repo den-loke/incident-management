@@ -145,4 +145,21 @@ describe("problem started at (#606)", () => {
     expect((await post({ started_at: "yesterday" })).status).toBe(400);
     expect((await post({ started_at: null })).status).toBe(200);
   });
+  it("sending the time it already has, or clearing an empty one, changes nothing (#669)", async () => {
+    const { incidentId, raised } = await declare("Started: noop");
+    const start = before(raised, 60);
+    const auditCount = async () =>
+      (await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'incident.started_at.set' AND target_id = ?").bind(incidentId).first<{ n: number }>())!.n;
+    expect((await setIncidentStartedAt(E, incidentId, null, "web:Unone"))).toMatchObject({ ok: true, changed: false });
+    expect(await auditCount()).toBe(0);
+    expect(await setIncidentStartedAt(E, incidentId, start, "mcp:agent-a")).toMatchObject({ ok: true, changed: true });
+    // A second person repeats the same time: the first keeps the credit.
+    expect(await setIncidentStartedAt(E, incidentId, start.replace("Z", "+00:00"), "mcp:agent-b")).toMatchObject({ ok: true, changed: false, startedAt: start });
+    expect((await getIncidentDetail(E, incidentId))).toMatchObject({ started_at: start, started_at_by: "mcp:agent-a" });
+    // Through MCP: no audit entry, and the result says unchanged.
+    const r = await mcp("set_started_at", { incident_id: incidentId, started_at: start });
+    expect(r.isError).toBeFalsy();
+    expect(JSON.stringify(r)).toContain("unchanged");
+    expect(await auditCount()).toBe(0);
+  });
 });
