@@ -155,6 +155,33 @@ describe("on-call escalation ladder", () => {
     expect(await levels(alert.id)).toEqual([0, 1, 2]);
   });
 
+  async function l1Target(alertId: string): Promise<string | undefined> {
+    const row = await env.DB.prepare(
+      "SELECT target FROM oncall_escalations WHERE alert_id = ? AND level = 1 LIMIT 1",
+    ).bind(alertId).first<{ target: string }>();
+    return row?.target;
+  }
+
+  it.each([
+    ["handover to the second responder", RESP[1]],
+    ["handover to the third responder", RESP[2]],
+  ])("pages whoever is now on call when on-call changed hands (%s) (#675)", async (_n, now) => {
+    const alert = await newAlert();
+    await escalateNew(env as any, alert); // pages RESP[0]
+    await env.DB.prepare("UPDATE oncall_shifts SET responder = ? WHERE id = 'shift_esc_test'").bind(now).run();
+    await backdate(alert.id, 11);
+    await sweepEscalations(env as any);
+    expect(await l1Target(alert.id)).toBe(now);
+  });
+
+  it("with no handover, level 1 is still the next responder in rotation (#675)", async () => {
+    const alert = await newAlert();
+    await escalateNew(env as any, alert);
+    await backdate(alert.id, 11);
+    await sweepEscalations(env as any);
+    expect(await l1Target(alert.id)).toBe(RESP[1]);
+  });
+
   it("ack stops the ladder and sets the alert to ack", async () => {
     const alert = await newAlert();
     await escalateNew(env as any, alert);

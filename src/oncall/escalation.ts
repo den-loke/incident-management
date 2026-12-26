@@ -69,8 +69,15 @@ async function targetFor(env: Env, level: number, alert: AlertRow): Promise<Resp
   }
   const primary = await whoIsOnCall(env);
   if (level === 0) return primary;
-  // Level 1: the next responder after the primary in rotation order.
+  // Level 1: if on-call changed hands since level 0, the person now on call
+  // has not been paged yet, so the page moves on to them (#675). Otherwise the
+  // next responder after the primary in rotation order.
   if (!primary) return null;
+  const first = await new D1Db(env.DB).get<{ target: string }>(
+    "SELECT target FROM oncall_escalations WHERE alert_id = ? AND level = 0 ORDER BY fired_at LIMIT 1",
+    [alert.id],
+  );
+  if (first && first.target !== primary.id) return primary;
   return nextResponder(env, primary.id);
 }
 
