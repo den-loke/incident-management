@@ -9,6 +9,7 @@ import { D1Db } from "../status/d1";
 import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
 import type { IncidentSeverity, RoutingPath } from "../status/types";
+import { sevCode } from "../status/severityScheme";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { DrillsOnlyError, isDrillsOnly, slashText } from "./drillsOnly";
@@ -79,7 +80,7 @@ export interface DeclareResult {
    * Set when nothing new was opened: an open incident with the same title was
    * declared moments earlier, and incidentId/channelId point at it (#147).
    */
-  duplicate?: { declaredAgoMs: number; notice: string };
+  duplicate?: { declaredAgoMs: number; notice: string; severityNote?: string };
 }
 
 /**
@@ -116,7 +117,7 @@ export async function declareIncident(
     // number, so two people re-declaring at once end up in one incident (#679).
     for (let pass = 0; claim.duplicate && pass < 5; pass++) {
       const existing = formatIncidentId(claim.value);
-      const folded = await foldIntoExisting(env, existing, name, claim.at ?? Date.now(), origin);
+      const folded = await foldIntoExisting(env, existing, name, claim.at ?? Date.now(), origin, severity);
       if (folded) return folded;
       // The earlier one is already resolved: this is a new incident.
       claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name, { replace: claim.value });
@@ -233,12 +234,18 @@ async function foldIntoExisting(
   name: string,
   declaredAt: number,
   origin: DeclareOrigin,
+  chosenSeverity?: IncidentSeverity,
 ): Promise<DeclareResult | undefined> {
   const db = new D1Db(env.DB);
   let channelId: string | undefined;
+  let currentSeverity: string | null = null;
   for (let i = 0; i < 20; i++) {
-    const inc = await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+    const inc = await db.get<{ status: string; severity: string | null }>(
+      "SELECT status, severity FROM incidents WHERE id = ?",
+      [incidentId],
+    );
     if (inc?.status === "resolved") return undefined;
+    currentSeverity = inc?.severity ?? null;
     const row = await db.get<{ channel: string }>(
       "SELECT channel FROM incident_channels WHERE incident_id = ?",
       [incidentId],
@@ -258,9 +265,19 @@ async function foldIntoExisting(
 
   const ago = agoText(Date.now() - declaredAt);
   const where = `<#${channelId}>`;
+  // A different severity chosen on the repeat declare is not applied, but say so (#680).
+  const differs =
+    chosenSeverity !== undefined && currentSeverity !== null && sevCode(chosenSeverity) !== sevCode(currentSeverity);
+  const severityNote = differs
+    ? `You chose ${sevCode(chosenSeverity)}, but it is ${sevCode(currentSeverity)}; change the severity in the channel if that's right.`
+    : "";
+  const sevNote = differs
+    ? `They chose ${sevCode(chosenSeverity)}; this incident is ${sevCode(currentSeverity)}. Change the severity if that's right.`
+    : "";
   const notice =
     `*${incidentId}* with this title was declared ${ago}, so I didn't open a second incident. ` +
-    `Follow along in ${where}. To declare a separate incident, use a different title.`;
+    `Follow along in ${where}. To declare a separate incident, use a different title.` +
+    (severityNote ? ` ${severityNote}` : "");
 
   const declarer = slackUserId(origin.declaredBy);
   let slack: SlackClient | undefined;
@@ -282,10 +299,10 @@ async function foldIntoExisting(
     // Tell the people already in the incident that someone else saw it too.
     const who = declarer ? `<@${declarer}>` : "Someone";
     await slack
-      .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.`)
+      .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.${sevNote ? ` ${sevNote}` : ""}`)
       .catch(() => {});
   }
-  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice } };
+  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice, severityNote: severityNote || undefined } };
 }
 
 /**
