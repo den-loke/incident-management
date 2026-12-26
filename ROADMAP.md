@@ -331,7 +331,8 @@ Detail on the real gaps:
   `…/api/v2/status.json`) on the 1-min cron, throttled to every 5th minute. When a
   partner is not operational it emits a `route:"external"` alert (→ comms notice +
   Create-incident button, **no on-call page**, indicator→severity), dedup'd per partner
-  so it fires once; auto-resolves when the partner recovers. Config var, not a
+  so it fires once; a later check only speaks up when the partner's status changed (one
+  line in the open incident, #676); auto-resolves when the partner recovers. Config var, not a
   management UI. Monitor
   **partner/upstream status pages** (many expose a Statuspage.io/Atom/JSON feed or
   webhook). When a watched partner posts an incident, run a fixed workflow: **prompt to

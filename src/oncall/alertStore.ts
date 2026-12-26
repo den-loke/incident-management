@@ -85,6 +85,48 @@ export async function recordRefire(env: Env, alertId: string, nowIso: string, cu
   return changed(res);
 }
 
+/** What an alert says: replaced when its source reports a different status (#676). */
+export interface AlertContent {
+  title: string;
+  body: string;
+  severity: string;
+}
+
+/**
+ * Replace what an open alert says, only if it says something else now. Of two
+ * checks arriving together with the same new status, one wins (#676).
+ */
+export async function updateOpenAlertContent(env: Env, alertId: string, c: AlertContent): Promise<boolean> {
+  const res = await env.DB.prepare(
+    `UPDATE oncall_alerts SET title = ?1, body = ?2, severity = ?3
+      WHERE id = ?4 AND status IN ('firing','ack')
+        AND (title IS NOT ?1 OR body IS NOT ?2 OR severity IS NOT ?3)`,
+  )
+    .bind(c.title, c.body, c.severity, alertId)
+    .run();
+  return changed(res);
+}
+
+/**
+ * Reopen a recovered alert whose incident is still open, counting the new
+ * firing. Refused while another alert with the same dedup_key is open, so of
+ * two checks arriving together one wins (#676).
+ */
+export async function reopenLinkedAlert(env: Env, alertId: string, c: AlertContent, nowIso: string): Promise<boolean> {
+  const res = await env.DB.prepare(
+    `UPDATE oncall_alerts
+        SET status = 'firing', title = ?1, body = ?2, severity = ?3, refire_count = refire_count + 1, last_fired_at = ?4
+      WHERE id = ?5 AND status = 'resolved'
+        AND EXISTS (SELECT 1 FROM incidents i WHERE i.id = oncall_alerts.incident_id AND i.status != 'resolved')
+        AND NOT EXISTS (
+          SELECT 1 FROM oncall_alerts o WHERE o.dedup_key = oncall_alerts.dedup_key AND o.status IN ('firing','ack')
+        )`,
+  )
+    .bind(c.title, c.body, c.severity, nowIso, alertId)
+    .run();
+  return changed(res);
+}
+
 // ── Ack and resolve ────────────────────────────────────────────────────────
 
 /** Close an open alert. Conditional, so two recoveries arriving together close it once. */

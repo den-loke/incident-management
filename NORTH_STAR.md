@@ -109,6 +109,7 @@ shape". Rough value order:
 - **Alert routing** — **✅ DONE**, incl. the **partner status-page monitor** (poll
   `PARTNER_STATUS_FEEDS` on the 1-min cron / every 5th min → non-operational partner
   emits a `route:"external"` alert → comms notice + Create-incident button, no page;
+  an unchanged status stays quiet, a changed one is noted once in the open incident, #676;
   auto-resolves on recovery; `src/oncall/partnerMonitor.ts`). The whole alert-routing +
   upstream/partner story is now shipped.
 - **Response teams = linked Slack user groups** — **✅ DONE** (`src/teams/service.ts`:
