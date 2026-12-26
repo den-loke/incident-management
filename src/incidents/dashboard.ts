@@ -128,7 +128,7 @@ export function maintenanceLines(
   if (!windows?.length) return [];
   const url = appBaseUrl ? `${appBaseUrl.replace(/\/$/, "")}/maintenance` : undefined;
   const lines = windows.slice(0, MAINTENANCE_LINES_MAX).map((w) => {
-    const title = escapeMrkdwn(w.title).slice(0, 200);
+    const title = sliceSafe(escapeMrkdwn(w.title), 200);
     const name = url ? `<${url}|${title.replace(/\|/g, "/")}>` : title;
     return w.in_progress
       ? `:construction: *Maintenance in progress:* ${name} (started ${slackDate(w.starts_at)})`
@@ -140,6 +140,15 @@ export function maintenanceLines(
 }
 
 /** Card text limit for the latest update (a section allows 3000 chars). */
+/** First `max` UTF-16 units of `text`, never ending on half of an emoji (a lone
+ * surrogate makes Slack reject the whole block, #673). */
+export function sliceSafe(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const end = Math.max(0, max);
+  const last = text.charCodeAt(end - 1);
+  return text.slice(0, end > 0 && last >= 0xd800 && last <= 0xdbff ? end - 1 : end);
+}
+
 const LATEST_UPDATE_MAX = 1500;
 
 /** "<!date^…>" so each reader sees the time in their own time zone. */
@@ -151,7 +160,7 @@ function slackDate(iso: string): string {
 
 function latestUpdateBlocks(u: DashboardState["latestUpdate"]): unknown[] {
   if (!u?.text) return [];
-  const text = u.text.length > LATEST_UPDATE_MAX ? `${u.text.slice(0, LATEST_UPDATE_MAX - 1)}…` : u.text;
+  const text = u.text.length > LATEST_UPDATE_MAX ? `${sliceSafe(u.text, LATEST_UPDATE_MAX - 1)}…` : u.text;
   const meta = [u.by, u.at ? slackDate(u.at) : undefined].filter(Boolean).join(" · ");
   const blocks: unknown[] = [{ type: "section", text: { type: "mrkdwn", text: `*Latest update*\n${text}` } }];
   if (meta) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: meta }] });
@@ -164,7 +173,7 @@ function latestUpdateBlocks(u: DashboardState["latestUpdate"]): unknown[] {
  * the pinned card and the channel post the auto-summary makes.
  */
 export function currentSummaryBlock(text: string, at?: string): unknown {
-  const body = text.length > LATEST_UPDATE_MAX ? `${text.slice(0, LATEST_UPDATE_MAX - 1)}…` : text;
+  const body = text.length > LATEST_UPDATE_MAX ? `${sliceSafe(text, LATEST_UPDATE_MAX - 1)}…` : text;
   const when = at ? ` · ${slackDate(at)}` : "";
   return {
     type: "context",
@@ -204,7 +213,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
   const blocks: unknown[] = [
     {
       type: "header",
-      text: { type: "plain_text", text: `${s.incidentId} · ${s.name}`.slice(0, 150) },
+      text: { type: "plain_text", text: sliceSafe(`${s.incidentId} · ${s.name}`, 150) },
     },
     // The response and what it means, right under the title (#366).
     {
@@ -232,7 +241,7 @@ export function dashboardBlocks(s: DashboardState): unknown[] {
     { type: "section", text: { type: "mrkdwn", text: `*Roles*\n${roleLines}` } },
     // Open pages and escalations waiting for an answer (#637); gone once answered.
     ...(!resolved && s.paging?.length
-      ? [{ type: "section", block_id: "inc_dash_paging", text: { type: "mrkdwn", text: `*Paging*\n${s.paging.join("\n")}`.slice(0, 2900) } }]
+      ? [{ type: "section", block_id: "inc_dash_paging", text: { type: "mrkdwn", text: sliceSafe(`*Paging*\n${s.paging.join("\n")}`, 2900) } }]
       : []),
   ];
 
@@ -349,7 +358,7 @@ const TOPIC_ROLE: Record<IncidentRole, string> = {
 /** Cut mrkdwn to `max` chars without leaving half a `<@U…>` mention or link. */
 function cutMrkdwn(text: string, max: number): string {
   if (text.length <= max) return text;
-  let cut = text.slice(0, Math.max(0, max - 1));
+  let cut = sliceSafe(text, Math.max(0, max - 1));
   const open = cut.lastIndexOf("<");
   if (open > cut.lastIndexOf(">")) cut = cut.slice(0, open);
   const amp = cut.lastIndexOf("&");

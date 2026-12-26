@@ -450,3 +450,15 @@ describe("latestUpdateParts / statusChangeNotice (#224)", () => {
     expect(statusChangeNotice(undefined, "identified", undefined, undefined)).toBe(":wrench: Status set to *Identified*.");
   });
 });
+
+import { sliceSafe } from "../src/incidents/dashboard";
+describe("sliceSafe (#673)", () => {
+  it("never leaves half an emoji at the cut", () => {
+    const t = "a".repeat(149) + "🔥" + "b";
+    const out = sliceSafe(t, 150);
+    expect(out).toBe("a".repeat(149));
+    expect(/[\ud800-\udbff]$/.test(out)).toBe(false);
+    expect(sliceSafe(t, 151)).toBe("a".repeat(149) + "🔥");
+    expect(sliceSafe("short", 150)).toBe("short");
+  });
+});
