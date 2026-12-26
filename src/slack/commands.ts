@@ -519,8 +519,8 @@ async function handleStarted(payload: SlashPayload, arg: string, env: Env): Prom
   if (!clear && !at) return ephemeral(`I couldn't read that time.\n${usage}`);
   const r = await setIncidentStartedAt(env, incidentId, at, `slack:${payload.user_id}`);
   if (!r.ok) return ephemeral(r.message);
-  await auditSlack(env, payload.user_id, "incident.started_at.set", { type: "incident", id: incidentId }, { started_at: r.startedAt, previous: r.previous, via: "slash" });
-  if (!r.startedAt) return ephemeral(`Cleared when the problem started on ${incidentId}.`);
+  if (r.changed) await auditSlack(env, payload.user_id, "incident.started_at.set", { type: "incident", id: incidentId }, { started_at: r.startedAt, previous: r.previous, via: "slash" });
+  if (!r.startedAt) return ephemeral(r.changed ? `Cleared when the problem started on ${incidentId}.` : `${incidentId}: the problem start wasn't set, so nothing changed.`);
   const { readableTime } = await import("../incidents/answerer");
   return ephemeral(`${incidentId}: the problem started at ${readableTime(r.startedAt, tz)}. Time to detect now runs from then to when the incident was raised.`);
 }

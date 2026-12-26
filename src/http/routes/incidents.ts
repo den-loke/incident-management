@@ -227,7 +227,7 @@ export const incidentRoutes: Route[] = [
     const { setIncidentStartedAt } = await import("../../incidents/startedAt");
     const r = await setIncidentStartedAt(env, id, v === null ? null : (v as string).trim(), `web:${session.user_id}`);
     if (!r.ok) return json({ error: r.error, message: r.message }, r.error === "not_found" ? 404 : 400);
-    await recordAudit(env, {
+    if (r.changed) await recordAudit(env, {
       actor: `web:${session.user_id}`, action: "incident.started_at.set", target_type: "incident", target_id: id, source: "web",
       detail: { started_at: r.startedAt, previous: r.previous },
     });
