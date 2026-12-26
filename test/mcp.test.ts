@@ -102,6 +102,23 @@ describe("MCP connector (/mcp)", () => {
     expect(Array.isArray(parsed.incidents)).toBe(true);
   });
 
+  it("list_incidents says how to list archived incidents, and marks them (#670)", async () => {
+    const id = "INC-MCP670";
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO incidents (id, name, status, severity, is_drill, created_at, resolved_at, archived_at) VALUES (?1, '[DRILL] mcp670', 'resolved', 'sev3', 1, ?2, ?2, ?2)",
+    ).bind(id, new Date().toISOString()).run();
+    try {
+      const list = await rpc({ jsonrpc: "2.0", id: 42, method: "tools/list" });
+      const tools = ((await list.json()) as { result: { tools: { name: string; inputSchema: { properties: Record<string, { description: string }> } }[] } }).result.tools;
+      expect(tools.find((t) => t.name === "list_incidents")!.inputSchema.properties.include_archived.description).toMatch(/Needs include_drills: true/);
+      const res = await rpc({ jsonrpc: "2.0", id: 43, method: "tools/call", params: { name: "list_incidents", arguments: { include_drills: true, include_archived: true, limit: 500 } } });
+      const parsed = JSON.parse(((await res.json()) as { result: { content: { text: string }[] } }).result.content[0].text) as { incidents: { id: string; archived: boolean }[] };
+      expect(parsed.incidents.find((i) => i.id === id)).toMatchObject({ archived: true });
+    } finally {
+      await env.DB.prepare("DELETE FROM incidents WHERE id = ?").bind(id).run();
+    }
+  });
+
   // #303: an argument the tool cannot use is an error, never silently dropped.
   async function toolError(name: string, args: Record<string, unknown>) {
     const res = await rpc({ jsonrpc: "2.0", id: 40, method: "tools/call", params: { name, arguments: args } });

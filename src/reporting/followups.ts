@@ -47,6 +47,8 @@ export interface HistoryIncident {
   is_drill?: boolean;
   /** Present with is_drill: a drill ended by force close (#557), not a joint resolve (#572). */
   force_closed?: boolean;
+  /** Present only when the caller asked for archived incidents (include_archived, #670). */
+  archived?: boolean;
 }
 
 interface FollowUpRow {
@@ -109,6 +111,7 @@ interface HistoryRow {
   open_action_items: number;
   is_drill: number;
   force_closed_at: string | null;
+  archived_at: string | null;
 }
 
 /**
@@ -123,6 +126,10 @@ interface HistoryRow {
  * too, and every row carries is_drill and force_closed so callers can tell them
  * apart. Reports and analytics never set it. A force-closed incident that isn't a
  * drill is an accidental trigger and is never listed (#557, #572).
+ *
+ * include_archived stops leaving archived rows out and adds `archived` to every
+ * row (#670). Only drills and force-closed incidents can be archived, so on its
+ * own it adds no rows: archived drills need include_drills too.
  */
 export async function listIncidentHistory(
   db: Db,
@@ -148,7 +155,7 @@ export async function listIncidentHistory(
   params.push(opts.limit ?? 100);
 
   const rows = await db.all<HistoryRow>(
-    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.regions, i.components, i.created_at, i.resolved_at, i.is_drill, i.force_closed_at,
+    `SELECT i.id, i.name, i.status, i.severity, i.routing_path, i.regions, i.components, i.created_at, i.resolved_at, i.is_drill, i.force_closed_at, i.archived_at,
             (SELECT COUNT(*) FROM postmortems pm WHERE pm.incident_id = i.id) AS has_postmortem,
             (SELECT COUNT(*) FROM postmortem_action_items ai
                JOIN postmortems pm2 ON pm2.id = ai.postmortem_id
@@ -177,5 +184,6 @@ export async function listIncidentHistory(
     has_postmortem: r.has_postmortem > 0,
     open_action_items: r.open_action_items,
     ...(opts.include_drills ? { is_drill: r.is_drill === 1, force_closed: r.force_closed_at !== null } : {}),
+    ...(opts.include_archived ? { archived: r.archived_at !== null } : {}),
   }));
 }
