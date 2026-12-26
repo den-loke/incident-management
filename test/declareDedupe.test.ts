@@ -153,4 +153,21 @@ describe("titleKey / agoText", () => {
     expect(agoText(3_400)).toBe("3 seconds ago");
     expect(agoText(125_000)).toBe("2 minutes ago");
   });
+
+  it("says so when a repeat declare chose a different severity, and keeps the severity (#680)", async () => {
+    const name = title("Search down");
+    const first = await declareIncident(env as any, name, undefined, "sev3", undefined, { dedupe: true, sourceChannel: "C_SOURCE" });
+    const second = await declareIncident(env as any, name, undefined, "sev1", undefined, { dedupe: true, sourceChannel: "C_SOURCE" });
+    expect(second.incidentId).toBe(first.incidentId);
+    expect(second.duplicate?.severityNote).toContain("SEV1");
+    expect(second.duplicate?.notice).toContain("SEV3");
+    const sev = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(first.incidentId).first<{ severity: string }>();
+    expect(sev?.severity).toBe("sev3");
+    expect(slack.posted.some((p) => p.channel === first.channelId && p.text.includes("They chose SEV1; this incident is SEV3"))).toBe(true);
+    // Same severity or none chosen: today's message.
+    const same = await declareIncident(env as any, name, undefined, "sev3", undefined, { dedupe: true });
+    const none = await declareIncident(env as any, name, undefined, undefined, undefined, { dedupe: true });
+    expect(same.duplicate?.severityNote).toBeUndefined();
+    expect(none.duplicate?.severityNote).toBeUndefined();
+  });
 });

@@ -84,7 +84,7 @@ export const incidentRoutes: Route[] = [
     // opening a second incident (#147). The form stays open, so a different
     // title declares a separate one.
     if (result.duplicate) {
-      const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.`;
+      const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.${result.duplicate.severityNote ? ` ${result.duplicate.severityNote}` : ""}`;
       return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
     }
     if (components.length > 0) {
