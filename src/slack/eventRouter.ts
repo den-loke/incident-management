@@ -380,7 +380,12 @@ async function routeEvent(
   if (event.type === "app_mention") {
     // "set severity to sev7": there is no such level, so say what the levels
     // are instead of handing it to the classifier or the question answerer (#149).
-    const badLevel = invalidSeverityLevel(event.text ?? "");
+    // An explicit "update: <text>" is posted as typed: its words are the
+    // responder's own record, so a "severity 5" or "INC-644?" inside it must not
+    // stop it being saved (#682). The three read-the-whole-message checks below
+    // only run for everything else.
+    const typedUpdate = explicitUpdateBody(event.text ?? "") !== undefined;
+    const badLevel = typedUpdate ? undefined : invalidSeverityLevel(event.text ?? "");
     if (badLevel) {
       const leftOut = leftOutNotice(stripMention(event.text ?? ""), "severity");
       await buildRouterSlack(env)
@@ -393,12 +398,12 @@ async function routeEvent(
     // record, with a pointer to its channel, as off-channel questions are
     // (#207). Only questions: a command naming another incident changes
     // nothing anywhere and is pointed at that incident's channel (#323).
-    const otherAnswer = await answerAboutOtherIncident(env, db, event, row.incident_id);
+    const otherAnswer = typedUpdate ? undefined : await answerAboutOtherIncident(env, db, event, row.incident_id);
     if (otherAnswer) return otherAnswer;
     // "What other incidents are open?" has no answer in this incident's own
     // record, so it gets the list of the other open incidents, in the thread
     // like any answer (#299). Answer only: nothing is changed from here.
-    if (isOtherIncidentsQuestion(event.text ?? "")) {
+    if (!typedUpdate && isOtherIncidentsQuestion(event.text ?? "")) {
       const list = await openIncidentsAnswer(env, db, { otherThan: row.incident_id });
       await buildRouterSlack(env)
         .postMessage(event.channel, `<@${event.user ?? "there"}> ${list}`, answerThreadTs(event))

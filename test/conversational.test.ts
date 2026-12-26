@@ -690,6 +690,35 @@ describe("conversational control — router dispatch", () => {
     expect(after?.severity).toBe(before?.severity);
   });
 
+  it("@bot update: <text> is saved even when its words mention severity 5 or another incident with a '?' (#682)", async () => {
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "update", text: "x" }) }));
+    const a = await declareInChannel("CV typed update A");
+    const b = await declareInChannel("CV typed update B");
+    const bodies = [
+      "the monitoring tool raised this as severity 5, we are treating it as real",
+      `partner portal in ${b.incidentId} is slow too, could they share a cause?`,
+      "are any other incidents open?",
+    ];
+    for (const body of bodies) {
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> update: ${body}`), env as any);
+      expect(res, body).toMatchObject({ action: "mention-actioned", intent: "update" });
+    }
+    const rows = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [a.incidentId],
+    );
+    for (const body of bodies) expect(rows.some((r) => r.body.endsWith(body)), body).toBe(true);
+  });
+
+  it("@bot without update: still gets the severity and other-incident replies (#682)", async () => {
+    const a = await declareInChannel("CV untyped A");
+    const b = await declareInChannel("CV untyped B");
+    const sev = await routeSlackEvent(mention(a.channelId, "<@U_BOT> set severity to sev7"), env as any);
+    expect(sev.intent).toBe("invalid-severity");
+    const other = await routeSlackEvent(mention(a.channelId, `<@U_BOT> what is the latest on ${b.incidentId}?`, "U_SUP"), env as any);
+    expect(other.intent).toBe("other-incident");
+  });
+
   it("@bot question about a known incident from an UNMAPPED channel is answered (#148)", async () => {
     const { incidentId, channelId } = await declareInChannel("CV status from afar");
     slack.posted.length = 0;
