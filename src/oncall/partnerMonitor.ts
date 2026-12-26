@@ -12,8 +12,16 @@
 // (PARTNER_STATUS_FEEDS), not a management UI. Injectable fetch for tests.
 
 import type { Env } from "../env";
-import { ingestAlert } from "./alerts";
+import { auditSystem } from "../audit/log";
+import { escapeMrkdwn } from "../slack/escape";
+import { D1Db } from "../status/d1";
+import { capAlertTitle, getAlert, ingestAlert, noteRefireInIncident, refreshPage, type AlertRow } from "./alerts";
+import { reopenLinkedAlert, updateOpenAlertContent, type AlertContent } from "./alertStore";
+import { notifyIncidentOfAlert } from "./notifier";
 import { routeNewAlert } from "./routing";
+
+/** Alert source and audit actor for everything the monitor does. */
+const SOURCE = "partner-status";
 
 export interface PartnerFeed {
   id: string;
@@ -80,6 +88,78 @@ export async function pollPartner(
   return reconcilePartner(env, feed, indicator, description);
 }
 
+type KnownAlert = AlertRow & { incident_open: number; incident_channel: string | null };
+
+/**
+ * Handle a check for a partner whose outage we already know about (#676). The
+ * monitor asks every few minutes, so most checks say nothing new:
+ *  - same status and description → nothing at all;
+ *  - something changed → the alert and its Slack notice show it, and the open
+ *    incident (if any) gets one line. The incident's severity stays with its lead;
+ *  - down again after recovering, with the incident still open → the same alert
+ *    reopens and the incident hears once, so later checks compare against it.
+ * Returns false when this is a new outage for ingestAlert: nothing known, or
+ * the alert's incident is already resolved (#535).
+ */
+async function reconcileKnownOutage(
+  env: Env,
+  key: string,
+  content: AlertContent,
+  indicator: string,
+): Promise<boolean> {
+  const known = await env.DB.prepare(
+    `SELECT a.*, c.channel AS incident_channel,
+            CASE WHEN i.status IS NOT NULL AND i.status != 'resolved' THEN 1 ELSE 0 END AS incident_open
+       FROM oncall_alerts a
+       LEFT JOIN incidents i ON i.id = a.incident_id
+       LEFT JOIN incident_channels c ON c.incident_id = i.id
+      WHERE a.dedup_key = ? AND (a.status IN ('firing','ack') OR i.status != 'resolved')
+      ORDER BY a.status IN ('firing','ack') DESC, a.received_at DESC LIMIT 1`,
+  )
+    .bind(key)
+    .first<KnownAlert>();
+  if (!known) return false;
+  if (known.incident_id && !known.incident_open) return false;
+
+  if (known.status === "resolved") {
+    // Lost the race to another check: that one has said it.
+    if (!(await reopenLinkedAlert(env, known.id, content, new Date().toISOString()))) return true;
+    await showCurrent(env, known.id);
+    await noteRefireInIncident(
+      env,
+      new D1Db(env.DB),
+      known.incident_id!,
+      { title: content.title, source: SOURCE },
+      key,
+      !!known.attached_by,
+    );
+    return true;
+  }
+
+  if (!(await updateOpenAlertContent(env, known.id, content))) return true;
+  await auditSystem(env, SOURCE, "alert.status_changed", { type: "alert", id: known.id }, {
+    dedup_key: key,
+    indicator,
+    from_severity: known.severity,
+    severity: content.severity,
+  });
+  await showCurrent(env, known.id);
+  if (known.incident_channel) {
+    await notifyIncidentOfAlert(
+      env,
+      known.incident_channel,
+      `:arrows_counterclockwise: The partner's status changed to "${escapeMrkdwn(indicator)}": *${escapeMrkdwn(content.title)}* (was *${escapeMrkdwn(known.title)}*). This incident's severity has not been changed.`,
+    );
+  }
+  return true;
+}
+
+/** Rewrite the alert's Slack notice from what is stored now. */
+async function showCurrent(env: Env, alertId: string): Promise<void> {
+  const alert = await getAlert(env, alertId);
+  if (alert) await refreshPage(env, new D1Db(env.DB), alert);
+}
+
 /**
  * Reconcile one partner's alert from an already-read Statuspage indicator.
  * Split from pollPartner so the practice API can drive the same path on the
@@ -96,17 +176,21 @@ export async function reconcilePartner(
     // Partner has an issue → external-routed alert (comms, not paging).
     const severity =
       indicator === "critical" ? "sev1" : indicator === "major" ? "sev2" : "sev3";
-    const out = await ingestAlert(env, {
-      title: `${feed.name}: ${description || indicator}`,
+    const content: AlertContent = {
+      title: capAlertTitle(`${feed.name}: ${description || indicator}`),
       body: `Upstream partner *${feed.name}* reports status "${indicator}".`,
       severity,
+    };
+    // Already known: a repeated check is not a new firing (#676).
+    if (await reconcileKnownOutage(env, key, content, indicator)) return "firing";
+    const out = await ingestAlert(env, {
+      ...content,
       dedup_key: key,
-      source: "partner-status",
+      source: SOURCE,
       route: "external",
       status: "firing",
     });
     // A genuinely new firing → route it (external → comms notice, no page).
-    // A dedup means the alert is already open; don't re-notify.
     if (out.result === "created") {
       await routeNewAlert(env, out.alert);
     }
@@ -117,7 +201,7 @@ export async function reconcilePartner(
   const out = await ingestAlert(env, {
     title: `${feed.name}: operational`,
     dedup_key: key,
-    source: "partner-status",
+    source: SOURCE,
     status: "resolved",
   });
   return out.result === "resolved" ? "recovered" : "ok";

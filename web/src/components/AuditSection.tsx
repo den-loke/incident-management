@@ -43,6 +43,7 @@ const ACTION_LABEL: Record<string, string> = {
   "maintenance.complete": "Maintenance finished",
   "oncall.shifts.generate": "Generated on-call shifts",
   "alert.refire_linked": "Alert fired again",
+  "alert.status_changed": "Partner status changed",
   "drills.keep": "Kept practice incidents",
   "drills.purge": "Cleared practice incidents",
   "drill.page": "Paged the drill on-call",

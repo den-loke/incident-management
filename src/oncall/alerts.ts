@@ -160,7 +160,7 @@ async function openIncidentForKey(
  * promoted to, if that incident is still open (#166, #183). Returns false when
  * the incident is already resolved (nothing to tell).
  */
-async function noteRefireInIncident(
+export async function noteRefireInIncident(
   env: Env,
   db: D1Db,
   incidentId: string,
@@ -209,8 +209,8 @@ async function foldInto(
   return { outcome: { result: "deduped", alert: refreshed! }, refired };
 }
 
-/** Show the re-fire count on the alert's Slack page. Best-effort. */
-async function refreshPage(env: Env, db: D1Db, alert: AlertRow): Promise<void> {
+/** Show the alert's current title, severity and re-fire count on its Slack page. Best-effort. */
+export async function refreshPage(env: Env, db: D1Db, alert: AlertRow): Promise<void> {
   try {
     const { refreshAlertMessages } = await import("./notifier");
     const { latestAck } = await import("./escalation");
