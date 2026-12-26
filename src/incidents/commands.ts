@@ -111,12 +111,15 @@ export async function declareIncident(
   let incidentId: string;
   if (origin.dedupe) {
     let claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name);
-    if (claim.duplicate) {
+    // Each pass either folds into a live incident or replaces a resolved one.
+    // Replacing is conditional on the title still pointing at that resolved
+    // number, so two people re-declaring at once end up in one incident (#679).
+    for (let pass = 0; claim.duplicate && pass < 5; pass++) {
       const existing = formatIncidentId(claim.value);
       const folded = await foldIntoExisting(env, existing, name, claim.at ?? Date.now(), origin);
       if (folded) return folded;
       // The earlier one is already resolved: this is a new incident.
-      claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name, { force: true });
+      claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name, { replace: claim.value });
     }
     incidentId = formatIncidentId(claim.value);
   } else {

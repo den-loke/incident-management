@@ -94,6 +94,17 @@ describe("duplicate declares (#147)", () => {
     expect(second.incidentId).not.toBe(first.incidentId);
   });
 
+  it("two declares at once after a resolve open one new incident, not two (#679)", async () => {
+    const name = title("Flaky again");
+    const first = await declareMsg(`declare ${name}`, "U0MANAGER1");
+    await resolveIncident(env as any, first.incidentId!, "Fixed");
+    const [a, b] = await Promise.all([declareMsg(`declare ${name}`, "U0MANAGER1"), declareMsg(`declare ${name}`, "U0MANAGER2")]);
+    expect(a.incidentId).toBe(b.incidentId);
+    expect(a.incidentId).not.toBe(first.incidentId);
+    expect([a.duplicate, b.duplicate].filter(Boolean)).toHaveLength(1);
+    expect(await incidentCount(name)).toBe(2);
+  });
+
   it("paths without dedupe (alerts, practice API) are unchanged", async () => {
     const name = title("Alert storm");
     const a = await declareIncident(env as any, name);

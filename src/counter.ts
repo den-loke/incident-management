@@ -20,6 +20,12 @@ interface TitleClaim {
   windowMs?: number;
   /** Mint a fresh number even if the key was claimed recently (the earlier one is resolved). */
   force?: boolean;
+  /**
+   * Mint a fresh number only if the key still points at this number (it turned
+   * out to be resolved). If someone else already re-declared the title, the key
+   * points at their number and that is handed back as a duplicate (#679).
+   */
+  replace?: number;
   /** Test seam for the clock. */
   now?: number;
 }
@@ -88,7 +94,8 @@ export class IncidentCounter implements DurableObject {
       const windowMs = claim.windowMs ?? DEFAULT_DEDUPE_WINDOW_MS;
       const recent = pruneRecent((await this.state.storage.get<RecentTitles>(RECENT_KEY)) ?? {}, now);
       const prior = recent[claim.key!];
-      if (!claim.force && prior && now - prior.at < windowMs) {
+      const replaced = claim.replace !== undefined && prior?.n === claim.replace;
+      if (!claim.force && prior && now - prior.at < windowMs && !replaced) {
         out = { value: prior.n, duplicate: true, at: prior.at };
         return;
       }
@@ -139,7 +146,7 @@ export async function nextIncidentNumber(
 export async function claimIncidentNumber(
   ns: DurableObjectNamespace,
   name: string,
-  opts: { force?: boolean; windowMs?: number } = {},
+  opts: { force?: boolean; replace?: number; windowMs?: number } = {},
 ): Promise<ClaimResult> {
   const key = titleKey(name);
   if (!key) return { value: await nextIncidentNumber(ns) };
@@ -147,7 +154,8 @@ export async function claimIncidentNumber(
     // Fake harness: keep the same semantics in module memory.
     const now = Date.now();
     const prior = overrideRecent.get(key);
-    if (!opts.force && prior && now - prior.at < (opts.windowMs ?? DEFAULT_DEDUPE_WINDOW_MS)) {
+    const replaced = opts.replace !== undefined && prior?.n === opts.replace;
+    if (!opts.force && prior && now - prior.at < (opts.windowMs ?? DEFAULT_DEDUPE_WINDOW_MS) && !replaced) {
       return { value: prior.n, duplicate: true, at: prior.at };
     }
     const value = override();
@@ -158,7 +166,7 @@ export async function claimIncidentNumber(
   const res = await stub.fetch("https://do/next", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key, force: opts.force, windowMs: opts.windowMs }),
+    body: JSON.stringify({ key, force: opts.force, replace: opts.replace, windowMs: opts.windowMs }),
   });
   return (await res.json()) as ClaimResult;
 }
