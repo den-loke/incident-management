@@ -67,10 +67,11 @@ export interface SoakRequest {
 /**
  * A check-back phrase at the start of a Monitoring note: "until 24h: fix
  * deployed", "for 2 days, watching error rate". Returns undefined when the note
- * doesn't start with one, so an ordinary note is left exactly as typed.
+ * doesn't start with one, so an ordinary note is left exactly as typed. A list on
+ * the next line keeps its first dash (#698).
  */
 export function parseSoakNote(note: string): SoakRequest | undefined {
-  const m = note.trim().match(new RegExp(String.raw`^(?:until|for)\s+${DURATION}[\s:,.;\-—–]*`, "i"));
+  const m = note.trim().match(new RegExp(String.raw`^(?:until|for)\s+${DURATION}(?:[\s:,.;\-—–]*\n[^\S\n]*(?=[-—–]\s)|[\s:,.;\-—–]*)`, "i"));
   if (!m) return undefined;
   const ms = durationMs(m[1], m[2]);
   if (!ms) return undefined;

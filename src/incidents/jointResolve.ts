@@ -71,9 +71,21 @@ async function recordSignoffStep(env: Env, incidentId: string, body: string): Pr
   }
 }
 
+/**
+ * The note as a Slack quote. Slack quotes and formats one line at a time, so
+ * every line gets its own "> " (and strike mark, for a cancelled request) (#698).
+ */
+function quotedNote(note: string | null | undefined, mark = ""): string {
+  if (!note) return "";
+  return neutralizeBroadcasts(note)
+    .split(/\r?\n/)
+    .map((line) => (line.trim() ? `\n> ${mark}${mark ? line.trim() : line}${mark}` : "\n>"))
+    .join("");
+}
+
 /** Build the Slack confirm-resolve button panel. */
 export function confirmResolveBlocks(requestedBy: string, note?: string | null): unknown[] {
-  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
+  const detail = quotedNote(note);
   return [
     {
       type: "section",
@@ -402,7 +414,7 @@ export function confirmedResolveBlocks(
   confirmedBy: string,
   note?: string | null,
 ): unknown[] {
-  const detail = note ? `\n> ${neutralizeBroadcasts(note)}` : "";
+  const detail = quotedNote(note);
   return [
     {
       type: "section",
@@ -512,7 +524,7 @@ export async function cancelResolveRequest(
 
 /** Blocks for a cancelled request: no button, who requested and why it was cancelled. */
 export function cancelledResolveBlocks(req: ResolutionRequest, why: string): unknown[] {
-  const detail = req.note ? `\n> ~${neutralizeBroadcasts(req.note)}~` : "";
+  const detail = quotedNote(req.note, "~");
   return [
     {
       type: "section",

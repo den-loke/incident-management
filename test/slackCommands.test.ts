@@ -301,6 +301,32 @@ describe("channel-scoped commands", () => {
     expect(out).not.toContain("<https://example.com/evil|");
   });
 
+  it.each(["/incident", "/drill"])("%s update, status and resolve notes keep their line breaks and spaces (#698)", async (command) => {
+    const { incidentId, channelId } = await declareVia(`${command === "/drill" ? "[DRILL] " : ""}Checkout 500s lines`);
+    if (command === "/drill") await env.DB.prepare("UPDATE incidents SET is_drill = 1 WHERE id = ?").bind(incidentId).run();
+    const from = { command, user_id: "U_BOB", channel_id: channelId };
+    const typed = "Line one: restarted workers\nLine two: errors at 2%\n\n- queue   drained";
+    await runCommand({ ...from, text: `update\n${typed}` });
+    await runCommand({ ...from, text: "status identified\n- bad deploy\n- rolling back" });
+    await runCommand({ ...from, text: "status monitoring until 24h:\n- fix is out\n- watching" });
+    await runCommand({ ...from, text: "resolve first line\nsecond line" });
+    const bodies = (await updateBodies(incidentId)).map((u) => u.body);
+    expect(bodies).toContain(`<@U_BOB>: ${typed}`);
+    expect(bodies).toContain("- bad deploy\n- rolling back");
+    expect(bodies).toContain("- fix is out\n- watching");
+    const req = await env.DB.prepare("SELECT note FROM incident_resolution_requests WHERE incident_id = ?").bind(incidentId).first<{ note: string | null }>();
+    expect(req?.note).toBe("first line\nsecond line");
+    // Slack quotes one line at a time, so each line of the note is quoted.
+    expect(JSON.stringify(fake.postedBlocks.map((p) => p.blocks))).toContain("\\n> first line\\n> second line\\n");
+  });
+
+  it("a title typed over several lines is stored on one line (#698)", async () => {
+    await runCommand({ text: "declare Checkout is\nreturning   errors", user_id: "U_ALICE", channel_id: "C_GENERAL" });
+    await runCommand({ command: "/drill", text: "Search is\nslow   today", user_id: "U_ALICE", channel_id: "C_GENERAL" });
+    const { results } = await env.DB.prepare("SELECT name FROM incidents").all<{ name: string }>();
+    expect(results.map((r) => r.name).sort()).toEqual(["Checkout is returning errors", "[DRILL] Search is slow today"]);
+  });
+
   it("update in a non-incident channel is refused with guidance", async () => {
     const { text } = await runCommand({
       text: "update nothing here",
@@ -558,6 +584,12 @@ describe("/incident escalate", () => {
     fake.posted.length = 0;
     const { text } = await runCommand({ text: `escalate <@U_DEV> ${incidentId} needs a DBA`, user_id: "U_BOB", channel_id: channelId });
     expect(text).toContain("Paging <@U_DEV>");
+  });
+
+  it("keeps the line breaks in the message (#698)", async () => {
+    const { channelId } = await declareVia("Payments degraded lines");
+    await runCommand({ text: "escalate <@U_DBA>\nneed eyes\non the DB", user_id: "U_LEAD", channel_id: channelId });
+    expect(fake.posted.find((p) => p.channel === "U_DBA")?.text).toContain("need eyes\non the DB");
   });
 
   it("requires a mention", async () => {
