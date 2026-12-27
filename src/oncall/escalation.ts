@@ -262,7 +262,7 @@ export async function promoteAlertToIncident(
   const pagingChannel = await alertsChannel(env, alert);
 
   let incidentId: string;
-  let channelId: string;
+  let channelId: string | null;
   try {
     const { declareIncident } = await import("../incidents/commands");
     ({ incidentId, channelId } = await declareIncident(

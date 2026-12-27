@@ -5,7 +5,7 @@
 import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/regions";
 import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
-import { agoText, declareIncident, postIncidentUpdateWithResult, slackPostWarning } from "../../incidents/commands";
+import { agoText, declareIncident, noChannelWarning, postIncidentUpdateWithResult, slackPostWarning } from "../../incidents/commands";
 import { visibleText } from "../../incidents/visibleText";
 import { isBareDrillTag, isDrillName } from "../../incidents/drills";
 import { isDrillsOnly } from "../../incidents/drillsOnly";
@@ -84,7 +84,10 @@ export const incidentRoutes: Route[] = [
     // opening a second incident (#147). The form stays open, so a different
     // title declares a separate one.
     if (result.duplicate) {
-      const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.${result.duplicate.severityNote ? ` ${result.duplicate.severityNote}` : ""}`;
+      // Slack still can't create the first one's channel (#685).
+      const noChannel = noChannelWarning(result);
+      if (noChannel) return json({ error: "duplicate", message: [noChannel.message, result.duplicate.severityNote].filter(Boolean).join(" "), incidentId: result.incidentId }, 409);
+      const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.${result.duplicate.severityNote ? ` ${result.duplicate.severityNote}` : ""}${result.duplicate.channelCreated ? " Its Slack channel, missing until now, has been created." : ""}`;
       return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
     }
     if (components.length > 0) {
@@ -102,9 +105,9 @@ export const incidentRoutes: Route[] = [
     if (drill && page) {
       const { pageDrillOnCall } = await import("../../incidents/drillPage");
       const paged = await pageDrillOnCall(env, result.incidentId, `web:${session.user_id}`);
-      return json({ ...result, drill_page: paged.result }, 201);
+      return json({ ...result, drill_page: paged.result, ...noChannelWarning(result) }, 201);
     }
-    return json(result, 201);
+    return json({ ...result, ...noChannelWarning(result) }, 201);
   }),
 
   // POST /api/incidents/:id/drill/page — page the drill on-call for a drill (#317).

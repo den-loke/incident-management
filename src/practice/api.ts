@@ -25,7 +25,7 @@ import { getIncidentDetail } from "../incidents/read";
 import { listIncidentMessages, recordIncidentMessage } from "../incidents/messages";
 import { confirmResolve, getResolutionRequest, requestResolve } from "../incidents/jointResolve";
 import { recordAudit } from "../audit/log";
-import { isBareDrillTag, keepDrills, markDrill, purgeDrills } from "../incidents/drills";
+import { isBareDrillTag, keepDrills, purgeDrills } from "../incidents/drills";
 import { visibleText } from "../incidents/visibleText";
 import { reconcilePartner } from "../oncall/partnerMonitor";
 import type { SlackClient } from "../clients/slack";
@@ -273,8 +273,7 @@ export async function handlePracticeRequest(request: Request, env: Env, url: URL
     const severity = isIncidentSeverity(body.severity) ? body.severity : undefined;
     const routingPath = isRoutingPath(body.routing_path) ? body.routing_path : undefined;
     const result = await declareIncident(env, name, note || undefined, severity, routingPath, { practice: true });
-    // Every practice incident is a drill: kept out of analytics, purgeable.
-    await markDrill(env, result.incidentId);
+    // Declared as a drill (practice: true): kept out of analytics, purgeable.
     await recordAudit(env, {
       actor: practiceActor(persona),
       action: "incident.declare",

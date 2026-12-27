@@ -4,7 +4,7 @@ import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRoute
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, mentionEscalateTargets, OpenAiIntentClassifier, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { isOnlyCommand, leftOutNotice, noneDoneNotice, statusNote } from "../src/incidents/otherCommands";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import {
   __resetIncidentClientOverrides,
   __setIncidentClientOverrides,

@@ -9,7 +9,7 @@ import { CLAIM_ACTION_PREFIX, __setRolesSlackClient } from "../src/roles/service
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { ingestAlert } from "../src/oncall/alerts";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { reconcileMaintenance, scheduleMaintenance } from "../src/maintenance/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";

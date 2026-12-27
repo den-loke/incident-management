@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient, WORKING_REACTION } from "../src/slack/eventRouter";
 import { __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
 import { __setIncidentAnswerer, FakeIncidentAnswerer } from "../src/incidents/answerer";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";

@@ -1,7 +1,8 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { declareIncident, __setDeclareSlackClient } from "../src/incidents/commands";
+import { __setDeclareSlackClient } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { __setControlsSlackClient, submitControlModal, UPDATE_MODAL_CALLBACK } from "../src/incidents/controls";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";

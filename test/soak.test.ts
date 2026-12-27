@@ -12,7 +12,8 @@ import {
   soakDurationLabel,
   soakLine,
 } from "../src/incidents/soak";
-import { declareIncident, postIncidentUpdate, statusChangeNotice } from "../src/incidents/commands";
+import { postIncidentUpdate, statusChangeNotice } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { applyIntent, ruleClassify } from "../src/incidents/intent";
 import { sweepStakeholderReminders, __setReminderSlackClient } from "../src/incidents/reminders";
 import { dashboardBlocks, __setDashboardSlackClient } from "../src/incidents/dashboard";

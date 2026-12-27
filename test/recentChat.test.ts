@@ -4,7 +4,7 @@ import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { __setStakeholderSlackClient } from "../src/stakeholders/service";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { CHAT_LIMIT, loadRecentChat, __setRecentChatSlackClient } from "../src/incidents/recentChat";
 import {
   answerMention,

@@ -65,8 +65,8 @@ export function declareIncident(
   regions?: string[],
   components?: string[],
   drill?: { page: boolean },
-): Promise<void> {
-  return postJson("/api/incidents", {
+): Promise<string | undefined> {
+  return postJsonWarning("/api/incidents", {
     name,
     body,
     severity,

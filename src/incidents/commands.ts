@@ -13,8 +13,10 @@ import { sevCode } from "../status/severityScheme";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { DrillsOnlyError, isDrillsOnly, slashText } from "./drillsOnly";
-import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillName, markDrill } from "./drills";
+import { DRILL_BANNER, drillName, inviteDrillStakeholders, isDrillModeName, isDrillIncident, isDrillName } from "./drills";
 import { visibleText } from "./visibleText";
+import type { ChannelResult } from "../incident";
+import { NO_CHANNEL } from "./noChannel";
 import { soakDurationLabel } from "./soakFormat";
 import { setDeclaredField, setLatestUpdate } from "./store";
 import { setClientOverride, slackClientFor } from "../clients/deps";
@@ -77,12 +79,74 @@ function slackUserId(actor: string | undefined): string | undefined {
 
 export interface DeclareResult {
   incidentId: string;
-  channelId: string;
+  /** Null when the incident is open but Slack couldn't create its channel (#685). */
+  channelId: string | null;
   /**
    * Set when nothing new was opened: an open incident with the same title was
    * declared moments earlier, and incidentId/channelId point at it (#147).
    */
-  duplicate?: { declaredAgoMs: number; notice: string; severityNote?: string; currentSeverity?: IncidentSeverity };
+  duplicate?: {
+    declaredAgoMs: number;
+    notice: string;
+    severityNote?: string;
+    currentSeverity?: IncidentSeverity;
+    /** This repeat created the channel Slack couldn't create the first time (#685). */
+    channelCreated?: true;
+  };
+}
+
+/**
+ * What to tell the declarer when the incident is open but has no Slack channel
+ * (#685). Undefined when it has one. Shared by the web, Slack and the MCP tools.
+ */
+export function noChannelWarning(result: DeclareResult): { warning: "slack_channel_failed"; message: string } | undefined {
+  if (result.channelId) return undefined;
+  return {
+    warning: "slack_channel_failed",
+    message:
+      `${result.incidentId} is open, but Slack couldn't create its channel. ` +
+      "Updates and resolving work from the web page. To try the channel again, declare the same title within 10 minutes.",
+  };
+}
+
+/**
+ * Set up a channel that was just created: map it to the incident, post the
+ * pinned card and invite the standing stakeholders (the drill ones for a drill).
+ */
+async function setUpChannel(env: Env, incidentId: string, channelId: string, name: string, drill: boolean): Promise<void> {
+  await new D1Db(env.DB).run(
+    "INSERT INTO incident_channels (channel, incident_id, do_id) VALUES (?, ?, ?)",
+    [channelId, incidentId, incidentId],
+  );
+
+  // Post the ONE pinned incident "dashboard" — status · severity · roles ·
+  // action buttons, all in a single message pinned to the channel and edited in
+  // place on every later change (see incidents/dashboard.ts). This replaces the
+  // separate roles + controls panels that used to be re-posted on each change.
+  // Best-effort; lazy import avoids a module cycle.
+  try {
+    const { ensureDashboard } = await import("./dashboard");
+    await ensureDashboard(env, incidentId, channelId);
+  } catch {
+    /* non-fatal: the dashboard can be re-posted later */
+  }
+
+  // Invite every standing stakeholder to the new channel. Best-effort — a
+  // Slack failure must not fail the declare. Opting in from the Home tab once
+  // covers all future incidents. Lazy import avoids a module cycle.
+  // A drill invites the Drill Stakeholders team instead, never the real one (#317).
+  try {
+    if (drill) {
+      const slack = await buildDeclareSlack(env);
+      if (isDrillModeName(name)) await slack.postMessage(channelId, slashText(env, DRILL_BANNER)).catch(() => {});
+      await inviteDrillStakeholders(slack, env, channelId);
+    } else {
+      const { inviteStakeholdersToChannel } = await import("../stakeholders/service");
+      await inviteStakeholdersToChannel(env, channelId);
+    }
+  } catch {
+    /* non-fatal: stakeholders can still be invited manually */
+  }
 }
 
 /**
@@ -129,55 +193,29 @@ export async function declareIncident(
     incidentId = formatIncidentId(await nextIncidentNumber(env.INCIDENT_COUNTER));
   }
   const stub = stubForIncident(env, incidentId);
+  // "[E2E] …" / "[DRILL] …" names and practice-API declares are practice runs:
+  // flagged in the insert itself, so they never count as real (#685).
+  const drill = isDrillName(name) || origin.practice === true;
 
   const res = await stub.fetch(
     // The channel name pattern comes from the Worker's env (#618): the DO names the channel.
-    commandRequest({ cmd: "declare", name, body, id: incidentId, severity, routingPath, channelNamePattern: env.CHANNEL_NAME_PATTERN }),
+    commandRequest({ cmd: "declare", name, body, id: incidentId, severity, routingPath, channelNamePattern: env.CHANNEL_NAME_PATTERN, drill }),
   );
-  const { channelId } = (await res.json()) as { channelId: string };
+  const { channelId } = (await res.json()) as ChannelResult;
 
-  await new D1Db(env.DB).run(
-    "INSERT INTO incident_channels (channel, incident_id, do_id) VALUES (?, ?, ?)",
-    [channelId, incidentId, incidentId],
-  );
   // Affected regions, before the dashboard is posted so the card shows them.
   const regions = parseRegions(origin.regions);
   if (regions.length > 0) {
     await setDeclaredField(env, incidentId, "regions", JSON.stringify(regions));
   }
-  // "[E2E] …" / "[DRILL] …" names are practice runs: keep them out of analytics.
-  if (isDrillName(name)) await markDrill(env, incidentId);
-
-  // Post the ONE pinned incident "dashboard" — status · severity · roles ·
-  // action buttons, all in a single message pinned to the channel and edited in
-  // place on every later change (see incidents/dashboard.ts). This replaces the
-  // separate roles + controls panels that used to be re-posted on each change.
-  // Best-effort; lazy import avoids a module cycle.
-  try {
-    const { ensureDashboard } = await import("./dashboard");
-    await ensureDashboard(env, incidentId, channelId);
-  } catch {
-    /* non-fatal: the dashboard can be re-posted later */
+  // The incident is open either way. Without a channel there is nothing to pin
+  // or invite to; say so where it was declared (#685).
+  if (!channelId) {
+    const failed: DeclareResult = { incidentId, channelId: null };
+    await tellNoChannel(env, failed, origin);
+    return failed;
   }
-
-  // Invite every standing stakeholder to the new channel. Best-effort — a
-  // Slack failure must not fail the declare. Opting in from the Home tab once
-  // covers all future incidents. Lazy import avoids a module cycle.
-  // A drill invites the Drill Stakeholders team instead, never the real one (#317).
-  const drill = isDrillName(name) || origin.practice === true;
-  if (origin.practice) await markDrill(env, incidentId);
-  try {
-    if (drill) {
-      const slack = await buildDeclareSlack(env);
-      if (isDrillModeName(name)) await slack.postMessage(channelId, slashText(env, DRILL_BANNER)).catch(() => {});
-      await inviteDrillStakeholders(slack, env, channelId);
-    } else {
-      const { inviteStakeholdersToChannel } = await import("../stakeholders/service");
-      await inviteStakeholdersToChannel(env, channelId);
-    }
-  } catch {
-    /* non-fatal: stakeholders can still be invited manually */
-  }
+  await setUpChannel(env, incidentId, channelId, name, drill);
 
   // Bring the declarer into the channel they just created, and leave a pointer
   // in the channel they declared from so people watching it can follow along.
@@ -215,6 +253,25 @@ export async function declareIncident(
   return { incidentId, channelId };
 }
 
+/** Say in the channel an incident was declared from that it has no channel of its own (#685). Best-effort. */
+async function tellNoChannel(env: Env, result: DeclareResult, origin: DeclareOrigin, extra = ""): Promise<void> {
+  const note = noChannelWarning(result);
+  if (!note || !origin.sourceChannel) return;
+  try {
+    const declarer = slackUserId(origin.declaredBy);
+    const slack = await buildDeclareSlack(env);
+    await slack.postMessage(origin.sourceChannel, `:warning: ${declarer ? `<@${declarer}> ` : ""}${note.message}${extra ? ` ${extra}` : ""}${incidentPageLink(env, result.incidentId)}`);
+  } catch {
+    /* non-fatal: Slack is what failed in the first place */
+  }
+}
+
+/** " <url|Open the incident page>", or "" when the site's address isn't set. */
+export function incidentPageLink(env: Env, incidentId: string): string {
+  const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
+  return base ? ` <${base}/incidents/${incidentId}|Open the incident page>` : "";
+}
+
 /** "3 seconds ago", "2 minutes ago". */
 export function agoText(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -228,7 +285,8 @@ export function agoText(ms: number): string {
  * declarer at the incident that already exists instead of opening another
  * channel (#147). Returns undefined when that incident is resolved, so the
  * caller opens a new one. When the first declare is still being set up (both
- * people pressed declare together), waits briefly for its channel.
+ * people pressed declare together), waits briefly for its channel. When Slack
+ * couldn't create that channel at the time, it is created now (#685).
  */
 async function foldIntoExisting(
   env: Env,
@@ -240,6 +298,8 @@ async function foldIntoExisting(
 ): Promise<DeclareResult | undefined> {
   const db = new D1Db(env.DB);
   let channelId: string | undefined;
+  let channelMissing = false;
+  let channelCreated: true | undefined;
   let currentSeverity: string | null = null;
   for (let i = 0; i < 20; i++) {
     const inc = await db.get<{ status: string; severity: string | null }>(
@@ -256,6 +316,26 @@ async function foldIntoExisting(
       channelId = row.channel;
       break;
     }
+    if (inc) {
+      const res = await stubForIncident(env, incidentId).fetch(
+        commandRequest({ cmd: "ensureChannel", channelNamePattern: env.CHANNEL_NAME_PATTERN }),
+      );
+      const ensured = (await res.json()) as (ChannelResult & { created?: boolean }) | null;
+      if (ensured?.created && ensured.channelId) {
+        channelId = ensured.channelId;
+        channelCreated = true;
+        await setUpChannel(env, incidentId, channelId, name, await isDrillIncident(env, incidentId));
+        await (await buildDeclareSlack(env))
+          .postMessage(channelId, "Slack couldn't create this channel when the incident was declared, so anything posted before now is only on the incident page.")
+          .catch(() => {});
+        break;
+      }
+      // Slack still can't: it is the same open incident, so don't open another.
+      if (ensured && !ensured.channelId) {
+        channelMissing = true;
+        break;
+      }
+    }
     // The incident row is written within moments of the first declare, and its
     // channel a few seconds later. No row after that means it was purged (a
     // practice cleanup), so open a new incident; a row with no channel yet is
@@ -263,19 +343,33 @@ async function foldIntoExisting(
     if (!inc && Date.now() - declaredAt > 2_000) return undefined;
     await new Promise((r) => setTimeout(r, 250));
   }
-  if (!channelId) return undefined;
-
   const ago = agoText(Date.now() - declaredAt);
-  const where = `<#${channelId}>`;
+  if (!channelId && !channelMissing) return undefined;
+
   // A different severity chosen on the repeat declare is not applied, but say so (#680).
   const differs =
     chosenSeverity !== undefined && currentSeverity !== null && sevCode(chosenSeverity) !== sevCode(currentSeverity);
   const severityNote = differs
-    ? `You chose ${sevCode(chosenSeverity)}, but it is ${sevCode(currentSeverity)}; change the severity in the channel if that's right.`
+    ? `You chose ${sevCode(chosenSeverity)}, but it is ${sevCode(currentSeverity)}; change the severity ${channelMissing ? "on the incident page" : "in the channel"} if that's right.`
     : "";
   const sevNote = differs
     ? `They chose ${sevCode(chosenSeverity)}; this incident is ${sevCode(currentSeverity)}. Change the severity if that's right.`
     : "";
+  if (!channelId) {
+    // Still no channel (#685): same incident, said where it was declared.
+    const folded: DeclareResult = { incidentId, channelId: null };
+    await tellNoChannel(env, folded, origin, severityNote);
+    return {
+      ...folded,
+      duplicate: {
+        declaredAgoMs: Date.now() - declaredAt,
+        notice: noChannelWarning(folded)!.message,
+        severityNote: severityNote || undefined,
+        currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined,
+      },
+    };
+  }
+  const where = `<#${channelId}>`;
   const notice =
     `*${incidentId}* with this title was declared ${ago}, so I didn't open a second incident. ` +
     `Follow along in ${where}. To declare a separate incident, use a different title.` +
@@ -304,7 +398,17 @@ async function foldIntoExisting(
       .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.${sevNote ? ` ${sevNote}` : ""}`)
       .catch(() => {});
   }
-  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice, severityNote: severityNote || undefined, currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined } };
+  return {
+    incidentId,
+    channelId,
+    duplicate: {
+      declaredAgoMs: Date.now() - declaredAt,
+      notice,
+      severityNote: severityNote || undefined,
+      currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined,
+      ...(channelCreated ? { channelCreated } : {}),
+    },
+  };
 }
 
 /**
@@ -344,7 +448,9 @@ export function slackPostWarning(result: UpdateResult): { warning: "slack_post_f
   if (!result.slackError) return undefined;
   return {
     warning: "slack_post_failed",
-    message: /is_archived|channel_not_found/.test(result.slackError)
+    message: result.slackError === NO_CHANNEL
+      ? "Update saved. This incident has no Slack channel, so it only shows on the incident page. Don't post it again."
+      : /is_archived|channel_not_found/.test(result.slackError)
       ? "Update saved, but it couldn't be posted to the incident's Slack channel: the channel is archived or gone. Don't post it again."
       : "Update saved, but it couldn't be posted to the incident's Slack channel. Don't post it again.",
   };

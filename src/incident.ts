@@ -21,6 +21,7 @@ import { scaledDurationMs } from "./timeScale";
 import { neutralizeBroadcasts } from "./slack/escape";
 import { isRepeatSummary } from "./incidents/summaryDedupe";
 import { isDrillName } from "./incidents/drills";
+import { NO_CHANNEL } from "./incidents/noChannel";
 import { useFakeIntegrations } from "./clients/deps";
 
 /** Progress-update cadence. See docs/ARCHITECTURE.md §2. */
@@ -88,6 +89,19 @@ interface DeclareCommand {
   routingPath?: RoutingPath;
   /** CHANNEL_NAME_PATTERN from the Worker that declared it (#618). */
   channelNamePattern?: string;
+  /** A practice run, flagged in the insert so it never counts as real (#685). */
+  drill?: boolean;
+}
+/** Create the channel of an open incident that was declared without one (#685). */
+interface EnsureChannelCommand {
+  cmd: "ensureChannel";
+  channelNamePattern?: string;
+}
+/** A declared incident; channelId is null when Slack couldn't create the channel. */
+export interface ChannelResult {
+  incidentId: string;
+  channelId: string | null;
+  slackError?: string;
 }
 interface PostUpdateCommand {
   cmd: "postUpdate";
@@ -120,6 +134,7 @@ interface SummarizeCommand {
 }
 type Command =
   | DeclareCommand
+  | EnsureChannelCommand
   | PostUpdateCommand
   | ResolveCommand
   | MessageCommand
@@ -289,7 +304,11 @@ export class Incident implements DurableObject {
 
     switch (command.cmd) {
       case "declare":
-        return json(await this.declare(command));
+        // Exclusive, so a repeat declare's ensureChannel waits for this channel
+        // instead of creating a second one.
+        return json(await this.exclusive(() => this.declare(command)));
+      case "ensureChannel":
+        return json(await this.exclusive(() => this.ensureChannel(command.channelNamePattern)));
       case "postUpdate": {
         if (!command.requireOpen) return json(await this.postUpdate(command.body, command.status, command.announce));
         // Open-only check and the write run as one exclusive section, and resolve
@@ -345,15 +364,13 @@ export class Incident implements DurableObject {
   /**
    * Declare a new incident: open it in the status sink, create the Slack
    * incident channel, persist ids to DO storage, and arm the 15-min alarm.
+   * The incident stands even when Slack can't create the channel (#685).
    */
-  private async declare(
-    cmd: DeclareCommand,
-  ): Promise<{ incidentId: string; channelId: string }> {
+  private async declare(cmd: DeclareCommand): Promise<ChannelResult> {
     const existing = await this.state.storage.get<string>(KEY.incidentId);
     if (existing) {
       // Idempotent: a DO only ever declares once.
-      const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
-      return { incidentId: existing, channelId };
+      return { incidentId: existing, channelId: await this.channelId() };
     }
 
     const sink = this.buildSink();
@@ -365,24 +382,71 @@ export class Incident implements DurableObject {
       body: cmd.body,
       severity: cmd.severity,
       routingPath: cmd.routingPath,
+      drill: cmd.drill === true || isDrillName(cmd.name),
     });
-    const channelId = await createIncidentChannel(slack, channelName({ CHANNEL_NAME_PATTERN: cmd.channelNamePattern ?? this.env.CHANNEL_NAME_PATTERN }, incident.id, incident.created_at, isDrillName(cmd.name)));
-    if (cmd.body) {
-      await this.postAndRecord(slack, incident.id, channelId, `:rotating_light: ${cmd.body}`);
-    }
-
+    // Before the channel exists: updates, resolve and force close must work
+    // even if Slack never creates it (#685).
     await this.state.storage.put({
       [KEY.incidentId]: incident.id,
       [KEY.incidentName]: incident.name,
-      [KEY.channelId]: channelId,
       [KEY.status]: incident.status,
       [KEY.lastMessageCount]: 0,
       [KEY.coveredAt]: new Date().toISOString(), // the opening update isn't news
     });
 
-    await this.state.storage.setAlarm(Date.now() + scaledDurationMs(this.env, ALARM_INTERVAL_MS));
+    const res = await this.openChannel(slack, incident, cmd.channelNamePattern);
+    if (res.channelId && cmd.body) {
+      try {
+        await this.postAndRecord(slack, incident.id, res.channelId, `:rotating_light: ${cmd.body}`);
+      } catch (e) {
+        // The description is on the timeline already; the declare stands.
+        console.error(`[incident] ${incident.id}: opening post failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return res;
+  }
 
+  /** Create the incident's channel, remember it and start the progress-update loop. Never throws for a Slack failure. */
+  private async openChannel(
+    slack: SlackClient,
+    incident: { id: string; name: string; created_at: string },
+    pattern?: string,
+  ): Promise<ChannelResult> {
+    let channelId: string;
+    try {
+      channelId = await createIncidentChannel(slack, channelName({ CHANNEL_NAME_PATTERN: pattern ?? this.env.CHANNEL_NAME_PATTERN }, incident.id, incident.created_at, isDrillName(incident.name)));
+    } catch (e) {
+      const slackError = e instanceof Error ? e.message : String(e);
+      console.error(`[incident] ${incident.id}: declared, but its channel couldn't be created: ${slackError}`);
+      return { incidentId: incident.id, channelId: null, slackError };
+    }
+    await this.state.storage.put(KEY.channelId, channelId);
+    await this.rearm();
     return { incidentId: incident.id, channelId };
+  }
+
+  /**
+   * The channel of an incident that is already declared, created now if Slack
+   * couldn't at the time (#685). `created` is set only for the caller that made
+   * it. Null when this DO never declared, or the incident is closed or gone.
+   */
+  private async ensureChannel(pattern?: string): Promise<(ChannelResult & { created?: boolean }) | null> {
+    const incidentId = await this.state.storage.get<string>(KEY.incidentId);
+    if (!incidentId) return null;
+    const channelId = await this.channelId();
+    if (channelId) return { incidentId, channelId };
+    const row = await new D1Db(this.env.DB).get<{ id: string; name: string; created_at: string; status: string }>(
+      "SELECT id, name, created_at, status FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    if (!row || row.status === "resolved") return null;
+    const res = await this.openChannel(this.buildSlack(), row, pattern);
+    return res.channelId ? { ...res, created: true } : res;
+  }
+
+  /** The incident's Slack channel, or null while it has none (#685). */
+  private async channelId(): Promise<string | null> {
+    return (await this.state.storage.get<string>(KEY.channelId)) ?? null;
   }
 
   /** Append an explicit update, persist it, and post it to the channel. */
@@ -392,7 +456,7 @@ export class Incident implements DurableObject {
     announce?: string,
   ): Promise<{ ok: true; slackError?: string }> {
     const incidentId = await this.requireIncidentId();
-    const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
+    const channelId = await this.channelId();
     const nextStatus =
       status ??
       (await this.state.storage.get<IncidentStatus>(KEY.status)) ??
@@ -401,6 +465,7 @@ export class Incident implements DurableObject {
     const sink = this.buildSink();
     await sink.appendIncidentUpdate(incidentId, body, nextStatus);
     await this.state.storage.put(KEY.status, nextStatus);
+    if (!channelId) return { ok: true, slackError: NO_CHANNEL };
 
     // The update is saved above. If the channel post fails (someone archived
     // the channel, Slack is down), say so instead of throwing: a thrown error
@@ -468,7 +533,7 @@ export class Incident implements DurableObject {
     // "Incident resolved" again or add another Resolved timeline entry.
     if (await this.isResolved()) return { ok: true, already: true };
     const incidentId = await this.requireIncidentId();
-    const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
+    const channelId = await this.channelId();
 
     const sink = this.buildSink();
     await sink.appendIncidentUpdate(
@@ -477,6 +542,8 @@ export class Incident implements DurableObject {
       "resolved",
     );
     await this.state.storage.put(KEY.status, "resolved");
+    // No channel means no post, and no alarm loop was ever started (#685).
+    if (!channelId) return { ok: true, slackError: NO_CHANNEL };
 
     // The incident is resolved above. If the channel post fails (the channel was
     // archived, Slack is down) do not throw: a throw reached the web as a 500 for
@@ -510,7 +577,9 @@ export class Incident implements DurableObject {
    */
   private async summarizeNow(): Promise<{ ok: true }> {
     const incidentId = await this.requireIncidentId();
-    const channelId = (await this.state.storage.get<string>(KEY.channelId))!;
+    const channelId = await this.channelId();
+    // Nothing to read or post to (#685).
+    if (!channelId) return { ok: true };
     const incidentName =
       (await this.state.storage.get<string>(KEY.incidentName)) ?? "Incident";
 

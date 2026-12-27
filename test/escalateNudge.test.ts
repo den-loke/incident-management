@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";

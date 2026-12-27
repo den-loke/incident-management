@@ -186,4 +186,5 @@ export interface OpenIncidentInput {
   severity?: IncidentSeverity; // defaults to "sev2"
   routingPath?: RoutingPath; // defaults to "internal"
   body?: string; // optional first update
+  drill?: boolean; // a practice run: flagged in the insert, so it never counts as real (#685)
 }

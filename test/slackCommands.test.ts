@@ -5,7 +5,7 @@ import {
   handleSlackCommand,
   __setCommandsSlackClient,
 } from "../src/slack/commands";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { RESOLVE_CARD_FAILED_TEXT, __setJointResolveSlackClient } from "../src/incidents/jointResolve";
 import { DECLARE_MODAL_CALLBACK } from "../src/stakeholders/service";
 import {

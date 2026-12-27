@@ -389,7 +389,7 @@ export async function notifyAlertRouted(env: Env, alert: AlertRow): Promise<void
 export async function notifyPromotion(
   env: Env,
   pagingChannel: string,
-  incidentChannel: string,
+  incidentChannel: string | null,
   incidentId: string,
 ): Promise<void> {
   const slack = buildSlack(env);
@@ -398,7 +398,9 @@ export async function notifyPromotion(
   try {
     await slack.postMessage(
       pagingChannel,
-      `:fire: Alert promoted to incident <#${incidentChannel}>${dash}.`,
+      incidentChannel
+        ? `:fire: Alert promoted to incident <#${incidentChannel}>${dash}.`
+        : `:fire: Alert promoted to incident *${incidentId}*${dash}. Slack couldn't create its channel, so work it from the dashboard.`,
     );
   } catch {
     /* non-fatal */
