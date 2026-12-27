@@ -170,4 +170,19 @@ describe("titleKey / agoText", () => {
     expect(same.duplicate?.severityNote).toBeUndefined();
     expect(none.duplicate?.severityNote).toBeUndefined();
   });
+
+  it("returns the current severity and names an agent declarer on a repeat (#686)", async () => {
+    const name = title("Cache down");
+    const first = await declareIncident(env as any, name, undefined, "sev3", undefined, { dedupe: true });
+    const second = await declareIncident(env as any, name, undefined, "sev1", undefined, {
+      dedupe: true,
+      declarerLabel: ":robot_face: _bot (agent)_",
+    });
+    expect(second.duplicate?.currentSeverity).toBe("sev3");
+    expect(second.duplicate?.severityNote).toContain("SEV1");
+    expect(slack.posted.some((p) => p.channel === first.channelId && p.text.includes(":robot_face: _bot (agent)_ also declared"))).toBe(true);
+    const same = await declareIncident(env as any, name, undefined, "sev3", undefined, { dedupe: true });
+    expect(same.duplicate?.currentSeverity).toBe("sev3");
+    expect(same.duplicate?.severityNote).toBeUndefined();
+  });
 });

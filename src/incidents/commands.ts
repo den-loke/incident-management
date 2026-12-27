@@ -45,6 +45,8 @@ export async function buildDeclareSlack(env: Env): Promise<SlackClient> {
 export interface DeclareOrigin {
   /** Slack user id of the declarer. Invited into the new channel. A `web:` prefix is stripped. */
   declaredBy?: string;
+  /** Ready-made label for a declarer with no Slack id (an MCP agent), used when a repeat declare is folded in (#686). */
+  declarerLabel?: string;
   /** Channel the declare was typed in. Gets a one-line pointer to the new incident channel. */
   sourceChannel?: string;
   /** Affected regions ([] or omitted = all regions). */
@@ -80,7 +82,7 @@ export interface DeclareResult {
    * Set when nothing new was opened: an open incident with the same title was
    * declared moments earlier, and incidentId/channelId point at it (#147).
    */
-  duplicate?: { declaredAgoMs: number; notice: string; severityNote?: string };
+  duplicate?: { declaredAgoMs: number; notice: string; severityNote?: string; currentSeverity?: IncidentSeverity };
 }
 
 /**
@@ -297,12 +299,12 @@ async function foldIntoExisting(
         .catch(() => {});
     }
     // Tell the people already in the incident that someone else saw it too.
-    const who = declarer ? `<@${declarer}>` : "Someone";
+    const who = declarer ? `<@${declarer}>` : origin.declarerLabel ?? "Someone";
     await slack
       .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.${sevNote ? ` ${sevNote}` : ""}`)
       .catch(() => {});
   }
-  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice, severityNote: severityNote || undefined } };
+  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice, severityNote: severityNote || undefined, currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined } };
 }
 
 /**
