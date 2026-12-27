@@ -710,6 +710,19 @@ describe("conversational control — router dispatch", () => {
     for (const body of bodies) expect(rows.some((r) => r.body.endsWith(body)), body).toBe(true);
   });
 
+  it("@bot update: <text> is an update even when the model would pick another action (#697)", async () => {
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "route", text: "support" }) as any }));
+    const a = await declareInChannel("CV typed update route");
+    const before = await new D1Db(env.DB).get<{ routing_path: string }>("SELECT routing_path FROM incidents WHERE id = ?", [a.incidentId]);
+    const body = "support only for now, no engineering needed";
+    const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> update: ${body}`), env as any);
+    expect(res).toMatchObject({ action: "mention-actioned", intent: "update" });
+    const rows = await new D1Db(env.DB).all<{ body: string }>("SELECT body FROM incident_updates WHERE incident_id = ?", [a.incidentId]);
+    expect(rows.some((r) => r.body.endsWith(body))).toBe(true);
+    const after = await new D1Db(env.DB).get<{ routing_path: string }>("SELECT routing_path FROM incidents WHERE id = ?", [a.incidentId]);
+    expect(after?.routing_path).toBe(before?.routing_path);
+  });
+
   it("@bot without update: still gets the severity and other-incident replies (#682)", async () => {
     const a = await declareInChannel("CV untyped A");
     const b = await declareInChannel("CV untyped B");

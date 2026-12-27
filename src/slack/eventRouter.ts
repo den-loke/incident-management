@@ -421,13 +421,13 @@ async function routeEvent(
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "update-empty" };
     }
-    let intent = await buildIntentClassifier(env).classify(event.text ?? "");
-    // "update: <body>" posts the body as typed; the model only picks the
-    // action, it never gets to trim or reword a responder's update (#208).
-    if (intent.action === "update") {
-      const verbatim = explicitUpdateBody(event.text ?? "");
-      if (verbatim) intent = { ...intent, text: verbatim };
-    }
+    // "update: <body>" is an update, posted as typed. The model is not asked:
+    // it could read the words ("support only for now") as a response change and
+    // drop the update, and it must never trim or reword it (#208, #697).
+    const typedBody = explicitUpdateBody(event.text ?? "");
+    let intent: Awaited<ReturnType<ReturnType<typeof buildIntentClassifier>["classify"]>> = typedBody
+      ? { action: "update", text: typedBody }
+      : await buildIntentClassifier(env).classify(event.text ?? "");
     // "set status to identified and update: found it": the status change posts
     // its note as the update, so both are done, with the text as typed (#543).
     if (intent.action === "status") {
