@@ -25,6 +25,7 @@ import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
 import { regionsLabel, type RegionId } from "./regions";
 import { PostmortemStore } from "../postmortem/store";
+import { isOverdue } from "../postmortem/overdue";
 import { markdownToMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { buildClient, setClientOverride } from "../clients/deps";
 import { resolvedNotice } from "./openGuard";
@@ -40,6 +41,8 @@ export interface IncidentContext {
   routingPath: string;
   createdAt: string;
   resolvedAt: string | null;
+  /** When this snapshot was taken (#693): the model has no clock of its own. */
+  now?: string;
   roles: { role: string; holder: string }[];
   onCall: string | null;
   durations: {
@@ -87,7 +90,14 @@ export interface IncidentContext {
     publishedAt: string | null;
     summary: string;
     rootCause: string;
-    actionItems: { description: string; owner: string | null; dueAt: string | null; done: boolean }[];
+    actionItems: {
+      description: string;
+      owner: string | null;
+      dueAt: string | null;
+      done: boolean;
+      /** Worked out in code, never left to the model (#693). */
+      overdue?: boolean;
+    }[];
   } | null;
   /**
    * Set when the question was asked in ANOTHER incident's channel and named
@@ -159,6 +169,13 @@ function clip(text: string | null | undefined, max = 600): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
+/** Done, open, or open with whether its due date has passed (#693). */
+function itemState(a: { dueAt: string | null; done: boolean; overdue?: boolean }): string {
+  if (a.done) return "DONE";
+  if (a.overdue) return "open, OVERDUE";
+  return a.dueAt ? "open, not overdue" : "open";
+}
+
 /** The post-mortem section of the rendered context (#307). */
 function renderPostmortem(pm: IncidentContext["postmortem"], t: (iso: string) => string): string {
   if (pm === undefined) return "  (could not be loaded; say you can't tell rather than that there is none)";
@@ -172,7 +189,7 @@ function renderPostmortem(pm: IncidentContext["postmortem"], t: (iso: string) =>
         .map(
           (a, i) =>
             `    ${i + 1}. ${a.description} | owner: ${a.owner ?? "nobody yet"} | ` +
-            `due: ${a.dueAt ?? "no date"} | ${a.done ? "DONE" : "open"}`,
+            `due: ${a.dueAt ?? "no date"} | ${itemState(a)}`,
         )
         .join("\n")
     : "    (none)";
@@ -226,6 +243,7 @@ export async function buildIncidentContext(
 
   // The post-mortem is best-effort context as well: a failed read leaves it
   // out (undefined) rather than claiming there is none.
+  const now = new Date();
   let postmortem: IncidentContext["postmortem"];
   try {
     const pm = await new PostmortemStore(db).get(incidentId);
@@ -247,6 +265,7 @@ export async function buildIncidentContext(
                 : null,
             dueAt: a.due_at ?? null,
             done: a.done,
+            overdue: isOverdue(a.done, a.due_at, now.getTime()),
           })),
         }
       : null;
@@ -263,6 +282,7 @@ export async function buildIncidentContext(
     routingPath: (detail as { routing_path?: string }).routing_path ?? "internal",
     createdAt: detail.created_at,
     resolvedAt: detail.resolved_at ?? null,
+    now: now.toISOString(),
     roles,
     onCall,
     durations: deriveDurationsSeconds(detail),
@@ -309,6 +329,7 @@ export function renderContext(ctx: IncidentContext): string {
     : "  (none during this incident or in the hour before it was declared)";
   const lines = [
     `Incident ${ctx.incidentId}: ${ctx.name}`,
+    ...(ctx.now ? [`Time now: ${t(ctx.now)}`] : []),
     `Current state (live from the incident record, as of now):`,
     `Status: ${ctx.status}`,
     `Severity: ${ctx.severity}`,
@@ -474,6 +495,10 @@ export function answerSystemPrompt(ctx: IncidentContext): string {
     "published) are answered from the post-mortem section only, not " +
     "from the timeline; list every action item asked about, one per " +
     "line if there are several, and say when the write-up is a draft. " +
+    "Each open action item with a due date is marked OVERDUE or not " +
+    "overdue: that mark is the only source for what is overdue, so never " +
+    "work it out from the dates, and when none is marked OVERDUE, say " +
+    "nothing is overdue. " +
     "Format for Slack: use *single asterisks* for bold, never **double**; " +
     "no preamble, no markdown headings."
   );
