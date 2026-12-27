@@ -3,12 +3,12 @@
 // web API) to the Incident Durable Object, so declare/update/resolve behave
 // identically regardless of surface. See docs/ARCHITECTURE.md §2.
 
-import { parseRegions, type RegionId } from "./regions";
+import { parseRegions, readRegions, regionsLabel, regionsMrkdwn, type RegionId } from "./regions";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { nextIncidentNumber, claimIncidentNumber, formatIncidentId } from "../counter";
 import type { IncidentStatus } from "../status/types";
-import type { IncidentSeverity, RoutingPath } from "../status/types";
+import { ROUTING_PATH_LABEL, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { sevCode } from "../status/severityScheme";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, neutralizeBroadcasts } from "../slack/escape";
@@ -90,9 +90,63 @@ export interface DeclareResult {
     notice: string;
     severityNote?: string;
     currentSeverity?: IncidentSeverity;
+    /** What else this declare gave that the open incident doesn't have (#690). */
+    notSaved?: NotSaved;
+    /** notSaved in words, for the declarer. */
+    notSavedNote?: string;
     /** This repeat created the channel Slack couldn't create the first time (#685). */
     channelCreated?: true;
   };
+}
+
+/** Details of a repeat declare that weren't applied to the open incident (#690). */
+export interface NotSaved {
+  description?: true;
+  regions?: { asked: RegionId[]; current: RegionId[] };
+  routingPath?: { asked: RoutingPath; current: RoutingPath };
+}
+
+/**
+ * Compare a repeat declare with the open incident it is folded into. Only what
+ * was given and differs counts, so a plain retry of the same declare reports
+ * nothing and nobody is asked to post the same description twice.
+ */
+async function findNotSaved(
+  db: D1Db,
+  incidentId: string,
+  given: { body?: string; regions: RegionId[]; routingPath?: RoutingPath },
+): Promise<NotSaved | undefined> {
+  const out: NotSaved = {};
+  if (given.body) {
+    const saved = await db.get("SELECT 1 FROM incident_updates WHERE incident_id = ? AND body = ? LIMIT 1", [incidentId, given.body]);
+    if (!saved) out.description = true;
+  }
+  if (given.regions.length > 0 || given.routingPath) {
+    const inc = await db.get<{ regions: string | null; routing_path: RoutingPath | null }>(
+      "SELECT regions, routing_path FROM incidents WHERE id = ?",
+      [incidentId],
+    );
+    const regions = readRegions(inc?.regions);
+    if (given.regions.length > 0 && regions.join(",") !== given.regions.join(",")) {
+      out.regions = { asked: given.regions, current: regions };
+    }
+    const path = inc?.routing_path ?? "internal";
+    if (given.routingPath && given.routingPath !== path) out.routingPath = { asked: given.routingPath, current: path };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** notSaved in words: "Your …" for the declarer, "Their …" for the incident channel. */
+function notSavedText(n: NotSaved, whose: "Your" | "Their", regionText: (r: readonly RegionId[]) => string): string {
+  return [
+    n.description
+      ? `${whose} description wasn't saved; ${whose === "Your" ? "post it as an update if it adds something" : "ask them if it adds something"}.`
+      : "",
+    n.regions ? `${whose} affected regions (${regionText(n.regions.asked)}) weren't applied; it is set to ${regionText(n.regions.current)}.` : "",
+    n.routingPath
+      ? `${whose} response choice (${ROUTING_PATH_LABEL[n.routingPath.asked]}) wasn't applied; it was declared as ${ROUTING_PATH_LABEL[n.routingPath.current]}.`
+      : "",
+  ].filter(Boolean).join(" ");
 }
 
 /**
@@ -183,7 +237,7 @@ export async function declareIncident(
     // number, so two people re-declaring at once end up in one incident (#679).
     for (let pass = 0; claim.duplicate && pass < 5; pass++) {
       const existing = formatIncidentId(claim.value);
-      const folded = await foldIntoExisting(env, existing, name, claim.at ?? Date.now(), origin, severity);
+      const folded = await foldIntoExisting(env, existing, name, claim.at ?? Date.now(), origin, { severity, body, routingPath });
       if (folded) return folded;
       // The earlier one is already resolved: this is a new incident.
       claim = await claimIncidentNumber(env.INCIDENT_COUNTER, name, { replace: claim.value });
@@ -294,8 +348,9 @@ async function foldIntoExisting(
   name: string,
   declaredAt: number,
   origin: DeclareOrigin,
-  chosenSeverity?: IncidentSeverity,
+  given: { severity?: IncidentSeverity; body?: string; routingPath?: RoutingPath } = {},
 ): Promise<DeclareResult | undefined> {
+  const chosenSeverity = given.severity;
   const db = new D1Db(env.DB);
   let channelId: string | undefined;
   let channelMissing = false;
@@ -355,6 +410,14 @@ async function foldIntoExisting(
   const sevNote = differs
     ? `They chose ${sevCode(chosenSeverity)}; this incident is ${sevCode(currentSeverity)}. Change the severity if that's right.`
     : "";
+  // Likewise a description, regions or response that the open incident doesn't have (#690).
+  const notSaved = await findNotSaved(db, incidentId, {
+    body: given.body,
+    regions: parseRegions(origin.regions),
+    routingPath: given.routingPath,
+  });
+  const notSavedInfo = notSaved ? { notSaved, notSavedNote: notSavedText(notSaved, "Your", regionsLabel) } : {};
+  const channelNote = [sevNote, notSaved ? notSavedText(notSaved, "Their", regionsMrkdwn) : ""].filter(Boolean).join(" ");
   if (!channelId) {
     // Still no channel (#685): same incident, said where it was declared.
     const folded: DeclareResult = { incidentId, channelId: null };
@@ -366,6 +429,7 @@ async function foldIntoExisting(
         notice: noChannelWarning(folded)!.message,
         severityNote: severityNote || undefined,
         currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined,
+        ...notSavedInfo,
       },
     };
   }
@@ -395,7 +459,7 @@ async function foldIntoExisting(
     // Tell the people already in the incident that someone else saw it too.
     const who = declarer ? `<@${declarer}>` : origin.declarerLabel ?? "Someone";
     await slack
-      .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.${sevNote ? ` ${sevNote}` : ""}`)
+      .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.${channelNote ? ` ${channelNote}` : ""}`)
       .catch(() => {});
   }
   return {
@@ -406,6 +470,7 @@ async function foldIntoExisting(
       notice,
       severityNote: severityNote || undefined,
       currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined,
+      ...notSavedInfo,
       ...(channelCreated ? { channelCreated } : {}),
     },
   };

@@ -281,14 +281,22 @@ export const MCP_TOOLS: ToolDef[] = [
         const dup = result.duplicate;
         const currentSev = dup.currentSeverity;
         const notApplied = Boolean(dup.severityNote) && currentSev !== undefined && severity !== undefined;
+        // The rest of a repeat raise isn't applied either; say so, and how to add it (#690).
+        const lost = dup.notSaved ?? {};
         return {
           incident_id: result.incidentId,
           already_declared: true,
           ...(currentSev ? { severity: currentSev } : {}),
           ...(notApplied ? { severity_applied: false, requested_severity: severity } : {}),
+          ...(lost.description ? { description_saved: false } : {}),
+          ...(lost.regions ? { regions_applied: false, regions: regionsLabel(lost.regions.current) } : {}),
+          ...(lost.routingPath ? { routing_path_applied: false, routing_path: lost.routingPath.current } : {}),
           note:
             `${result.incidentId} with this title was declared ${agoText(dup.declaredAgoMs)}; no new incident was opened.` +
-            (notApplied ? ` You asked for ${severity}, but it is ${currentSev}; call set_severity if that is wrong.` : ""),
+            (notApplied ? ` You asked for ${severity}, but it is ${currentSev}; call set_severity if that is wrong.` : "") +
+            (lost.description ? " Your description was not saved; call post_update to add it if it says something new." : "") +
+            (lost.regions ? ` Your regions were not applied; it is set to ${regionsLabel(lost.regions.current)}. Call set_regions if that is wrong.` : "") +
+            (lost.routingPath ? ` Your routing_path was not applied; it was declared as ${lost.routingPath.current}.` : ""),
           ...noChannelWarning(result),
         };
       }
