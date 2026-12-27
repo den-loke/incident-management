@@ -145,19 +145,21 @@ describe("incident answerer", () => {
     const { incidentId } = await declare("Overdue follow-ups");
     const store = new PostmortemStore(new D1Db(env.DB));
     const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+    // Midnight UTC has already passed, but the due day has not ended (#694).
+    const today = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
     try {
       const pm = await store.saveDraft(incidentId, {
         summary: "s",
         impact: "",
         root_cause: "",
         contributing_factors: "",
-        action_items: ["Was due yesterday", "Due in three hours", "Due tomorrow", "Has no date", "Late but done"],
+        action_items: ["Was due yesterday", "Due today", "Due tomorrow", "Has no date", "Late but done"],
       });
-      const [late, soon, tomorrow, , done] = pm.action_items;
+      const [late, dueToday, tomorrow, , done] = pm.action_items;
       const due = (id: string, due_at: string) =>
         store.setActionItemOwnerDue(id, { owner: "Eddie", owner_slack_id: null, due_at });
       await due(late.id, inHours(-24));
-      await due(soon.id, inHours(3));
+      await due(dueToday.id, today);
       await due(tomorrow.id, inHours(24));
       await due(done.id, inHours(-24));
       await store.setActionItemDone(done.id, true);
@@ -165,7 +167,7 @@ describe("incident answerer", () => {
       const ctx = await buildIncidentContext(env as any, incidentId);
       const text = renderContext(ctx!);
       expect(text).toMatch(/Was due yesterday \|.*\| open, OVERDUE$/m);
-      expect(text).toMatch(/Due in three hours \|.*\| open, not overdue$/m);
+      expect(text).toMatch(/Due today \|.*\| open, not overdue$/m);
       expect(text).toMatch(/Due tomorrow \|.*\| open, not overdue$/m);
       expect(text).toMatch(/Has no date \|.*\| open$/m);
       expect(text).toMatch(/Late but done \|.*\| DONE$/m);

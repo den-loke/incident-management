@@ -5,8 +5,8 @@
 // of past incidents. Read-only aggregation over existing tables (postmortems +
 // postmortem_action_items + incidents); pure over the Db port.
 
+import { isOverdueAt } from "../postmortem/due";
 import type { Db } from "../status/sink";
-import { isOverdue } from "../postmortem/overdue";
 import { readComponentIds } from "../incidents/incidentComponents";
 import { readRegions, regionsLabel, type RegionId } from "../incidents/regions";
 import { responseFields, type IncidentResponse, type IncidentSeverity, type IncidentStatus, type RoutingPath } from "../status/types";
@@ -88,7 +88,7 @@ export async function listFollowUps(db: Db, onlyOpen = true): Promise<FollowUp[]
     owner: r.owner,
     owner_slack_id: r.owner_slack_id,
     due_at: r.due_at,
-    overdue: isOverdue(r.done === 1, r.due_at),
+    overdue: r.done !== 1 && isOverdueAt(r.due_at),
     done: r.done === 1,
     jira_key: r.jira_key,
     incident_id: r.incident_id,

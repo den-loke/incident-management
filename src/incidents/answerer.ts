@@ -25,7 +25,7 @@ import { deriveDurationsSeconds } from "./durations";
 import { loadIncidentMaintenance } from "../maintenance/overlap";
 import { regionsLabel, type RegionId } from "./regions";
 import { PostmortemStore } from "../postmortem/store";
-import { isOverdue } from "../postmortem/overdue";
+import { isOverdueAt } from "../postmortem/due";
 import { markdownToMrkdwn, neutralizeBroadcasts } from "../slack/escape";
 import { buildClient, setClientOverride } from "../clients/deps";
 import { resolvedNotice } from "./openGuard";
@@ -169,7 +169,7 @@ function clip(text: string | null | undefined, max = 600): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-/** Done, open, or open with whether its due date has passed (#693). */
+/** Done, open, or open with whether its due day has ended (#693). */
 function itemState(a: { dueAt: string | null; done: boolean; overdue?: boolean }): string {
   if (a.done) return "DONE";
   if (a.overdue) return "open, OVERDUE";
@@ -265,7 +265,7 @@ export async function buildIncidentContext(
                 : null,
             dueAt: a.due_at ?? null,
             done: a.done,
-            overdue: isOverdue(a.done, a.due_at, now.getTime()),
+            overdue: !a.done && isOverdueAt(a.due_at, now),
           })),
         }
       : null;

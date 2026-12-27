@@ -37,9 +37,11 @@ export function fmtSeconds(seconds: number | null): string {
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
 }
 
-/** Overdue = open with a due date in the past; same rule as the API's `overdue` (due dates are stored at noon UTC). */
+/** Overdue = open and the due day (UTC date part) has ended; same rule as the API's `overdue` (src/postmortem/due.ts). */
 export function isOverdue(item: { done: boolean; due_at?: string | null }, now = Date.now()): boolean {
-  return !item.done && !!item.due_at && Date.parse(item.due_at) < now;
+  if (item.done || !item.due_at) return false;
+  const due = Date.parse(item.due_at.slice(0, 10));
+  return !Number.isNaN(due) && Date.parse(new Date(now).toISOString().slice(0, 10)) > due;
 }
 
 /**
