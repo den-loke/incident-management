@@ -301,6 +301,19 @@ describe("channel-scoped commands", () => {
     expect(out).not.toContain("<https://example.com/evil|");
   });
 
+  it("update, status and resolve notes keep their line breaks and spacing (#698)", async () => {
+    const { incidentId, channelId } = await declareVia("Checkout 500s multiline");
+    const update = "Line one: restarted workers\nLine two: errors at 2%\n\n- queue   drained";
+    await runCommand({ text: `update ${update}`, user_id: "U_BOB", channel_id: channelId });
+    await runCommand({ text: "status identified first line\nsecond line", user_id: "U_BOB", channel_id: channelId });
+    await runCommand({ text: "resolve fixed\nrolled back", user_id: "U_BOB", channel_id: channelId });
+    const bodies = (await updateBodies(incidentId)).map((u) => u.body);
+    expect(bodies.some((b) => b.endsWith(update))).toBe(true);
+    expect(bodies.some((b) => b.endsWith("first line\nsecond line"))).toBe(true);
+    const req = await env.DB.prepare("SELECT note FROM incident_resolution_requests WHERE incident_id = ?").bind(incidentId).first<{ note: string | null }>();
+    expect(req?.note).toBe("fixed\nrolled back");
+  });
+
   it("update in a non-incident channel is refused with guidance", async () => {
     const { text } = await runCommand({
       text: "update nothing here",

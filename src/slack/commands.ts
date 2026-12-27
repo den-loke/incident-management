@@ -246,6 +246,17 @@ async function withSlashText(env: Env, res: Response): Promise<Response> {
   return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
 }
 
+/**
+ * Splits `/incident <sub> <rest>`. `arg` has its runs of whitespace folded to
+ * single spaces (titles, facts, people stay on one line); `text` is the rest as
+ * typed, line breaks and spacing kept, for update, status and resolve notes (#698).
+ */
+function splitSlashText(trimmed: string): { sub: string; arg: string; text: string } {
+  const m = trimmed.match(/^(\S+)(?:\s+([\s\S]*))?$/);
+  const text = (m?.[2] ?? "").trim();
+  return { sub: m?.[1] ?? "", arg: text.split(/\s+/).filter(Boolean).join(" "), text };
+}
+
 async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
   // `/drill` (#547): its own subcommands, in any install. In drills-only mode
   // it is the only command; `/incident` (an older manifest) is refused.
@@ -253,9 +264,9 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
   if (isDrillsOnly(env)) return ephemeral(DRILLS_ONLY_REFUSAL);
 
   const trimmed = payload.text.trim();
-  const [subRaw, ...rest] = trimmed.split(/\s+/);
-  const sub = (subRaw ?? "").toLowerCase();
-  const arg = rest.join(" ").trim();
+  const split = splitSlashText(trimmed);
+  const sub = split.sub.toLowerCase();
+  const { arg, text: typedText } = split;
 
   switch (sub) {
     case "":
@@ -264,15 +275,15 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
       return handleDeclare(payload, visibleText(unescapeSlackText(arg)), env, ctx);
     case "update":
       // Zero-width characters alone are not an update (#483).
-      return handleUpdate(payload, defuseUpdateMarkup(visibleText(arg)), env, ctx);
+      return handleUpdate(payload, defuseUpdateMarkup(visibleText(typedText)), env, ctx);
     case "status":
-      return handleStatus(payload, arg, env, ctx);
+      return handleStatus(payload, typedText, env, ctx);
     case "fact":
       return handleFact(payload, arg, env);
     case "started":
       return handleStarted(payload, arg, env);
     case "resolve":
-      return handleResolve(payload, arg, env, ctx);
+      return handleResolve(payload, typedText, env, ctx);
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
     case "drill":
@@ -302,9 +313,9 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
  */
 async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
   const trimmed = payload.text.trim();
-  const [subRaw, ...rest] = trimmed.split(/\s+/);
-  let sub = (subRaw ?? "").toLowerCase();
-  const arg = rest.join(" ").trim();
+  const split = splitSlashText(trimmed);
+  let sub = split.sub.toLowerCase();
+  const { arg, text: typedText } = split;
   if (sub === "" || sub === "help") {
     return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${schemeUsage(DRILL_USAGE)}` : schemeUsage(DRILL_USAGE));
   }
@@ -326,15 +337,15 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
     }
     switch (sub) {
       case "update":
-        return handleUpdate(payload, defuseUpdateMarkup(visibleText(arg)), env, ctx);
+        return handleUpdate(payload, defuseUpdateMarkup(visibleText(typedText)), env, ctx);
       case "status":
-        return handleStatus(payload, arg, env, ctx);
+        return handleStatus(payload, typedText, env, ctx);
       case "fact":
         return handleFact(payload, arg, env);
       case "started":
         return handleStarted(payload, arg, env);
       case "resolve":
-        return handleResolve(payload, arg, env, ctx);
+        return handleResolve(payload, typedText, env, ctx);
       case "escalate":
         return handleEscalate(payload, arg, env, ctx);
       case "force-close":
