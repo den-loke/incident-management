@@ -1,7 +1,8 @@
 import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { declareIncident, postIncidentUpdate, __setDeclareSlackClient } from "../src/incidents/commands";
+import { postIncidentUpdate, __setDeclareSlackClient } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { handleSlackCommand, __setCommandsSlackClient } from "../src/slack/commands";
 import { FakeSlackClient } from "../src/clients/fakeSlack";

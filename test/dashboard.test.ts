@@ -1,13 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
-import {
-  declareIncident,
-  postIncidentUpdate,
-  resolveIncident,
-  latestUpdateParts,
-  statusChangeNotice,
-} from "../src/incidents/commands";
+import { postIncidentUpdate, resolveIncident, latestUpdateParts, statusChangeNotice } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { setSeverity } from "../src/incidents/severity";
 import { claimRole } from "../src/roles/service";
 import {

@@ -353,7 +353,8 @@ async function routeEvent(
       ).catch(() => {});
       return { action: "ignored" };
     }
-    const { incidentId, channelId, duplicate } = declared;
+    const { incidentId, duplicate } = declared;
+    const channelId = declared.channelId ?? undefined;
     // A repeat of a just-declared title opened nothing (#147); the pointer it
     // posted names the existing incident.
     if (duplicate) return { action: "declared", incidentId, channelId, duplicate: true };

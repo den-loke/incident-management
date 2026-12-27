@@ -33,7 +33,7 @@ import {
   type IncidentStatus,
   type RoutingPath,
 } from "../status/types";
-import { declareIncident } from "../incidents/commands";
+import { buildDeclareSlack, declareIncident, incidentPageLink, noChannelWarning } from "../incidents/commands";
 import { INCIDENT_NAME_MAX, isBareDrillTag } from "../incidents/drills";
 import { visibleText } from "../incidents/visibleText";
 import { escapeMrkdwn } from "../slack/escape";
@@ -530,13 +530,22 @@ export async function submitDeclareModal(
 
   // Already refused in the ack (declareModalErrors); never declare one anyway.
   if (!declareModalErrors(payload)) {
-    const { incidentId, duplicate } = await declareIncident(env, name, undefined, severity, routingPath, {
+    const declared = await declareIncident(env, name, undefined, severity, routingPath, {
       declaredBy: payload.user?.id,
       regions,
       dedupe: true,
       // Drills-only mode (#547): the modal starts a drill.
       ...(isDrillsOnly(env) ? { drill: true } : {}),
     });
+    const { incidentId, duplicate } = declared;
+    // The modal has closed, so a missing channel is said in a DM (#685).
+    const noChannel = noChannelWarning(declared);
+    const noChannelFor = payload.user?.id;
+    if (noChannel && noChannelFor) {
+      await buildDeclareSlack(env)
+        .then((slack) => slack.postMessage(noChannelFor, `:warning: ${noChannel.message}${incidentPageLink(env, incidentId)}`))
+        .catch(() => {});
+    }
     // A repeat of a just-declared title joins the declarer to that incident
     // instead of opening a second one (#147); nothing new to audit.
     if (!duplicate) await auditSlack(env, payload.user?.id, "incident.declare", { type: "incident", id: incidentId }, {

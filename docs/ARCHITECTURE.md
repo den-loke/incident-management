@@ -63,6 +63,14 @@ is still open, the counter hands back its number under the same lock, and the
 second declarer is pointed at (and invited to) the existing channel instead of
 getting a second incident (#147). Alerts and the practice API always mint.
 
+**A declare stands without its Slack channel (#685).** The DO stores the incident
+id before it calls `conversations.create`, so if Slack refuses, the incident is
+open and can be updated, resolved and force closed from the web; the declarer is
+told it has no channel. Declaring the same title again within the 10 minutes
+creates the channel for that incident (`ensureChannel`, exclusive with `declare`)
+instead of opening another. The drill flag is written in the lifecycle insert, so
+a drill never counts as real, even briefly.
+
 **Who writes the `incidents` row, and how writes are serialized (#416, #417).**
 Every write to `incidents` is a named function in `src/incidents/store.ts`
 (severity, route, regions and components, soak and reminder bookkeeping, drill

@@ -21,7 +21,7 @@ import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidents/incidentComponents";
-import { agoText, declareIncident, postIncidentUpdateWithResult, slackPostWarning } from "../incidents/commands";
+import { agoText, declareIncident, noChannelWarning, postIncidentUpdateWithResult, slackPostWarning } from "../incidents/commands";
 import { visibleText } from "../incidents/visibleText";
 import { setSeverity } from "../incidents/severity";
 import { isBareDrillTag } from "../incidents/drills";
@@ -303,6 +303,8 @@ export const MCP_TOOLS: ToolDef[] = [
         // The response in force, as the channel shows it (#376).
         ...responseFields(openedPath, openedSeverity),
         regions: regionsLabel(regions),
+        // Open, but with no Slack channel (#685).
+        ...noChannelWarning(result),
       };
     },
   },

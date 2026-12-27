@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
-import { declareIncident, postIncidentUpdate, __setDeclareSlackClient } from "../src/incidents/commands";
+import { postIncidentUpdate, __setDeclareSlackClient } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
 import { __setRolesSlackClient, claimRole } from "../src/roles/service";
 import { escalateToUser } from "../src/incidents/escalate";

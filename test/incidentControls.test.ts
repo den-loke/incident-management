@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { D1Db } from "../src/status/d1";
-import { declareIncident } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import {
   __setControlsSlackClient,
   handleControlAction,

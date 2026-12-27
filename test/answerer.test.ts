@@ -11,7 +11,8 @@ import {
   __setIncidentAnswerer,
   type IncidentContext,
 } from "../src/incidents/answerer";
-import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
+import { postIncidentUpdate } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { setSeverity } from "../src/incidents/severity";
 import { claimRole } from "../src/roles/service";
 import {

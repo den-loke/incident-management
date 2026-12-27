@@ -44,7 +44,7 @@ export class InternalStatusSink implements StatusSink {
       last_updated_at: now,
     };
     await this.db.run(
-      "INSERT INTO incidents (id, name, status, severity, routing_path, created_at, resolved_at, identified_at, closed_at, last_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO incidents (id, name, status, severity, routing_path, created_at, resolved_at, identified_at, closed_at, last_updated_at, is_drill) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         incident.id,
         incident.name,
@@ -56,6 +56,7 @@ export class InternalStatusSink implements StatusSink {
         incident.identified_at,
         incident.closed_at,
         incident.last_updated_at,
+        input.drill ? 1 : 0,
       ],
     );
     if (input.body) {

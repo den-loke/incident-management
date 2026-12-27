@@ -89,7 +89,14 @@ export function DeclareIncidentDialog({
     setBusy(true);
     setErr(null);
     try {
-      await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions, components, drill ? { page } : undefined);
+      const warning = await api.declareIncident(name.trim(), body.trim() || undefined, severity, routingPath, regions, components, drill ? { page } : undefined);
+      if (warning) {
+        // Open, but Slack couldn't create the channel (#685). Keep the title, so
+        // Declare again retries the channel.
+        setErr(warning);
+        onDone();
+        return;
+      }
       reset();
       onClose();
       onDone();

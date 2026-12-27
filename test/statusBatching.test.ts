@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadStatus } from "../src/ui/statusPage";
-import { declareIncident, postIncidentUpdate } from "../src/incidents/commands";
+import { postIncidentUpdate } from "../src/incidents/commands";
+import { declareIncident } from "./declareHelper";
 import { claimRole } from "../src/roles/service";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setRolesSlackClient } from "../src/roles/service";
