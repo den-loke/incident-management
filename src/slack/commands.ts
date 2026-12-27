@@ -246,22 +246,34 @@ async function withSlashText(env: Env, res: Response): Promise<Response> {
   return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
 }
 
+/**
+ * The first word is the subcommand; the rest is kept as typed, line breaks and
+ * runs of spaces included, so an update or note reads the way it was written
+ * (#698). Titles and ideas go through `oneLine`.
+ */
+function splitSubcommand(text: string): { sub: string; arg: string } {
+  const [, sub = "", arg = ""] = text.trim().match(/^(\S*)\s*([\s\S]*)$/) ?? [];
+  return { sub: sub.toLowerCase(), arg };
+}
+
+/** A title sits on one line whatever was typed. */
+function oneLine(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
 async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
   // `/drill` (#547): its own subcommands, in any install. In drills-only mode
   // it is the only command; `/incident` (an older manifest) is refused.
   if (payload.command === "/drill") return handleDrillCommand(payload, env, ctx);
   if (isDrillsOnly(env)) return ephemeral(DRILLS_ONLY_REFUSAL);
 
-  const trimmed = payload.text.trim();
-  const [subRaw, ...rest] = trimmed.split(/\s+/);
-  const sub = (subRaw ?? "").toLowerCase();
-  const arg = rest.join(" ").trim();
+  const { sub, arg } = splitSubcommand(payload.text);
 
   switch (sub) {
     case "":
     case "declare":
       // Slack escapes &, < and > in slash text; the title is stored as typed (#359).
-      return handleDeclare(payload, visibleText(unescapeSlackText(arg)), env, ctx);
+      return handleDeclare(payload, visibleText(unescapeSlackText(oneLine(arg))), env, ctx);
     case "update":
       // Zero-width characters alone are not an update (#483).
       return handleUpdate(payload, defuseUpdateMarkup(visibleText(arg)), env, ctx);
@@ -270,13 +282,13 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
     case "fact":
       return handleFact(payload, arg, env);
     case "started":
-      return handleStarted(payload, arg, env);
+      return handleStarted(payload, oneLine(arg), env);
     case "resolve":
       return handleResolve(payload, arg, env, ctx);
     case "escalate":
       return handleEscalate(payload, arg, env, ctx);
     case "drill":
-      return handleDrill(payload, visibleText(arg), env, ctx);
+      return handleDrill(payload, visibleText(oneLine(arg)), env, ctx);
     case "route":
       return handleRoute(payload, arg, env);
     case "force-close":
@@ -286,7 +298,7 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
     case "request":
     case "suggest":
       // Zero-width characters alone are not an idea (#537).
-      return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
+      return handleFeatureRequest(payload, visibleText(unescapeSlackText(oneLine(arg))), env);
     case "help":
       return ephemeral(schemeUsage(USAGE));
     default:
@@ -301,17 +313,16 @@ async function dispatchCommand(payload: SlashPayload, env: Env, ctx: ExecutionCo
  * names a subcommand is the subcommand; `start` lets a title begin with one.
  */
 async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const trimmed = payload.text.trim();
-  const [subRaw, ...rest] = trimmed.split(/\s+/);
-  let sub = (subRaw ?? "").toLowerCase();
-  const arg = rest.join(" ").trim();
+  const split = splitSubcommand(payload.text);
+  let sub = split.sub;
+  const arg = split.arg;
   if (sub === "" || sub === "help") {
     return ephemeral(isDrillsOnly(env) ? `${DRILLS_ONLY_NOTICE}\n\n${schemeUsage(DRILL_USAGE)}` : schemeUsage(DRILL_USAGE));
   }
-  if (sub === "start") return handleDrill(payload, visibleText(unescapeSlackText(arg)), env, ctx);
+  if (sub === "start") return handleDrill(payload, visibleText(unescapeSlackText(oneLine(arg))), env, ctx);
   if (sub === "page") return handleDrill(payload, "page", env, ctx);
   if (sub === "request" || sub === "suggest") {
-    return handleFeatureRequest(payload, visibleText(unescapeSlackText(arg)), env);
+    return handleFeatureRequest(payload, visibleText(unescapeSlackText(oneLine(arg))), env);
   }
   if (FORCE_CLOSE_SUBS.has(sub)) sub = "force-close";
   if (DRILL_CHANNEL_SUBS.has(sub)) {
@@ -332,7 +343,7 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
       case "fact":
         return handleFact(payload, arg, env);
       case "started":
-        return handleStarted(payload, arg, env);
+        return handleStarted(payload, oneLine(arg), env);
       case "resolve":
         return handleResolve(payload, arg, env, ctx);
       case "escalate":
@@ -344,7 +355,7 @@ async function handleDrillCommand(payload: SlashPayload, env: Env, ctx: Executio
     }
   }
   // Anything else is a drill title.
-  return handleDrill(payload, visibleText(unescapeSlackText(trimmed)), env, ctx);
+  return handleDrill(payload, visibleText(unescapeSlackText(oneLine(payload.text))), env, ctx);
 }
 
 /**
@@ -562,7 +573,8 @@ async function handleStatus(
   const statusRaw = arg.trim().split(/\s+/)[0] ?? "";
   // Punctuation after the status word is how people type it ("identified: bad
   // deploy", "identified, bad deploy"), so it separates the note like a space (#324).
-  const typed = arg.trim().match(/^([a-z]+)(?:[\s:,.;\-—–]+([\s\S]*))?$/i);
+  // A dash that starts a list on the next line belongs to the note (#698).
+  const typed = arg.trim().match(/^([a-z]+)(?:(?:[\s:,.;\-—–]*\n[^\S\n]*(?=[-—–]\s)|[\s:,.;\-—–]+)([\s\S]*))?$/i);
   const status = (typed?.[1] ?? "").toLowerCase();
   // A note of only zero-width characters is no note (#483).
   const note = defuseUpdateMarkup(visibleText(typed?.[2]));

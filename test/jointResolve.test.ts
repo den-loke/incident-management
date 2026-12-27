@@ -10,6 +10,7 @@ import {
   requestResolve,
   confirmResolve,
   getResolutionRequest,
+  cancelledResolveBlocks,
   confirmedResolveBlocks,
 } from "../src/incidents/jointResolve";
 import { applyReaction } from "../src/incidents/suggestions";
@@ -300,6 +301,13 @@ describe("joint sign-off resolve", () => {
     const card = JSON.stringify(confirmedResolveBlocks("U0ENGINEER", "U0SUPPORT", "<!channel> rolled back"));
     expect(card).not.toContain("<!channel>");
     expect(card).toContain("rolled back");
+  });
+
+  it("every line of a multi-line note is quoted, and struck through once cancelled (#698)", () => {
+    const note = "first\n\n- second";
+    expect(JSON.stringify(confirmedResolveBlocks("U0ENGINEER", "U0SUPPORT", note))).toContain("\\n> first\\n>\\n> - second");
+    const req = { incident_id: "INC-1", requested_by: "U0ENGINEER", requested_at: "", note, confirmed_by: null, confirmed_at: null };
+    expect(JSON.stringify(cancelledResolveBlocks(req, "why"))).toContain("\\n> ~first~\\n>\\n> ~- second~");
   });
 
   async function statusOf(id: string): Promise<string | undefined> {
