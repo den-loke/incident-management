@@ -180,7 +180,7 @@ export function renderCatchUpInput(input: CatchUpInput): string {
     `Current time: ${t(new Date(input.now).toISOString())}`,
     ``,
     `Incident record:`,
-    renderContext(input.ctx),
+    renderContext({ ...input.ctx, now: undefined }), // the time is already above
     ``,
     `Channel conversation (most recent ${input.messages.length} messages, oldest first):`,
     convo,
