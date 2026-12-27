@@ -61,7 +61,9 @@ export const incidentRoutes: Route[] = [
     const name = visibleText(b.string("name", "name_required", { trim: true, max: WEB_NAME_MAX }));
     // A name that is only a drill tag ("[E2E]") is no name at all (#347).
     if (!name || isBareDrillTag(name)) refuse("name_required");
-    const note = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    const rawNote = b.string("body", "invalid_body", { max: WEB_TEXT_MAX });
+    // Same as web updates: no live mentions or hidden link targets (#689).
+    const note = rawNote ? defuseUpdateMarkup(visibleText(rawNote)) : rawNote;
     const severity = b.oneOf("severity", isIncidentSeverity, "invalid_severity");
     const routingPath = b.oneOf("routing_path", isRoutingPath, "invalid_routing_path");
     const regions = parseRegions(b.list("regions", isRegionId, "invalid_regions"));

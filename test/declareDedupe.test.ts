@@ -186,3 +186,18 @@ describe("titleKey / agoText", () => {
     expect(same.duplicate?.severityNote).toBeUndefined();
   });
 });
+
+describe("declare descriptions from agents and the web (#689)", () => {
+  it("web declare shows a mention and a labelled link in the description as plain text", async () => {
+    const cookie = `${SESSION_COOKIE}=${await signSession(makeSession({ user_id: "U1", team_id: "T_E2E", name: "Den" }), "e2e-signing-secret")}`;
+    const res = await SELF.fetch("https://example.com/api/incidents", {
+      method: "POST",
+      headers: { "content-type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ name: title("Defuse web"), body: "ask <@U0ABC123> see <https://example.com/real|status page>" }),
+    });
+    expect(res.status).toBe(201);
+    const text = slack.posted.map((p) => p.text).join("\n");
+    expect(text).toContain("ask @U0ABC123 see status page (https://example.com/real)");
+    expect(text).not.toContain("<@U0ABC123>");
+  });
+});
