@@ -274,14 +274,22 @@ export const MCP_TOOLS: ToolDef[] = [
       const severity = severityArg(args.severity);
       const routingPath = routingPathArg(args.routing_path);
       const regions = regionsArg(args.regions);
-      const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions, dedupe: true });
+      const result = await declareIncident(env, name, body || undefined, severity, routingPath, { regions, dedupe: true, declarerLabel: callerLabel(caller) });
       // A retry or a second agent declaring the same title moments later gets
       // the incident that already exists (#147).
       if (result.duplicate) {
+        const dup = result.duplicate;
+        const currentSev = dup.currentSeverity;
+        const notApplied = Boolean(dup.severityNote) && currentSev !== undefined && severity !== undefined;
         return {
           incident_id: result.incidentId,
           already_declared: true,
-          note: `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}; no new incident was opened.`,
+          ...(currentSev ? { severity: currentSev } : {}),
+          ...(notApplied ? { severity_applied: false, requested_severity: severity } : {}),
+          note:
+            `${result.incidentId} with this title was declared ${agoText(dup.declaredAgoMs)}; no new incident was opened.` +
+            (notApplied ? ` You asked for ${severity}, but it is ${currentSev}; call set_severity if that is wrong.` : ""),
+          ...noChannelWarning(result),
         };
       }
       await recordMcpAudit(env, caller, {

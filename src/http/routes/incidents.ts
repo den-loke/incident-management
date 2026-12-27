@@ -86,7 +86,7 @@ export const incidentRoutes: Route[] = [
     if (result.duplicate) {
       // Slack still can't create the first one's channel (#685).
       const noChannel = noChannelWarning(result);
-      if (noChannel) return json({ error: "duplicate", message: noChannel.message, incidentId: result.incidentId }, 409);
+      if (noChannel) return json({ error: "duplicate", message: [noChannel.message, result.duplicate.severityNote].filter(Boolean).join(" "), incidentId: result.incidentId }, 409);
       const msg = `${result.incidentId} with this title was declared ${agoText(result.duplicate.declaredAgoMs)}, so no second incident was opened. Use a different title to declare a separate one.${result.duplicate.severityNote ? ` ${result.duplicate.severityNote}` : ""}${result.duplicate.channelCreated ? " Its Slack channel, missing until now, has been created." : ""}`;
       return json({ error: "duplicate", message: msg, incidentId: result.incidentId }, 409);
     }

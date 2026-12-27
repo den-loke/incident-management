@@ -47,6 +47,8 @@ export async function buildDeclareSlack(env: Env): Promise<SlackClient> {
 export interface DeclareOrigin {
   /** Slack user id of the declarer. Invited into the new channel. A `web:` prefix is stripped. */
   declaredBy?: string;
+  /** Ready-made label for a declarer with no Slack id (an MCP agent), used when a repeat declare is folded in (#686). */
+  declarerLabel?: string;
   /** Channel the declare was typed in. Gets a one-line pointer to the new incident channel. */
   sourceChannel?: string;
   /** Affected regions ([] or omitted = all regions). */
@@ -87,6 +89,7 @@ export interface DeclareResult {
     declaredAgoMs: number;
     notice: string;
     severityNote?: string;
+    currentSeverity?: IncidentSeverity;
     /** This repeat created the channel Slack couldn't create the first time (#685). */
     channelCreated?: true;
   };
@@ -251,13 +254,13 @@ export async function declareIncident(
 }
 
 /** Say in the channel an incident was declared from that it has no channel of its own (#685). Best-effort. */
-async function tellNoChannel(env: Env, result: DeclareResult, origin: DeclareOrigin): Promise<void> {
+async function tellNoChannel(env: Env, result: DeclareResult, origin: DeclareOrigin, extra = ""): Promise<void> {
   const note = noChannelWarning(result);
   if (!note || !origin.sourceChannel) return;
   try {
     const declarer = slackUserId(origin.declaredBy);
     const slack = await buildDeclareSlack(env);
-    await slack.postMessage(origin.sourceChannel, `:warning: ${declarer ? `<@${declarer}> ` : ""}${note.message}${incidentPageLink(env, result.incidentId)}`);
+    await slack.postMessage(origin.sourceChannel, `:warning: ${declarer ? `<@${declarer}> ` : ""}${note.message}${extra ? ` ${extra}` : ""}${incidentPageLink(env, result.incidentId)}`);
   } catch {
     /* non-fatal: Slack is what failed in the first place */
   }
@@ -341,23 +344,32 @@ async function foldIntoExisting(
     await new Promise((r) => setTimeout(r, 250));
   }
   const ago = agoText(Date.now() - declaredAt);
-  if (channelMissing) {
-    const folded: DeclareResult = { incidentId, channelId: null };
-    await tellNoChannel(env, folded, origin);
-    return { ...folded, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice: noChannelWarning(folded)!.message } };
-  }
-  if (!channelId) return undefined;
+  if (!channelId && !channelMissing) return undefined;
 
-  const where = `<#${channelId}>`;
   // A different severity chosen on the repeat declare is not applied, but say so (#680).
   const differs =
     chosenSeverity !== undefined && currentSeverity !== null && sevCode(chosenSeverity) !== sevCode(currentSeverity);
   const severityNote = differs
-    ? `You chose ${sevCode(chosenSeverity)}, but it is ${sevCode(currentSeverity)}; change the severity in the channel if that's right.`
+    ? `You chose ${sevCode(chosenSeverity)}, but it is ${sevCode(currentSeverity)}; change the severity ${channelMissing ? "on the incident page" : "in the channel"} if that's right.`
     : "";
   const sevNote = differs
     ? `They chose ${sevCode(chosenSeverity)}; this incident is ${sevCode(currentSeverity)}. Change the severity if that's right.`
     : "";
+  if (!channelId) {
+    // Still no channel (#685): same incident, said where it was declared.
+    const folded: DeclareResult = { incidentId, channelId: null };
+    await tellNoChannel(env, folded, origin, severityNote);
+    return {
+      ...folded,
+      duplicate: {
+        declaredAgoMs: Date.now() - declaredAt,
+        notice: noChannelWarning(folded)!.message,
+        severityNote: severityNote || undefined,
+        currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined,
+      },
+    };
+  }
+  const where = `<#${channelId}>`;
   const notice =
     `*${incidentId}* with this title was declared ${ago}, so I didn't open a second incident. ` +
     `Follow along in ${where}. To declare a separate incident, use a different title.` +
@@ -381,12 +393,22 @@ async function foldIntoExisting(
         .catch(() => {});
     }
     // Tell the people already in the incident that someone else saw it too.
-    const who = declarer ? `<@${declarer}>` : "Someone";
+    const who = declarer ? `<@${declarer}>` : origin.declarerLabel ?? "Someone";
     await slack
       .postMessage(channelId, `${who} also declared "${escapeMrkdwn(name)}", so it was folded into this incident.${sevNote ? ` ${sevNote}` : ""}`)
       .catch(() => {});
   }
-  return { incidentId, channelId, duplicate: { declaredAgoMs: Date.now() - declaredAt, notice, severityNote: severityNote || undefined, ...(channelCreated ? { channelCreated } : {}) } };
+  return {
+    incidentId,
+    channelId,
+    duplicate: {
+      declaredAgoMs: Date.now() - declaredAt,
+      notice,
+      severityNote: severityNote || undefined,
+      currentSeverity: (currentSeverity ?? undefined) as IncidentSeverity | undefined,
+      ...(channelCreated ? { channelCreated } : {}),
+    },
+  };
 }
 
 /**

@@ -98,11 +98,13 @@ describe("declare when Slack can't create the channel (#685)", () => {
   it("while Slack stays down, repeats keep pointing at the one open incident", async () => {
     const name = title("Slack down");
     slack.failCreates = 2;
-    const first = await declareIncident(E, name, undefined, undefined, undefined, { dedupe: true });
-    const second = await declareIncident(E, name, undefined, undefined, undefined, { dedupe: true });
+    const first = await declareIncident(E, name, undefined, "sev3", undefined, { dedupe: true });
+    const second = await declareIncident(E, name, undefined, "sev1", undefined, { dedupe: true, sourceChannel: "C_SOURCE" });
     expect(second.incidentId).toBe(first.incidentId);
     expect(second.channelId).toBeNull();
-    expect(second.duplicate).toBeTruthy();
+    // The severity that wasn't applied is still said (#680, #686).
+    expect(second.duplicate?.currentSeverity).toBe("sev3");
+    expect(slack.posted.at(-1)?.text).toContain("You chose SEV1, but it is SEV3; change the severity on the incident page");
     expect(await count(name)).toBe(1);
   });
 
