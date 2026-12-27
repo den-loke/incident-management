@@ -65,6 +65,22 @@ describe("declare when Slack can't create the channel (#685)", () => {
     expect((await row(res.incidentId))?.status).toBe("resolved");
   });
 
+  it("the two-person resolve works from the web", async () => {
+    slack.failCreates = 1;
+    const { incidentId } = await declareIncident(E, title("Two people"));
+    const as = async (user: string, path: string) => {
+      const cookie = `${SESSION_COOKIE}=${await signSession(makeSession({ user_id: user, team_id: "T_E2E", name: user }), "e2e-signing-secret")}`;
+      return SELF.fetch(`https://example.com/api/incidents/${incidentId}/${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", Cookie: cookie },
+        body: "{}",
+      });
+    };
+    expect((await as("U0REQUESTER", "resolve")).status).toBe(200);
+    expect((await as("U0CONFIRMER", "resolve/confirm")).status).toBe(200);
+    expect((await row(incidentId))?.status).toBe("resolved");
+  });
+
   it("force close really closes it", async () => {
     slack.failCreates = 1;
     const res = await declareIncident(E, title("Accident"), undefined, "sev3");
