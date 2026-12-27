@@ -7,6 +7,7 @@ import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { titleKey } from "../src/counter";
+import { activeRegions } from "../src/incidents/regions";
 import { SESSION_COOKIE, makeSession, signSession } from "../src/auth/session";
 
 // #147: the same title declared twice in quick succession (a double send, or
@@ -131,6 +132,56 @@ describe("duplicate declares (#147)", () => {
     expect(body.error).toBe("duplicate");
     expect(body.incidentId).toBe(incidentId);
     expect(body.message).toContain(`${incidentId} with this title was declared`);
+  });
+});
+
+describe("details of a repeat declare that aren't applied (#690)", () => {
+  const again = (name: string, body?: string, routingPath?: any, regions?: any) =>
+    declareIncident(env as any, name, body, undefined, routingPath, { dedupe: true, regions });
+
+  it("reports a different description, and not a retry with the same one", async () => {
+    const name = title("Exports down");
+    const first = await again(name, "Exports time out");
+    const second = await again(name, "Imports are failing too");
+    expect(second.incidentId).toBe(first.incidentId);
+    expect(second.duplicate?.notSaved).toEqual({ description: true });
+    expect(second.duplicate?.notSavedNote).toContain("Your description wasn't saved");
+    expect(slack.posted.some((p) => p.channel === first.channelId && p.text.includes("Their description wasn't saved"))).toBe(true);
+
+    expect((await again(name, "Exports time out")).duplicate?.notSaved).toBeUndefined();
+    const plain = await again(name);
+    expect(plain.duplicate).toBeDefined();
+    expect(plain.duplicate?.notSavedNote).toBeUndefined();
+  });
+
+  it("reports regions and a response choice only when they differ", async () => {
+    const [r1, r2] = activeRegions().map((r) => r.id);
+    const name = title("Region down");
+    await again(name, undefined, "internal", [r1]);
+    expect((await again(name, undefined, "internal", [r1])).duplicate?.notSaved).toBeUndefined();
+    const other = await again(name, undefined, "support", [r2]);
+    expect(other.duplicate?.notSaved).toEqual({
+      regions: { asked: [r2], current: [r1] },
+      routingPath: { asked: "support", current: "internal" },
+    });
+    expect(other.duplicate?.notSavedNote).toContain("weren't applied");
+  });
+
+  it("the web 409 says the description wasn't saved", async () => {
+    const cookie = `${SESSION_COOKIE}=${await signSession(makeSession({ user_id: "U1", team_id: "T_E2E", name: "Den" }), "e2e-signing-secret")}`;
+    const name = title("Web repeat");
+    const post = (body: string) =>
+      SELF.fetch("https://example.com/api/incidents", {
+        method: "POST",
+        headers: { "content-type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ name, body }),
+      });
+    expect((await post("First report")).status).toBe(201);
+    const second = await post("Second report");
+    expect(second.status).toBe(409);
+    expect(((await second.json()) as { message: string }).message).toContain("Your description wasn't saved");
+    const retry = await post("First report");
+    expect(((await retry.json()) as { message: string }).message).not.toContain("description");
   });
 });
 

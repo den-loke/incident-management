@@ -61,7 +61,9 @@ DO cancels its alarm and goes idle.
 title: if the same title was declared in the last 10 minutes and that incident
 is still open, the counter hands back its number under the same lock, and the
 second declarer is pointed at (and invited to) the existing channel instead of
-getting a second incident (#147). Alerts and the practice API always mint.
+getting a second incident (#147). What the repeat gave that the open incident
+doesn't have (severity, description, regions, response) is not applied, and the
+reply says so (#680, #690). Alerts and the practice API always mint.
 
 **A declare stands without its Slack channel (#685).** The DO stores the incident
 id before it calls `conversations.create`, so if Slack refuses, the incident is

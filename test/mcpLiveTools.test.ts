@@ -328,6 +328,26 @@ describe("MCP live-response tools", () => {
     expect(slack.posted.length).toBe(posted);
   });
 
+  it("a repeat raise_incident says what wasn't saved and which tool adds it (#690)", async () => {
+    const name = `mcplive repeat ${Date.now()}`;
+    const send = async (args: Record<string, unknown>) => JSON.parse((await call("raise_incident", { name, ...args })).content[0].text);
+    const first = await send({ body: "Exports time out", regions: ["au"] });
+    raised.push(first.incident_id);
+
+    const retry = await send({ body: "Exports time out", regions: ["au"] });
+    expect(retry.already_declared).toBe(true);
+    expect(retry).not.toHaveProperty("description_saved");
+    expect(retry).not.toHaveProperty("regions_applied");
+
+    const second = await send({ body: "Imports fail too", regions: ["us"], routing_path: "support" });
+    expect(second).toMatchObject({
+      incident_id: first.incident_id, already_declared: true,
+      description_saved: false, regions_applied: false, routing_path_applied: false, routing_path: "internal",
+    });
+    expect(second.note).toContain("call post_update");
+    expect(second.note).toContain("set_regions");
+  });
+
   it.each(["sev1", "sev2", "sev3"])("set_severity accepts %s and audits the token identity", async (severity) => {
     const id = await raise();
     const before = await env.DB.prepare("SELECT severity FROM incidents WHERE id = ?").bind(id).first<{ severity: string }>();
