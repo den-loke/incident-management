@@ -3,6 +3,7 @@
 // past its due date. Backs off (every 3 days, at most 3 nudges); changing the
 // due date or owner re-arms it. Piggybacks the 1-minute sweep.
 
+import { daysOverdue } from "./due";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { auditSystem } from "../audit/log";
@@ -39,14 +40,14 @@ export async function sweepActionItemNudges(env: Env, now: Date = new Date()): P
        JOIN postmortems pm ON pm.id = ai.postmortem_id
        JOIN incidents i ON i.id = pm.incident_id
       WHERE ai.done = 0 AND ai.owner_slack_id IS NOT NULL AND ai.due_at IS NOT NULL
-        AND ai.due_at < ? AND ai.nudge_count < ? AND i.is_drill = 0
+        AND substr(ai.due_at, 1, 10) < ? AND ai.nudge_count < ? AND i.is_drill = 0
         AND (ai.last_nudged_at IS NULL OR ai.last_nudged_at < ?)
       LIMIT 25`,
-    [nowIso, MAX_NUDGES, new Date(now.getTime() - NUDGE_GAP_MS).toISOString()],
+    [nowIso.slice(0, 10), MAX_NUDGES, new Date(now.getTime() - NUDGE_GAP_MS).toISOString()],
   );
   let nudged = 0;
   for (const r of rows) {
-    const days = Math.max(1, Math.floor((now.getTime() - Date.parse(r.due_at)) / 86_400_000));
+    const days = Math.max(1, daysOverdue(r.due_at, now));
     const text =
       `:alarm_clock: <@${r.owner_slack_id}> your follow-up from ${r.incident_id} (${r.incident_name}) ` +
       `is overdue by ${days} day${days === 1 ? "" : "s"}: _${r.description}_. ` +
