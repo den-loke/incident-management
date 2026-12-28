@@ -89,7 +89,9 @@ export interface IncidentContext {
     updatedAt: string;
     publishedAt: string | null;
     summary: string;
+    impact: string;
     rootCause: string;
+    contributingFactors: string;
     actionItems: {
       description: string;
       owner: string | null;
@@ -196,7 +198,9 @@ function renderPostmortem(pm: IncidentContext["postmortem"], t: (iso: string) =>
   return [
     `  State: ${state}`,
     `  Summary: ${pm.summary || "(empty)"}`,
+    `  Impact: ${pm.impact || "(empty)"}`,
     `  Root cause: ${pm.rootCause || "(empty)"}`,
+    `  Contributing factors & learnings: ${pm.contributingFactors || "(empty)"}`,
     `  Action items (${pm.actionItems.length}):\n${items}`,
   ].join("\n");
 }
@@ -253,7 +257,9 @@ export async function buildIncidentContext(
           updatedAt: pm.updated_at,
           publishedAt: pm.published_at ?? null,
           summary: clip(pm.summary),
+          impact: clip(pm.impact),
           rootCause: clip(pm.root_cause),
+          contributingFactors: clip(pm.contributing_factors),
           actionItems: pm.action_items.map((a) => ({
             description: clip(a.description, 300),
             // A linked Slack user becomes a working mention; a typed name
