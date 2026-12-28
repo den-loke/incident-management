@@ -228,4 +228,47 @@ describe("PostmortemStore", () => {
     expect(r.saved).toBe(true);
     expect(r.pm).toMatchObject({ status: "published", summary: "Made it" });
   });
+  describe("saves based on an old copy (#711)", () => {
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+
+    it("refuses a save whose base is older than the stored draft and changes nothing", async () => {
+      const first = await store.saveDraft("inc_pm", draft());
+      await tick();
+      await store.saveDraft("inc_pm", draft({ impact: "Newer impact", action_items: ["Add canary deploys", "Tighten checkout alarm", "Third"] }));
+      const r = await store.trySaveDraft("inc_pm", draft({ summary: "Reworded" }), first.updated_at);
+      expect(r).toMatchObject({ saved: false, stale: true });
+      const now = await store.get("inc_pm");
+      expect(now?.summary).toContain("Checkout was down");
+      expect(now?.impact).toBe("Newer impact");
+      expect(now?.action_items).toHaveLength(3);
+    });
+
+    it("saves when the base is the stored time, and without a base as before", async () => {
+      const first = await store.saveDraft("inc_pm", draft());
+      await tick();
+      const ok = await store.trySaveDraft("inc_pm", draft({ summary: "A" }), first.updated_at);
+      expect(ok.saved).toBe(true);
+      expect(ok.stale).toBeUndefined();
+      await tick();
+      const noBase = await store.trySaveDraft("inc_pm", draft({ summary: "B" }));
+      expect(noBase.saved).toBe(true);
+      expect((await store.get("inc_pm"))?.summary).toBe("B");
+    });
+
+    it("a save landing between the check and the write is caught and writes nothing", async () => {
+      const first = await store.saveDraft("inc_pm", draft());
+      await tick();
+      class SaveBeforeWrite extends D1Db {
+        async batch(stmts: { sql: string; params?: unknown[] }[]) {
+          await store.saveDraft("inc_pm", draft({ impact: "Someone else", action_items: ["Only theirs"] }));
+          return super.batch(stmts);
+        }
+      }
+      const r = await new PostmortemStore(new SaveBeforeWrite(env.DB)).trySaveDraft("inc_pm", draft({ summary: "Mine" }), first.updated_at);
+      expect(r).toMatchObject({ saved: false, stale: true });
+      const now = await store.get("inc_pm");
+      expect(now?.impact).toBe("Someone else");
+      expect(now?.action_items.map((a) => a.description)).toEqual(["Only theirs"]);
+    });
+  });
 });

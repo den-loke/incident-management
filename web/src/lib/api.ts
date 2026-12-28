@@ -206,6 +206,7 @@ export interface Postmortem {
   root_cause: string;
   contributing_factors: string;
   published_at: string | null;
+  updated_at?: string;
   action_items: ActionItem[];
 }
 export interface PostmortemEdit {
@@ -221,17 +222,6 @@ async function getJson<T>(path: string): Promise<T | null> {
   const res = await fetch(path, { credentials: "same-origin", headers: { accept: "application/json" } });
   if (res.status === 404) return null;
   if (res.status === 401) throw new UnauthorizedError("not signed in");
-  if (!res.ok) throw new Error(`request failed (${res.status})`);
-  return (await res.json()) as T;
-}
-
-async function putJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method: "PUT",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
   if (!res.ok) throw new Error(`request failed (${res.status})`);
   return (await res.json()) as T;
 }
@@ -264,8 +254,30 @@ export function generatePostmortem(incidentId: string): Promise<Postmortem> {
     return r.json() as Promise<Postmortem>;
   });
 }
-export function savePostmortem(incidentId: string, edit: PostmortemEdit): Promise<Postmortem> {
-  return putJson(`/api/incidents/${encodeURIComponent(incidentId)}/postmortem`, edit);
+/** Thrown by savePostmortem when someone else saved since the edit began (#711). */
+export class PostmortemChangedError extends Error {
+  constructor() {
+    super("Someone else saved this post-mortem since you started editing.");
+  }
+}
+export async function savePostmortem(
+  incidentId: string,
+  edit: PostmortemEdit,
+  /** The `updated_at` the edit started from; the server refuses the save if the draft has moved on. */
+  baseUpdatedAt?: string,
+): Promise<Postmortem> {
+  const res = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/postmortem`, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(baseUpdatedAt ? { ...edit, updated_at: baseUpdatedAt } : edit),
+  });
+  if (res.status === 409) {
+    const j = (await res.json().catch(() => ({}))) as { error?: string };
+    if (j.error === "changed_since") throw new PostmortemChangedError();
+  }
+  if (!res.ok) throw new Error(`request failed (${res.status})`);
+  return (await res.json()) as Postmortem;
 }
 export function publishPostmortem(incidentId: string): Promise<void> {
   return postJson(`/api/incidents/${encodeURIComponent(incidentId)}/postmortem/publish`, {});

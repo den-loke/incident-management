@@ -33,6 +33,9 @@ export function PostmortemSection({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<api.PostmortemEdit | null>(null);
+  // The updated_at the open edit started from; the save is refused if the draft has since moved on (#711).
+  const [editBase, setEditBase] = useState<string | undefined>(undefined);
+  const [changed, setChanged] = useState(false);
 
   useEffect(() => {
     api
@@ -43,6 +46,8 @@ export function PostmortemSection({
   }, [incidentId]);
 
   function beginEdit(from: Postmortem) {
+    setChanged(false);
+    setEditBase(from.updated_at);
     setEdit({
       summary: from.summary,
       impact: from.impact,
@@ -178,6 +183,12 @@ export function PostmortemSection({
 
       {err && <p className="text-sm text-muted-foreground">Error: {err}</p>}
 
+      {!published && changed && editing && (
+        <p role="alert" className="text-sm text-destructive">
+          Someone else saved this post-mortem while you were editing. Your text is kept below and nothing was
+          saved. Their version is shown above; saving again replaces it with yours.
+        </p>
+      )}
       {!published && (
         <div className="flex flex-wrap gap-2">
           {editing ? (
@@ -187,9 +198,21 @@ export function PostmortemSection({
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
-                    const saved = await api.savePostmortem(incidentId, edit!);
-                    setPm(saved);
-                    setEdit(null);
+                    try {
+                      const saved = await api.savePostmortem(incidentId, edit!, editBase);
+                      setPm(saved);
+                      setEdit(null);
+                      setChanged(false);
+                    } catch (e) {
+                      if (!(e instanceof api.PostmortemChangedError)) throw e;
+                      // Keep what was typed; show the newer copy underneath and say so.
+                      setChanged(true);
+                      const latest = await api.getPostmortem(incidentId);
+                      if (latest) {
+                        setPm(latest);
+                        setEditBase(latest.updated_at);
+                      }
+                    }
                   })
                 }
               >
@@ -201,7 +224,19 @@ export function PostmortemSection({
             </>
           ) : (
             <>
-              <Button variant="outline" size="sm" onClick={() => beginEdit(pm)}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    // Start from what is stored now, not from the copy loaded when the tab opened (#711).
+                    const latest = (await api.getPostmortem(incidentId)) ?? pm;
+                    setPm(latest);
+                    beginEdit(latest);
+                  })
+                }
+              >
                 Edit
               </Button>
               <Button

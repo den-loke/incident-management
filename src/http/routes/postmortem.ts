@@ -106,6 +106,9 @@ export const postmortemRoutes: Route[] = [
       // A published post-mortem is final; saving silently did nothing before.
       const existing = await store.get(incidentId);
       if (existing?.status === "published") return json({ error: "already_published" }, 409);
+      // Optional: the `updated_at` the editor started from (#711). Callers that
+      // omit it save as before.
+      const baseUpdatedAt = b.string("updated_at", "invalid_updated_at", { max: 64 });
       const draft = {
         summary: sent.summary ?? existing?.summary ?? "",
         impact: sent.impact ?? existing?.impact ?? "",
@@ -116,7 +119,8 @@ export const postmortemRoutes: Route[] = [
       };
       // The publish can also land after the check above (#569): then nothing
       // was written, so say so rather than return the published text as saved.
-      const { saved, pm } = await store.trySaveDraft(incidentId, draft);
+      const { saved, stale, pm } = await store.trySaveDraft(incidentId, draft, baseUpdatedAt);
+      if (stale) return json({ error: "changed_since", updated_at: pm.updated_at }, 409);
       if (!saved) return json({ error: "already_published" }, 409);
       await recordAudit(env, { actor: `web:${session.user_id}`, action: "postmortem.save", target_type: "incident", target_id: incidentId });
       return json(pm);
