@@ -656,7 +656,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "get_incident_timeline",
     description:
-      "Just the chronological update timeline for one incident by id — each entry's body, status, and timestamp. Use when you only need the narrative, not the full record.",
+      "Just the chronological update timeline for one incident by id — each entry's body, status (the incident's status at that time), and timestamp. Use when you only need the narrative, not the full record.",
     inputSchema: {
       type: "object",
       properties: { incident_id: { type: "string", description: "Incident id, e.g. 'INC-42'." } },
