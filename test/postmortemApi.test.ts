@@ -401,6 +401,23 @@ describe("post-mortem API", () => {
     expect(await res.json()).toEqual({ error: "not_found" });
   });
 
+  it("PUT with an old updated_at is refused with changed_since and writes nothing (#711)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    const first = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, { impact: "Newer impact" })).status).toBe(200);
+    const stale = await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "Old copy", updated_at: first.updated_at });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: "changed_since" });
+    const now = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(now.impact).toBe("Newer impact");
+    expect(now.summary).not.toBe("Old copy");
+    // With the current time it saves; without one it behaves as before.
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "Fresh", updated_at: now.updated_at })).status).toBe(200);
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, { summary: "No base" })).status).toBe(200);
+  });
+
   it("PUT on a published post-mortem says so, and oversized edits are refused", async () => {
     const c = await cookie();
     const id = await declareAndResolve(c);

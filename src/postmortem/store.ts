@@ -80,9 +80,18 @@ export class PostmortemStore {
   async trySaveDraft(
     incidentId: string,
     draft: PostmortemDraft,
-  ): Promise<{ saved: boolean; pm: PostmortemWithItems }> {
+    /**
+     * The `updated_at` the edit started from (#711). When given and the stored
+     * draft has changed since, nothing is written and `stale` is true. The
+     * check is part of the write, so a save landing in between is caught too.
+     */
+    baseUpdatedAt?: string,
+  ): Promise<{ saved: boolean; stale?: boolean; pm: PostmortemWithItems }> {
     const existing = await this.get(incidentId);
     if (existing?.status === "published") return { saved: false, pm: existing };
+    if (existing && baseUpdatedAt !== undefined && existing.updated_at !== baseUpdatedAt) {
+      return { saved: false, stale: true, pm: existing };
+    }
 
     const now = nowIso();
     // Remember each existing item's state so an edit doesn't wipe it. Read
@@ -121,6 +130,12 @@ export class PostmortemStore {
     // wins whole and the list is never a mix of both. Statements resolve the
     // post-mortem by incident id and skip a published one, so a concurrent
     // create or publish can't fail or reopen it.
+    // With a base time, the upsert only writes if the stored draft still has it
+    // (#711); the item statements then follow only if it did write (its
+    // updated_at is now this save's `now`).
+    const guard = !!existing && baseUpdatedAt !== undefined;
+    const wrote = guard ? " AND p.updated_at = ?" : "";
+    const wroteArg = guard ? [now] : [];
     const stmts: { sql: string; params: unknown[] }[] = [
       {
         sql: `INSERT INTO postmortems
@@ -129,13 +144,16 @@ export class PostmortemStore {
               ON CONFLICT(incident_id) DO UPDATE SET summary = excluded.summary,
                 impact = excluded.impact, root_cause = excluded.root_cause,
                 contributing_factors = excluded.contributing_factors, updated_at = excluded.updated_at
-              WHERE postmortems.status <> 'published'`,
-        params: [uid("pm"), incidentId, draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, now],
+              WHERE postmortems.status <> 'published'${guard ? " AND postmortems.updated_at = ?" : ""}`,
+        params: [
+          uid("pm"), incidentId, draft.summary, draft.impact, draft.root_cause, draft.contributing_factors, now, now,
+          ...(guard ? [baseUpdatedAt] : []),
+        ],
       },
       {
         sql: `DELETE FROM postmortem_action_items WHERE postmortem_id =
-                (SELECT id FROM postmortems WHERE incident_id = ? AND status <> 'published')`,
-        params: [incidentId],
+                (SELECT p.id FROM postmortems p WHERE p.incident_id = ? AND p.status <> 'published'${wrote})`,
+        params: [incidentId, ...wroteArg],
       },
     ];
     for (const [i, a] of wanted.entries()) {
@@ -147,11 +165,11 @@ export class PostmortemStore {
         sql: `INSERT INTO postmortem_action_items
                 (id, postmortem_id, description, owner, done, created_at, owner_slack_id, due_at, jira_key, nudge_count, last_nudged_at, source)
               SELECT ?, p.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-                FROM postmortems p WHERE p.incident_id = ? AND p.status <> 'published'`,
+                FROM postmortems p WHERE p.incident_id = ? AND p.status <> 'published'${wrote}`,
         params: [
           k?.id ?? uid("ai"), a.description, k?.owner ?? null, k?.done ?? 0, now,
           k?.owner_slack_id ?? null, k?.due_at ?? null, k?.jira_key ?? null,
-          k?.nudge_count ?? 0, k?.last_nudged_at ?? null, source, incidentId,
+          k?.nudge_count ?? 0, k?.last_nudged_at ?? null, source, incidentId, ...wroteArg,
         ],
       });
     }
@@ -160,7 +178,9 @@ export class PostmortemStore {
     // fine, the edit is in it.
     const [upserted] = await this.db.batch(stmts);
 
-    return { saved: upserted > 0, pm: (await this.get(incidentId))! };
+    const pm = (await this.get(incidentId))!;
+    if (guard && upserted === 0 && pm.status !== "published") return { saved: false, stale: true, pm };
+    return { saved: upserted > 0, pm };
   }
 
   /** Whether an action item with this id exists (#391). */
