@@ -9,7 +9,7 @@ import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { createAgentToken } from "../src/mcp/agentTokens";
 import { __setUsergroupClient } from "../src/teams/service";
-import { getIncidentTimeline } from "../src/incidents/read";
+import { getIncidentDetail, getIncidentTimeline } from "../src/incidents/read";
 import { addIncidentFact, parseFactTime, parseTimeStrict, splitWhenAndFact } from "../src/incidents/facts";
 import { buildIncidentContext, renderContext } from "../src/incidents/answerer";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
@@ -143,6 +143,34 @@ describe("timeline facts (#600)", () => {
     expect(await counts(incidentId)).toEqual(before);
     expect(slack.posted.length).toBe(posted);
     expect(slack.posted.some((m) => m.channel === channelId && m.text.includes("error rate"))).toBe(false);
+  });
+
+  it("a fact carries the status in force when it happened, not the current one (#702)", async () => {
+    const { incidentId } = await declare("Fact: status at the time");
+    const base = Date.parse("2026-12-20T10:00:00.000Z");
+    const at = (min: number) => new Date(base + min * 60_000).toISOString();
+    await env.DB.prepare("DELETE FROM incident_updates WHERE incident_id = ?").bind(incidentId).run();
+    await env.DB.prepare("UPDATE incidents SET created_at = ?, status = 'resolved', resolved_at = ? WHERE id = ?")
+      .bind(at(0), at(30), incidentId).run();
+    for (const [min, status] of [[10, "identified"], [20, "monitoring"], [30, "resolved"]] as const) {
+      await env.DB.prepare("INSERT INTO incident_updates (id, incident_id, body, status, created_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(`iu_702_${min}`, incidentId, `now ${status}`, status, at(min)).run();
+    }
+    for (const [min, body] of [[-60, "before the declare"], [5, "before any change"], [15, "between changes"], [20, "at a change"], [40, "after the resolve"]] as const) {
+      expect((await addIncidentFact(E, incidentId, { occurredAt: at(min), body, actor: "web:U1" })).ok).toBe(true);
+    }
+
+    const facts = (t: { event?: string; body: string; status: string }[]) =>
+      t.filter((u) => u.event === "fact").map((u) => [u.body, u.status]);
+    const expected = [
+      ["before the declare", "investigating"],
+      ["before any change", "investigating"],
+      ["between changes", "identified"],
+      ["at a change", "monitoring"],
+      ["after the resolve", "resolved"],
+    ];
+    expect(facts((await getIncidentTimeline(E, incidentId))!)).toEqual(expected);
+    expect(facts((await getIncidentDetail(E, incidentId))!.updates)).toEqual(expected);
   });
 
   it("MCP refuses a time without a zone, a future time and an empty fact", async () => {

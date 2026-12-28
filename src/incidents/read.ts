@@ -31,6 +31,21 @@ export type TimelineUpdate = IncidentUpdate & {
 };
 
 /**
+ * The incident's status at a moment (#702): that of the latest update at or
+ * before it, else investigating, which every incident opens as. Every status
+ * change writes an update, so a fact's status never moves afterwards.
+ * `updates` must be in time order.
+ */
+function statusAt(updates: IncidentUpdate[], at: string): IncidentUpdate["status"] {
+  let status: IncidentUpdate["status"] = "investigating";
+  for (const u of updates) {
+    if (u.created_at > at) break;
+    status = u.status;
+  }
+  return status;
+}
+
+/**
  * The whole timeline for an incident, by when each entry happened: the opened
  * entry, the posted updates, and the facts (#600), which may predate the
  * opened entry. At the same instant the opened entry comes first.
@@ -40,7 +55,7 @@ async function buildTimeline(db: D1Db, incident: Incident, updates: IncidentUpda
     id: f.id,
     incident_id: f.incident_id,
     body: f.body,
-    status: incident.status,
+    status: statusAt(updates, f.occurred_at),
     created_at: f.occurred_at,
     event: "fact",
     added_by: factAuthor(f.added_by),
