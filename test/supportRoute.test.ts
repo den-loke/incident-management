@@ -49,6 +49,28 @@ describe("support-only route (#202)", () => {
     expect(rolesFor("support", "sev3")).toEqual(["customer_support_lead"]);
   });
 
+  it("releases the Engineering Lead on a switch to Support-led, and only notes it when there was one (#715)", async () => {
+    const lead = (id: string) =>
+      env.DB.prepare("SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'").bind(id).first();
+    const notes = async (id: string) =>
+      (await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE 'Engineering Lead released%'").bind(id).all<{ body: string }>()).results ?? [];
+    const withLead = await declare("Lead released on switch");
+    await env.DB.prepare("INSERT INTO incident_roles (incident_id, role, slack_user_id) VALUES (?, 'engineering_lead', 'U0ENG0001')").bind(withLead).run();
+    await env.DB.prepare("INSERT INTO incident_roles (incident_id, role, slack_user_id) VALUES (?, 'customer_support_lead', 'U0SUP0001')").bind(withLead).run();
+    expect(await setRoutingPath(env as any, withLead, "support", "U0SUPPORT1")).toBe("changed");
+    expect(await lead(withLead)).toBeNull();
+    expect((await notes(withLead)).map((n) => n.body)).toEqual(["Engineering Lead released: <@U0ENG0001>."]);
+    const csl = await env.DB.prepare("SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'customer_support_lead'").bind(withLead).first();
+    expect(csl).toBeTruthy();
+    // Switching back to Full does not bring the lead back; the role can be claimed again.
+    expect(await setRoutingPath(env as any, withLead, "internal")).toBe("changed");
+    expect(await lead(withLead)).toBeNull();
+
+    const noLead = await declare("No lead to release");
+    expect(await setRoutingPath(env as any, noLead, "support")).toBe("changed");
+    expect(await notes(noLead)).toEqual([]);
+  });
+
   it("switches mid-incident, notes the timeline, and switches back", async () => {
     const id = await declare("Minor venue issue");
     expect(await setRoutingPath(env as any, id, "support", "U0SUPPORT1")).toBe("changed");
