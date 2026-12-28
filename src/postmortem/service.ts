@@ -3,6 +3,7 @@
 // summarizer for a structured draft, and persists it via PostmortemStore.
 // Shared by the resolve auto-draft hook and the "regenerate" API route.
 
+import { agentPlainLabel } from "../slack/escape";
 import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
@@ -172,8 +173,8 @@ export function declarerLabel(actor: string): string | null {
   if (m) return m[1] === "unknown" ? null : `<@${m[1]}>`;
   const viaClaude = actor.match(/^claude:([UW][A-Z0-9]+)$/);
   if (viaClaude) return `<@${viaClaude[1]}> (via Claude)`;
-  const mcp = actor.match(/^mcp:(.+)$/);
-  if (mcp) return `${mcp[1]} (agent)`;
+  const mcp = actor.match(/^mcp:([\s\S]+)$/);
+  if (mcp) return agentPlainLabel(mcp[1].replace(/\s*[\r\n]+\s*/g, " ").trim());
   const practice = actor.match(/^practice:(.+)$/);
   if (practice) return `the ${practice[1]} practice persona`;
   if (actor === "system" || actor.startsWith("system:")) return "the system";
