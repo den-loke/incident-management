@@ -155,6 +155,27 @@ describe("timeline facts (#600)", () => {
     expect((await getIncidentTimeline(E, incidentId))!.some((u) => u.event === "fact")).toBe(false);
   });
 
+  it("defuses live mentions and hidden link labels in a fact, like an update (#707)", async () => {
+    const { incidentId } = await declare("Fact: defuse markup");
+    const r = await addIncidentFact(E, incidentId, {
+      occurredAt: new Date().toISOString(),
+      body: "Told <@U0ABCDEF1> and <!channel>, see <https://example.com/real|https://status.example.org>",
+      actor: "web:U1",
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.fact.body).not.toContain("<@");
+    expect(r.fact.body).not.toContain("<!channel>");
+    expect(r.fact.body).not.toContain("<https://");
+    expect(r.fact.body).toContain("https://example.com/real");
+  });
+
+  it("checks the 500 character limit on the text as typed (#707)", async () => {
+    const { incidentId } = await declare("Fact: limit as typed");
+    const ok = await addIncidentFact(E, incidentId, { occurredAt: new Date().toISOString(), body: "<!channel> ".repeat(45), actor: "web:U1" });
+    expect(ok.ok).toBe(true);
+  });
+
   it("refuses a fact more than 30 days before the declare", async () => {
     const { incidentId } = await declare("Fact: too early");
     const r = await addIncidentFact(E, incidentId, { occurredAt: "2020-01-01T00:00:00Z", body: "long ago", actor: "web:U1" });

@@ -12,6 +12,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { visibleText } from "./visibleText";
+import { defuseUpdateMarkup } from "../slack/escape";
 import { declarerLabel } from "../postmortem/service";
 
 export const FACT_MAX = 500;
@@ -168,10 +169,13 @@ export async function addIncidentFact(
   const db = new D1Db(env.DB);
   const inc = await db.get<{ created_at: string }>("SELECT created_at FROM incidents WHERE id = ?", [incidentId]);
   if (!inc) return { ok: false, error: "not_found", message: `No incident ${incidentId}.` };
-  const body = typeof input.body === "string" ? visibleText(input.body).replace(/\s+/g, " ") : "";
-  if (!body || body.length > FACT_MAX) {
+  const typed = typeof input.body === "string" ? visibleText(input.body).replace(/\s+/g, " ") : "";
+  // The limit applies to the text as typed; defusing can make it longer (#707).
+  if (!typed || typed.length > FACT_MAX) {
     return { ok: false, error: "invalid_fact", message: `A fact must be 1 to ${FACT_MAX} characters.` };
   }
+  // Same cleanup as updates, notes and descriptions: no live mentions, links show where they go.
+  const body = defuseUpdateMarkup(typed);
   const at = parseTimeStrict(input.occurredAt);
   if (!Number.isFinite(at)) return { ok: false, error: "invalid_time", message: "The time couldn't be read." };
   if (at > now.getTime() + MAX_FUTURE_MS) {
