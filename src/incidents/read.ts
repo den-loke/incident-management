@@ -35,12 +35,28 @@ export type TimelineUpdate = IncidentUpdate & {
  * entry, the posted updates, and the facts (#600), which may predate the
  * opened entry. At the same instant the opened entry comes first.
  */
+/**
+ * The status in force at `at` (#702): investigating before the first posted
+ * update, otherwise the status of the latest update at or before that time.
+ */
+export function statusAt(updates: IncidentUpdate[], at: string): IncidentUpdate["status"] {
+  let status: IncidentUpdate["status"] = "investigating";
+  let latest = "";
+  for (const u of updates) {
+    if (u.created_at <= at && u.created_at >= latest) {
+      latest = u.created_at;
+      status = u.status;
+    }
+  }
+  return status;
+}
+
 async function buildTimeline(db: D1Db, incident: Incident, updates: IncidentUpdate[]): Promise<TimelineUpdate[]> {
   const facts: TimelineUpdate[] = (await listIncidentFacts(db, incident.id)).map((f) => ({
     id: f.id,
     incident_id: f.incident_id,
     body: f.body,
-    status: incident.status,
+    status: statusAt(updates, f.occurred_at),
     created_at: f.occurred_at,
     event: "fact",
     added_by: factAuthor(f.added_by),
