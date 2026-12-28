@@ -9,7 +9,7 @@ import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 import { createAgentToken } from "../src/mcp/agentTokens";
 import { __setUsergroupClient } from "../src/teams/service";
-import { getIncidentTimeline } from "../src/incidents/read";
+import { getIncidentTimeline, statusAt } from "../src/incidents/read";
 import { addIncidentFact, parseFactTime, parseTimeStrict, splitWhenAndFact } from "../src/incidents/facts";
 import { buildIncidentContext, renderContext } from "../src/incidents/answerer";
 import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
@@ -202,5 +202,18 @@ describe("timeline facts (#600)", () => {
     const text = renderContext(ctx!);
     expect(text).toMatch(/\(fact\) disk filled up on db-2 \(recorded by <@U0FACTUSER1>, added later\)/);
     expect(ctx!.timeline.at(-1)!.body).toContain("Looking at the database");
+  });
+});
+
+describe("statusAt (#702)", () => {
+  const u = (status: string, created_at: string) => ({ status, created_at }) as never;
+  const updates = [u("identified", "2026-12-27T10:00:00.000Z"), u("monitoring", "2026-12-27T11:00:00.000Z"), u("resolved", "2026-12-27T12:00:00.000Z")];
+  it("is investigating before the first status change", () => {
+    expect(statusAt(updates, "2026-12-27T09:00:00.000Z")).toBe("investigating");
+  });
+  it("is the latest update at or before the time", () => {
+    expect(statusAt(updates, "2026-12-27T10:30:00.000Z")).toBe("identified");
+    expect(statusAt(updates, "2026-12-27T11:00:00.000Z")).toBe("monitoring");
+    expect(statusAt(updates, "2026-12-27T13:00:00.000Z")).toBe("resolved");
   });
 });
