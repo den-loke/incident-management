@@ -116,7 +116,9 @@ interface HistoryRow {
 }
 
 /**
- * Browsable incident history, newest first. Each row carries whether it has a
+ * Browsable incident history: incidents not yet resolved first, then the
+ * resolved ones, each group newest raised first (#708), so a small limit never
+ * hides something still open. Each row carries whether it has a
  * post-mortem and how many of its action items are still open. Optional filters:
  * severity, routing_path (both exact-match when provided).
  *
@@ -163,7 +165,7 @@ export async function listIncidentHistory(
               WHERE pm2.incident_id = i.id AND ai.done = 0) AS open_action_items
        FROM incidents i
        ${whereSql}
-      ORDER BY COALESCE(i.resolved_at, i.created_at) DESC
+      ORDER BY (i.resolved_at IS NULL) DESC, i.created_at DESC
       LIMIT ?`,
     params,
   );

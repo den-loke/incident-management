@@ -77,6 +77,17 @@ describe("follow-ups + history", () => {
     expect(external.map((h) => h.id)).toEqual(["FU-2"]);
   });
 
+  it("listIncidentHistory: an older open incident is listed before a newer resolved one (#708)", async () => {
+    await seed();
+    await env.DB.prepare("INSERT INTO incidents (id, name, status, severity, routing_path, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind("FU-3", "FU_Open", "investigating", "sev3", "internal", "2026-08-01T00:00:00.000Z").run();
+    const db = new D1Db(env.DB);
+    const one = await listIncidentHistory(db, { limit: 1 });
+    expect(one.map((h) => h.id)).toEqual(["FU-3"]);
+    const mine = (await listIncidentHistory(db)).filter((h) => h.id.startsWith("FU-")).map((h) => h.id);
+    expect(mine).toEqual(["FU-3", "FU-2", "FU-1"]);
+  });
+
   it("listIncidentHistory rows carry affected regions and components by name (#519)", async () => {
     await env.DB.prepare("INSERT INTO components (id, name) VALUES (?, ?)").bind("cmp_fu_office", "FU Office").run();
     await env.DB.prepare(
