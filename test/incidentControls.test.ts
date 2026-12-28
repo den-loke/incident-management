@@ -147,6 +147,36 @@ describe("incident controls panel", () => {
     expect((await updates(incidentId)).some((u) => u.body.includes("rolled back deploy"))).toBe(true);
   });
 
+  it("update modal defuses live mentions and hidden link labels (#716)", async () => {
+    const { incidentId } = await declareIncident(env as any, "CTL defuse update");
+    await submitControlModal(
+      env as any,
+      submission(UPDATE_MODAL_CALLBACK, incidentId, {
+        u_body_b: { u_body_a: { value: "<https://example.com/evil|https://status.example.org> cc <@U0EVIL1234> <!channel>" } },
+      }),
+    );
+    const body = (await updates(incidentId)).map((u) => u.body).join("\n");
+    expect(body).toContain("https://example.com/evil");
+    expect(body).not.toContain("<@U0EVIL1234>");
+    expect(body).not.toContain("<!channel>");
+    expect(body).not.toContain("|https://status.example.org>");
+  });
+
+  it("status modal note defuses live mentions and hidden link labels (#716)", async () => {
+    const { incidentId } = await declareIncident(env as any, "CTL defuse status");
+    await submitControlModal(
+      env as any,
+      submission(STATUS_MODAL_CALLBACK, incidentId, {
+        s_sel_b: { s_sel_a: { selected_option: { value: "identified" } } },
+        s_note_b: { s_note_a: { value: "<https://example.com/evil|https://status.example.org> cc <@U0EVIL1234>" } },
+      }),
+    );
+    const advancing = (await updates(incidentId)).find((u) => u.status === "identified");
+    expect(advancing!.body).toContain("https://example.com/evil");
+    expect(advancing!.body).not.toContain("<@U0EVIL1234>");
+    expect(advancing!.body).not.toContain("|https://status.example.org>");
+  });
+
   it("status modal shows the statuses as radio buttons, none preselected (#584)", () => {
     const view = statusModalView("INC-1") as { blocks: any[] };
     const input = view.blocks.find((b) => b.block_id === "s_sel_b");
