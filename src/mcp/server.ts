@@ -610,7 +610,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "list_incidents",
     description:
-      "Browsable incident history, newest first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill and force_closed (true = ended by a force close, not a normal resolve). Real incidents that were force closed are never listed. To list archived incidents, set both include_drills and include_archived to true: only drills can be both archived and listed. Each row then has archived.",
+      "Browsable incident history: incidents not yet resolved first, then resolved ones, each group newest raised first, each with severity, routing path, the response in force (SEV1/SEV2 are always full), affected regions (regions_label; [] = all) and components (by name), has-postmortem, and open-action count. To find which incidents affect a component or region, read these fields; no need to open each incident. Optional severity/routing_path filters. Drills (practice incidents) are left out unless include_drills is true; then each row has is_drill and force_closed (true = ended by a force close, not a normal resolve). Real incidents that were force closed are never listed. To list archived incidents, set both include_drills and include_archived to true: only drills can be both archived and listed. Each row then has archived.",
     inputSchema: {
       type: "object",
       properties: {
