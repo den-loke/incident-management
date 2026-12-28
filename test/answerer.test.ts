@@ -141,6 +141,29 @@ describe("incident answerer", () => {
     }
   });
 
+  it("puts the post-mortem's impact and contributing factors in the context (#712)", async () => {
+    const { incidentId } = await declare("Menu photos failing");
+    const store = new PostmortemStore(new D1Db(env.DB));
+    const save = (impact: string, contributing_factors: string) =>
+      store.saveDraft(incidentId, { summary: "s", impact, root_cause: "r", contributing_factors, action_items: [] });
+    try {
+      await save("About 340 venues could not upload photos <!channel>", `Nobody owned the expiry calendar. ${"x".repeat(700)}`);
+      let text = renderContext((await buildIncidentContext(env as any, incidentId))!);
+      expect(text).toContain("  Impact: About 340 venues could not upload photos");
+      expect(text).toContain("  Contributing factors & learnings: Nobody owned the expiry calendar.");
+      // Clipped and defused like the other fields.
+      expect(text).not.toContain("x".repeat(600));
+      expect(text).not.toContain("<!channel>");
+
+      await save("", "");
+      text = renderContext((await buildIncidentContext(env as any, incidentId))!);
+      expect(text).toContain("  Impact: (empty)");
+      expect(text).toContain("  Contributing factors & learnings: (empty)");
+    } finally {
+      await env.DB.prepare("DELETE FROM postmortems WHERE incident_id = ?").bind(incidentId).run();
+    }
+  });
+
   it("marks which action items are overdue, and gives the current time (#693)", async () => {
     const { incidentId } = await declare("Overdue follow-ups");
     const store = new PostmortemStore(new D1Db(env.DB));
