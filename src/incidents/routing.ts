@@ -8,6 +8,7 @@
 import type { Env } from "../env";
 import { D1Db } from "../status/d1";
 import { swapRoutingPath } from "./store";
+import { rolesFor } from "../roles/service";
 import {
   RESPONSE_LABEL,
   RESPONSE_MEANING,
@@ -71,6 +72,22 @@ export async function setRoutingPath(
     "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
     [`iu_${crypto.randomUUID()}`, incidentId, `Response set to ${responseLabel(to, inc.severity)}.`, inc.status, new Date().toISOString()],
   );
+
+  // A route with no Engineering Lead releases the one on record (#715): otherwise a later raise
+  // to SEV1/SEV2 still counts the released person as lead and Engineering on-call is never paged.
+  if (!rolesFor(to, inc.severity).includes("engineering_lead")) {
+    const lead = await db.get<{ slack_user_id: string }>(
+      "SELECT slack_user_id FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'",
+      [incidentId],
+    );
+    if (lead) {
+      await db.run("DELETE FROM incident_roles WHERE incident_id = ? AND role = 'engineering_lead'", [incidentId]);
+      await db.run(
+        "INSERT INTO incident_updates (id, incident_id, body, status, created_at, kind) VALUES (?, ?, ?, ?, ?, 'event')",
+        [`iu_${crypto.randomUUID()}`, incidentId, `Engineering Lead released: <@${lead.slack_user_id}>.`, inc.status, new Date().toISOString()],
+      );
+    }
+  }
 
   try {
     const { refreshDashboard, announceInChannel } = await import("./dashboard");
