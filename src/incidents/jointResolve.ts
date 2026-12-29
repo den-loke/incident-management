@@ -41,6 +41,15 @@ function buildSlack(env: Env): SlackClient {
   return slackClientFor("jointResolve", env);
 }
 
+/** A force closed incident is over: nothing can be requested or confirmed on it (#720). */
+async function isForceClosed(env: Env, incidentId: string): Promise<boolean> {
+  const row = await new D1Db(env.DB).get<{ force_closed_at: string | null }>(
+    "SELECT force_closed_at FROM incidents WHERE id = ?",
+    [incidentId],
+  );
+  return !!row?.force_closed_at;
+}
+
 export async function getResolutionRequest(
   env: Env,
   incidentId: string,
@@ -129,7 +138,7 @@ export async function requestResolve(
   requestedBy: string,
   rawNote?: string | null,
 ): Promise<ResolveRequestOutcome | null> {
-  if (await isIncidentResolved(env, incidentId)) return null;
+  if ((await isIncidentResolved(env, incidentId)) || (await isForceClosed(env, incidentId))) return null;
   // A note with nothing visible (spaces, zero-width characters) is no note, so
   // the sign-off step, the final Resolved entry, the Slack message and the
   // Statuspage proposal fall back to their defaults. Done here so every door
@@ -140,7 +149,8 @@ export async function requestResolve(
   // a double click cannot post a second card (#233).
   const inserted = await env.DB.prepare(
     `INSERT INTO incident_resolution_requests (incident_id, requested_by, note, card_claimed_at)
-       VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       SELECT ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE NOT EXISTS (SELECT 1 FROM incidents WHERE id = ? AND force_closed_at IS NOT NULL)
      ON CONFLICT(incident_id) DO UPDATE SET
        requested_by = excluded.requested_by,
        requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -148,9 +158,11 @@ export async function requestResolve(
        confirmed_by = NULL, confirmed_at = NULL
      WHERE incident_resolution_requests.confirmed_at IS NOT NULL`,
   )
-    .bind(incidentId, requestedBy, note ?? null)
+    .bind(incidentId, requestedBy, note ?? null, incidentId)
     .run();
   if (!inserted.meta?.changes) {
+    // Force closed between the check above and the write (#720): nothing recorded.
+    if (await isForceClosed(env, incidentId)) return null;
     const open = await getResolutionRequest(env, incidentId);
     // The same person repeating the same request (double click, retry): one card,
     // posted now if the first try never reached the channel (#580).
@@ -164,11 +176,13 @@ export async function requestResolve(
       `UPDATE incident_resolution_requests SET requested_by = ?, note = ?,
          requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), confirmed_by = NULL, confirmed_at = NULL,
          card_claimed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-       WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?`,
+       WHERE incident_id = ? AND confirmed_at IS NULL AND requested_at = ?
+         AND NOT EXISTS (SELECT 1 FROM incidents WHERE id = ? AND force_closed_at IS NOT NULL)`,
     )
-      .bind(requestedBy, note ?? null, incidentId, open?.requested_at ?? "")
+      .bind(requestedBy, note ?? null, incidentId, open?.requested_at ?? "", incidentId)
       .run();
     if (!replaced.meta?.changes) {
+      if (await isForceClosed(env, incidentId)) return null;
       const other = await getResolutionRequest(env, incidentId);
       return other && { ...other, card_posted: true };
     }
@@ -337,6 +351,11 @@ export async function confirmResolve(
 ): Promise<ConfirmOutcome> {
   const req = await getResolutionRequest(env, incidentId);
   if (!req) return { ok: false, reason: "no_request" };
+  // A request that outlived a force close (inserted just after it) is void (#720).
+  if (await isForceClosed(env, incidentId)) {
+    await env.DB.prepare("DELETE FROM incident_resolution_requests WHERE incident_id = ? AND confirmed_at IS NULL").bind(incidentId).run();
+    return { ok: false, reason: "no_request" };
+  }
   // Confirming from a card that is not the current request's would sign off
   // something the confirmer never saw (#233).
   if (await isStaleCard(env, incidentId, opts.cardTs, req)) return { ok: false, reason: "stale_card" };
