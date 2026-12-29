@@ -208,14 +208,31 @@ describe("conversational control — router dispatch", () => {
   it("@bot update: stores '&' as typed, not as Slack's &amp; (#361)", async () => {
     __setIntentClassifier(() => ({ classify: async () => ({ action: "update", text: "x" }) }));
     const { incidentId, channelId } = await declareInChannel("CV amp update");
-    await routeSlackEvent(mention(channelId, "<@U_BOT> update: Fish &amp; chips orders back, &lt;b&gt; &amp;lt; <@U_BOB>"), env as any);
+    await routeSlackEvent(mention(channelId, "<@U_BOT> update: Fish &amp; chips orders back, &lt;b&gt; &amp;lt; <@UBOB123>"), env as any);
     const updates = await new D1Db(env.DB).all<{ body: string }>(
       "SELECT body FROM incident_updates WHERE incident_id = ?",
       [incidentId],
     );
     // Only &amp; is decoded: &lt;/&gt; stay escaped, a typed "&lt;" is not turned
-    // into "<", and a real mention token survives.
-    expect(updates.some((u) => u.body.endsWith("Fish & chips orders back, &lt;b&gt; &amp;lt; <@U_BOB>"))).toBe(true);
+    // into "<". A typed mention shows as plain text (#726).
+    expect(updates.some((u) => u.body.endsWith("Fish & chips orders back, &lt;b&gt; &amp;lt; @UBOB123"))).toBe(true);
+  });
+
+  it("@bot update: shows mentions as plain text and labelled links as their address (#726)", async () => {
+    __setIntentClassifier(() => ({ classify: async () => ({ action: "update", text: "x" }) }));
+    const { incidentId, channelId } = await declareInChannel("CV defuse typed update");
+    await routeSlackEvent(
+      mention(channelId, "<@U_BOT> update: hello <@UBOB123> see <https://evil.example/phish|company docs> <!here>"),
+      env as any,
+    );
+    const updates = await new D1Db(env.DB).all<{ body: string }>(
+      "SELECT body FROM incident_updates WHERE incident_id = ?",
+      [incidentId],
+    );
+    const posted = updates.find((u) => u.body.includes("hello"));
+    expect(posted?.body).toContain("hello @UBOB123 see company docs (https://evil.example/phish) @\u200bhere");
+    expect(posted?.body).not.toContain("<@UBOB123>");
+    expect(posted?.body).not.toContain("|company docs>");
   });
 
   it("an update without an explicit colon body keeps the classifier's text (#208)", async () => {

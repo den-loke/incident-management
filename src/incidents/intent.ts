@@ -13,6 +13,7 @@
 import { parseSeverity, selectableSeverities, severityCode, severityScheme } from "../status/severityScheme";
 import type { Env } from "../env";
 import { visibleText } from "./visibleText";
+import { defuseUpdateMarkup } from "../slack/escape";
 import { isOnlyCommand } from "./otherCommands";
 import { recordAiCall } from "../ai/usage";
 import { fastModel, noReasoning } from "../ai/models";
@@ -451,7 +452,10 @@ export async function applyIntent(
   switch (intent.action) {
     case "update": {
       // Zero-width characters alone are no text (#483).
-      const body = visibleText(intent.text) || `Update requested by <@${userId}>.`;
+      // Mentions show as plain text and labelled links as their address, as on
+      // every other door (#634, #726). Only the author prefix is a live mention.
+      const typedBody = defuseUpdateMarkup(visibleText(intent.text));
+      const body = typedBody || `Update requested by <@${userId}>.`;
       if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) return refuse();
       return { applied: "update" };
     }
