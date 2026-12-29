@@ -9,7 +9,7 @@ import { __setStakeholderSlackClient } from "../src/stakeholders/service";
 import { handleSlackInteractivity } from "../src/slack/interactivity";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
-import { ruleClassify } from "../src/incidents/intent";
+import { isCancelResolveCommand, ruleClassify } from "../src/incidents/intent";
 
 let slack: FakeSlackClient;
 beforeEach(() => {
@@ -118,6 +118,26 @@ describe("chat never acts on an incident by itself (#200)", () => {
 
     await click("U_ENG", d.channelId!, "confirm_resolve_request", "vendor fixed it");
     expect(await getResolutionRequest(env as any, d.incidentId!)).toMatchObject({ requested_by: "U_ENG", note: "vendor fixed it" });
+  });
+
+  it("'@bot cancel the resolve' drops a pending request instead of offering an update (#722)", async () => {
+    const d = await routeSlackEvent(ev({ type: "app_mention", channel: "C_CHAT", user: "U_DEV", text: "<@U_BOT> declare Vendor slow 7" }), env as any);
+    await click("U_ENG", d.channelId!, "confirm_resolve_request", "vendor fixed it");
+    expect(await getResolutionRequest(env as any, d.incidentId!)).not.toBeNull();
+    const res = await routeSlackEvent(ev({ type: "app_mention", channel: d.channelId, user: "U_SUP", text: "<@U_BOT> cancel the resolve, it's not fixed", ts: "1.1" }), env as any);
+    expect(res.intent).toBe("cancel-resolve");
+    expect(await getResolutionRequest(env as any, d.incidentId!)).toBeNull();
+    // Nothing pending now: says so, changes nothing.
+    const again = await routeSlackEvent(ev({ type: "app_mention", channel: d.channelId, user: "U_SUP", text: "<@U_BOT> don't resolve, cancel that", ts: "1.2" }), env as any);
+    expect(again.intent).toBe("cancel-resolve");
+    expect(slack.posted.at(-1)!.text).toContain("no resolve request");
+  });
+
+  it("isCancelResolveCommand matches cancels, not questions or plain updates", () => {
+    expect(isCancelResolveCommand("<@U_BOT> cancel the resolve request")).toBe(true);
+    expect(isCancelResolveCommand("<@U_BOT> don't resolve yet")).toBe(true);
+    expect(isCancelResolveCommand("<@U_BOT> can we cancel the resolve?")).toBe(false);
+    expect(isCancelResolveCommand("<@U_BOT> we should resolve soon")).toBe(false);
   });
 
   it("dismiss does nothing", async () => {
