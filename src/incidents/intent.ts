@@ -81,6 +81,38 @@ export function isQuestion(raw: string): boolean {
 }
 
 /**
+ * "bump it up one level", "raise the severity by one", "downgrade the severity
+ * one notch", "lower the severity" (#723): a severity change relative to the
+ * current one, with no level named. +1 is one level worse, -1 one level better,
+ * null when the text is not such a request. A message naming a level, or a
+ * question, is left to the classifier.
+ */
+export function relativeSeverityStep(raw: string): 1 | -1 | null {
+  const text = stripMention(raw).trim().toLowerCase();
+  if (!text || text.endsWith("?") || isQuestion(raw)) return null;
+  if (severityInText(text) || /\b(?:set|make|change)\b/.test(text)) return null;
+  const up = /\b(?:bump|raise|increase|up(?:grade)?|escalate|worsen|push)\b/.test(text);
+  const down = /\b(?:down|lower|reduce|decrease|downgrade|drop|de-?escalate|bump down|dial down)\b/.test(text);
+  if (up === down) return null;
+  const about = /\b(?:the |its |our )?(?:severity|sev|level|priority)\b/.test(text) || /\b(?:it|this|incident)\b/.test(text);
+  const amount = /\b(?:up|down)\b|\b(?:by )?(?:one|1|a)\b|\b(?:level|notch|step|tier)\b|\bseverity\b/.test(text);
+  if (!about || !amount) return null;
+  if (/\bescalate\b/.test(text) && !/\bseverity\b/.test(text)) return null; // "escalate to @x" pages someone
+  return up ? 1 : -1;
+}
+
+/**
+ * The severity one step from `current` in the current scheme, worst first, or
+ * null when it is already at that end of the scale.
+ */
+export function stepSeverity(current: IncidentSeverity | null | undefined, step: 1 | -1): IncidentSeverity | null {
+  const levels = selectableSeverities();
+  const rank = levels.indexOf(current as IncidentSeverity);
+  if (rank < 0) return null;
+  return levels[rank - step] ?? null;
+}
+
+/**
  * A question about the OTHER open incidents, asked without naming one ("what
  * other incidents are open right now?", "are there any other open incidents?",
  * "is anything else going on?"). Inside an incident channel this is answered
