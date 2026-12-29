@@ -102,6 +102,27 @@ describe("incident management API", () => {
     expect(inc?.status).toBe("identified");
   });
 
+  it("Monitoring with 'until 24h: note' starts a soak; an unreadable time is refused (#719)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (await post("/api/incidents", cookie, { name: "Soak web" })).json()) as { incidentId: string };
+    const row = () => env.DB.prepare("SELECT status, monitoring_until FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string; monitoring_until: string | null }>();
+
+    const bad = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "until banana: x", status: "monitoring" });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toBe("invalid_soak");
+    expect((await row())!.status).not.toBe("monitoring");
+
+    const ok = await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "until 24h: fix deployed", status: "monitoring" });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { check_back_in: string }).check_back_in).toBe("24 h");
+    const r = await row();
+    expect(r!.status).toBe("monitoring");
+    expect(Date.parse(r!.monitoring_until!)).toBeGreaterThan(Date.now() + 23 * 3600_000);
+    const upd = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'monitoring'").bind(incidentId).first<{ body: string }>();
+    expect(upd!.body).toContain("fix deployed");
+    expect(upd!.body).not.toContain("until 24h");
+  });
+
   it("names the signed-in person on web updates, like the Slack paths (#311)", async () => {
     const cookie = await authedCookie();
     const { incidentId } = (await (

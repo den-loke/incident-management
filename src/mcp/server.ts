@@ -21,6 +21,7 @@ import { listFollowUps, listIncidentHistory } from "../reporting/followups";
 import { agentIncidentView, getIncidentDetail, getIncidentTimeline, getDraftReportData } from "../incidents/read";
 import { ROUTING_PATHS, SEVERITY_LABEL, isRoutingPath, responseFields, responseFor, type IncidentSeverity, type RoutingPath } from "../status/types";
 import { parseComponentIds, setIncidentComponents } from "../incidents/incidentComponents";
+import { soakDurationLabel } from "../incidents/soakFormat";
 import { agoText, declareIncident, noChannelWarning, postIncidentUpdateWithResult, slackPostWarning } from "../incidents/commands";
 import { visibleText } from "../incidents/visibleText";
 import { setSeverity } from "../incidents/severity";
@@ -443,7 +444,7 @@ export const MCP_TOOLS: ToolDef[] = [
       properties: {
         incident_id: INCIDENT_ID_SCHEMA,
         status: { type: "string", enum: [...AGENT_SETTABLE_STATUSES] },
-        note: { type: "string", description: "Optional note explaining the change (max 4000 characters)." },
+        note: { type: "string", description: "Optional note explaining the change (max 4000 characters). For monitoring it may start with a check-back time, e.g. \"until 24h: fix deployed\" (5 minutes to 7 days): update reminders pause until then, and a time that can't be read is refused." },
       },
       required: ["incident_id", "status"],
     },
@@ -453,20 +454,26 @@ export const MCP_TOOLS: ToolDef[] = [
         throw new Error(`status must be one of ${AGENT_SETTABLE_STATUSES.join(", ")} (resolve is human-only)`);
       }
       const { id, status: current } = await openIncident(env, args);
-      const note = agentText(args.note, "note", 4000);
+      const typedNote = agentText(args.note, "note", 4000);
+      // "until 24h: note" on Monitoring starts a soak, as in Slack; a time that
+      // can't be read is an error and the status is left alone (#719).
+      const { isUnreadableSoak, parseSoakNote, SOAK_UNREADABLE_TEXT } = await import("../incidents/soak");
+      if (status === "monitoring" && typedNote && isUnreadableSoak(typedNote)) throw new Error(SOAK_UNREADABLE_TEXT);
+      const soak = status === "monitoring" && typedNote ? parseSoakNote(typedNote) : undefined;
+      const note = soak ? soak.rest : typedNote;
       // Re-asserting the current status with nothing to say is not an update:
       // posting it would bury the last real update and reset the update
       // reminder (#318). A note is still posted, whatever the status.
-      if (!note && current === status) return { incident_id: id, status, unchanged: true };
+      if (!note && !soak && current === status) return { incident_id: id, status, unchanged: true };
       const label = callerLabel(caller);
       const body = note ? `${label}: ${note}` : `Status set to *${status as string}* by ${label}.`;
-      const result = await postIncidentUpdateWithResult(env, id, body, status as AgentSettableStatus);
+      const result = await postIncidentUpdateWithResult(env, id, body, status as AgentSettableStatus, { soakMs: soak?.durationMs });
       if (!result.ok) throw resolvedError(id);
       await recordMcpAudit(env, caller, {
         action: "incident.update.post", target_type: "incident",
-        target_id: id, source: "mcp", detail: { status },
+        target_id: id, source: "mcp", detail: { status, ...(soak ? { soak_ms: soak.durationMs } : {}) },
       });
-      return { incident_id: id, status, ...slackPostWarning(result) };
+      return { incident_id: id, status, ...(soak ? { check_back_in: soakDurationLabel(soak.durationMs) } : {}), ...slackPostWarning(result) };
     },
   },
   {

@@ -5,6 +5,7 @@
 import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/regions";
 import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
+import { soakDurationLabel } from "../../incidents/soakFormat";
 import { agoText, declareIncident, noChannelWarning, postIncidentUpdateWithResult, slackPostWarning } from "../../incidents/commands";
 import { visibleText } from "../../incidents/visibleText";
 import { isBareDrillTag, isDrillName } from "../../incidents/drills";
@@ -343,8 +344,15 @@ export const incidentRoutes: Route[] = [
     // Name the signed-in person, exactly as the Slack paths do (#311):
     // "<@U>: text" for a plain update, "... by <@U>: text" for a status change.
     const by = `<@${session.user_id}>`;
+    // "until 24h: note" on Monitoring starts a soak, as in Slack; a time that
+    // can't be read is refused and the status left alone (#719).
+    const { isUnreadableSoak, parseSoakNote, SOAK_UNREADABLE_TEXT } = await import("../../incidents/soak");
+    if (status === "monitoring" && isUnreadableSoak(text)) {
+      return json({ error: "invalid_soak", message: SOAK_UNREADABLE_TEXT }, 400);
+    }
+    const soak = status === "monitoring" ? parseSoakNote(text) : undefined;
     const result = status
-      ? await postIncidentUpdateWithResult(env, pathParam(params[1]), text, status, { by })
+      ? await postIncidentUpdateWithResult(env, pathParam(params[1]), (soak ? soak.rest : text) || `Status set to *${status}* by ${by}.`, status, { by, soakMs: soak?.durationMs })
       : await postIncidentUpdateWithResult(env, pathParam(params[1]), `${by}: ${text}`);
     if (!result.ok) {
       return json({ error: "resolved" }, 409);
@@ -354,10 +362,10 @@ export const incidentRoutes: Route[] = [
       action: "incident.update.post",
       target_type: "incident",
       target_id: pathParam(params[1]),
-      detail: { status: status ?? null },
+      detail: { status: status ?? null, ...(soak ? { soak_ms: soak.durationMs } : {}) },
     });
     // Saved, but maybe not in Slack (#452): say so, so nobody retries and posts it twice.
-    return json({ ok: true, ...slackPostWarning(result) });
+    return json({ ok: true, ...(soak ? { check_back_in: soakDurationLabel(soak.durationMs) } : {}), ...slackPostWarning(result) });
   }),
 
   authed("POST", /^\/api\/incidents\/([^/]+)\/resolve$/, async ({ request, env, session, params }) => {
