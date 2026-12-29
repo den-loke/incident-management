@@ -122,6 +122,30 @@ describe("reading a fact's time (#600)", () => {
     expect(splitWhenAndFact("2026-12-23 03:00 node restarted", now, MEL)).toEqual({ occurredAt: "2026-12-22T16:00:00.000Z", body: "node restarted" });
     expect(splitWhenAndFact("servers crashed", now, MEL)).toBeNull();
   });
+  it("reads a time given in UTC, an offset from it or the team's own zone (#721)", () => {
+    const fact = (at: string, body: string) => ({ occurredAt: at, body });
+    expect(splitWhenAndFact("09:15 UTC api errors began", now, MEL)).toEqual(fact("2026-12-23T09:15:00.000Z", "api errors began"));
+    expect(splitWhenAndFact("2026-12-22 22:15 UTC db failover", now, MEL)).toEqual(fact("2026-12-22T22:15:00.000Z", "db failover"));
+    for (const t of ["09:15Z", "09:15utc:", "9:15am GMT", "9:15 am (UTC)", "20:15 UTC+11", "20:15 GMT+11:00 -", "05:45 UTC-3:30", "20:15 AEDT", "8:15pm aedt,"]) {
+      expect(splitWhenAndFact(`${t} api errors began`, now, MEL), t).toEqual(fact("2026-12-23T09:15:00.000Z", "api errors began"));
+    }
+    // Still ahead in UTC today, so it was yesterday.
+    expect(parseFactTime("22:00 UTC", now, MEL)).toBe("2026-12-22T22:00:00.000Z");
+    expect(splitWhenAndFact("9am EST vendor deploy", now, "America/New_York")).toEqual(fact("2026-12-23T14:00:00.000Z", "vendor deploy"));
+  });
+  it("refuses a zone it can't be sure of instead of saving the team's time (#721)", () => {
+    for (const t of ["9:15am PST", "09:15 pst:", "09:15 AEST", "09:15 ET", "09:15 +05:30", "09:15 UTC +11", "09:15 UTC+99", "2026-12-22 22:15 CET", "09:15 (IST)"]) {
+      expect(splitWhenAndFact(`${t} vendor deploy`, now, MEL), t).toBeNull();
+    }
+    expect(splitWhenAndFact("09:15 UTC", now, MEL)).toBeNull(); // a time and no fact
+  });
+  it("keeps ordinary words after the time in the fact", () => {
+    for (const body of ["est. 500 users affected", "et al", "api errors", "db down", "+500 errors a minute", "PSTN lines dropped"]) {
+      expect(splitWhenAndFact(`03:00 ${body}`, now, MEL), body).toEqual({ occurredAt: "2026-12-23T16:00:00.000Z", body });
+    }
+    expect(splitWhenAndFact("03:00: UTC clock drifted", now, MEL)?.body).toBe("UTC clock drifted");
+    expect(splitWhenAndFact("now UTC clock drifted", now, MEL)?.body).toBe("UTC clock drifted");
+  });
 });
 
 describe("timeline facts (#600)", () => {
@@ -191,6 +215,7 @@ describe("timeline facts (#600)", () => {
     const fact = (await getIncidentTimeline(E, incidentId))!.find((u) => u.event === "fact");
     expect(fact).toMatchObject({ body: "payments provider restarted a node", added_by: `<@${PERSON}>`, added_later: false });
     expect(await slash("fact servers crashed", channelId)).toMatch(/couldn't read a time/);
+    expect(await slash("fact 9:15am PST vendor deploy", channelId)).toMatch(/couldn't read a time[\s\S]*Add UTC/); // #721
     expect(await slash("fact 03:00 x", "C_NOT_AN_INCIDENT")).toMatch(/incident channel/i);
   });
 
