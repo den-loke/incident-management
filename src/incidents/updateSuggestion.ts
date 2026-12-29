@@ -169,19 +169,43 @@ export async function suggestionForEdit(
 }
 
 /**
- * The prefilled form was submitted (#614): settle the suggestion so its Post
- * update button can't post the old text as well, and say what happened.
+ * The prefilled form was submitted (#614): claim the suggestion before anything
+ * is posted, as Post update does, so the two can't both post (#724). False when
+ * someone already used it. A suggestion we have no record of doesn't block the
+ * form: there is no button to race with.
  */
-export async function settleEditedSuggestion(env: Env, slack: SlackClient, channel: string, ts: string, userId: string): Promise<void> {
+export async function claimEditedSuggestion(env: Env, channel: string, ts: string, userId: string): Promise<boolean> {
   const res = await env.DB.prepare(
     "UPDATE incident_suggestions SET status = 'accepted', decided_by = ?, decided_at = ? WHERE channel = ? AND ts = ? AND kind = ? AND status = 'pending'",
   )
     .bind(userId, new Date().toISOString(), channel, ts, KIND)
     .run();
-  if (res.meta.changes !== 1) return;
+  if (res.meta.changes === 1) return true;
+  const sug = await new D1Db(env.DB).get<{ id: string }>(
+    "SELECT id FROM incident_suggestions WHERE channel = ? AND ts = ? AND kind = ?",
+    [channel, ts, KIND],
+  );
+  return !sug;
+}
+
+/** Tell the person (only them) the form came too late, with their text so it isn't lost (#724). */
+export async function tellAlreadyPosted(slack: SlackClient, channel: string, userId: string, text: string): Promise<void> {
   await slack
-    .updateMessage(channel, ts, `Posted an edited update, by <@${userId}>.`, [
-      { type: "section", text: { type: "mrkdwn", text: `:white_check_mark: <@${userId}> posted an edited version as the update.` } },
-    ])
+    .postEphemeral(
+      channel,
+      userId,
+      `Not posted: that suggestion was already posted. If yours adds something, post it as a new update. You wrote:\n>${escapeMrkdwn(text).replace(/\n/g, "\n>")}`,
+    )
     .catch(() => {});
+}
+
+/** Replace the offer's buttons with what the submitted form did. */
+export async function settleEditedSuggestion(
+  slack: SlackClient,
+  a: { channel: string; ts: string; userId: string; incidentId: string; posted: boolean },
+): Promise<void> {
+  const [plain, mrkdwn] = a.posted
+    ? [`Posted an edited update, by <@${a.userId}>.`, `:white_check_mark: <@${a.userId}> posted an edited version as the update.`]
+    : ["Not posted: the incident is resolved.", `Not posted: ${a.incidentId} is resolved.`];
+  await slack.updateMessage(a.channel, a.ts, plain, [{ type: "section", text: { type: "mrkdwn", text: mrkdwn } }]).catch(() => {});
 }

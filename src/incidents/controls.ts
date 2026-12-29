@@ -442,15 +442,20 @@ export async function submitControlModal(env: Env, sub: ViewSubmission): Promise
       // Zero-width characters alone are not an update (#483).
       const body = defuseUpdateMarkup(visibleText(val(sub, UPDATE_BODY_BLOCK, UPDATE_BODY_ACTION)?.value));
       if (body) {
+        const { claimEditedSuggestion, settleEditedSuggestion, tellAlreadyPosted } = await import("./updateSuggestion");
+        const offer = sugChannel && sugTs ? { channel: sugChannel, ts: sugTs, userId, incidentId } : null;
+        // Claimed before posting: someone may have pressed Post update while the form was open (#724).
+        if (offer && !(await claimEditedSuggestion(env, offer.channel, offer.ts, userId))) {
+          await tellAlreadyPosted(buildSlack(env), offer.channel, userId, body);
+          return true;
+        }
         if (!(await postIncidentUpdate(env, incidentId, `<@${userId}>: ${body}`))) {
+          if (offer) await settleEditedSuggestion(buildSlack(env), { ...offer, posted: false });
           await tellResolved(env, incidentId, userId);
           return true;
         }
-        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status: null, ...(sugTs ? { via: "suggestion_edit" } : {}) });
-        if (sugChannel && sugTs) {
-          const { settleEditedSuggestion } = await import("./updateSuggestion");
-          await settleEditedSuggestion(env, buildSlack(env), sugChannel, sugTs, userId);
-        }
+        await auditSlack(env, userId, "incident.update.post", { type: "incident", id: incidentId }, { status: null, ...(offer ? { via: "suggestion_edit" } : {}) });
+        if (offer) await settleEditedSuggestion(buildSlack(env), { ...offer, posted: true });
       }
       return true;
     }

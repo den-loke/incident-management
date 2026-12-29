@@ -169,4 +169,57 @@ describe("offering an update from a mention (#614)", () => {
     await interact({ type: "block_actions", user: { id: DEN }, channel: { id: channelId }, container: { message_ts: offer.ts }, actions: [{ action_id: SUGGEST_UPDATE_POST_ACTION, value: "x" }] });
     expect((await updates(incidentId)).length).toBe(n);
   });
+
+  const submitEdit = (incidentId: string, channel: string, ts: string, user: string, value: string) =>
+    submitControlModal(E, {
+      user: { id: user },
+      view: { callback_id: UPDATE_MODAL_CALLBACK, private_metadata: `${incidentId}|${channel}|${ts}`, state: { values: { u_body_b: { u_body_a: { value } } } } },
+    } as never);
+  const pressPost = (channel: string, ts: string, user: string) =>
+    interact({ type: "block_actions", user: { id: user }, channel: { id: channel }, container: { message_ts: ts }, actions: [{ action_id: SUGGEST_UPDATE_POST_ACTION, value: "x" }] });
+
+  it("the Edit form submitted after someone pressed Post update posts nothing and hands the text back (#724)", async () => {
+    const { incidentId, channelId } = await declareIncident(E, "Suggest: late edit");
+    created.push(incidentId);
+    const { ts } = await mention(channelId, "leave the payment queue alone");
+    const offer = offerFor(channelId, ts)!;
+    await pressPost(channelId, offer.ts, OTHER);
+    const after = await updates(incidentId);
+    expect(after.at(-1)!.body).toBe(`<@${OTHER}>: Leave the payment queue alone.`);
+
+    for (const text of ["Leave the payment queue alone.", "Leave the payment queue alone until 5pm."]) {
+      await submitEdit(incidentId, channelId, offer.ts, DEN, text);
+      expect(await updates(incidentId)).toEqual(after);
+      const told = slack.ephemeral.at(-1)!;
+      expect(told).toMatchObject({ channel: channelId, user: DEN });
+      expect(told.text).toContain("already posted");
+      expect(told.text).toContain(text);
+    }
+    // The offer still names the person who posted it.
+    expect(slack.updated.filter((u) => u.ts === offer.ts).at(-1)!.text).toContain(`Posted as an update by <@${OTHER}>`);
+  });
+
+  it("Post update and the Edit form at the same moment post one update between them (#724)", async () => {
+    const { incidentId, channelId } = await declareIncident(E, "Suggest: edit race");
+    created.push(incidentId);
+    const { ts } = await mention(channelId, "card payments are back");
+    const offer = offerFor(channelId, ts)!;
+    const before = (await updates(incidentId)).length;
+    await Promise.all([pressPost(channelId, offer.ts, OTHER), submitEdit(incidentId, channelId, offer.ts, DEN, "Card payments are back.")]);
+    expect((await updates(incidentId)).length).toBe(before + 1);
+  });
+
+  it("the Edit form submitted after the resolve posts nothing and the offer says so (#724)", async () => {
+    const { incidentId, channelId } = await declareIncident(E, "Suggest: edit after resolve");
+    created.push(incidentId);
+    const { ts } = await mention(channelId, "queue is draining");
+    const offer = offerFor(channelId, ts)!;
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved', resolved_at = ? WHERE id = ?").bind(new Date().toISOString(), incidentId).run();
+    const before = await updates(incidentId);
+    await submitEdit(incidentId, channelId, offer.ts, DEN, "Queue is draining.");
+    expect(await updates(incidentId)).toEqual(before);
+    const last = slack.updated.filter((u) => u.ts === offer.ts).at(-1)!;
+    expect(last.text).toContain("Not posted");
+    expect(JSON.stringify(last.blocks)).not.toContain(SUGGEST_UPDATE_POST_ACTION);
+  });
 });
