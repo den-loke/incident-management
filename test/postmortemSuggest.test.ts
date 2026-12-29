@@ -128,6 +128,30 @@ describe("post-mortem publish suggestion (Publish / Keep as draft buttons)", () 
     expect((upd?.blocks as any[]).some((b) => b.type === "actions")).toBe(false);
   });
 
+  it("Publish on an empty draft is refused privately, and the prompt still works once it's written (#725)", async () => {
+    const hints = new FakeSlackClient(false);
+    __setJointResolveSlackClient(() => hints);
+    const incidentId = await declareAndResolve("PM suggest empty");
+    const [sug] = await publishSuggestions(incidentId);
+    const store = new PostmortemStore(new D1Db(env.DB));
+    const blank = { summary: "", impact: "", root_cause: "", contributing_factors: "", action_items: [] };
+    await store.saveDraft(incidentId, blank);
+
+    expect(await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_empty"))
+      .toEqual({ result: "ignored", reason: "empty_postmortem" });
+    expect((await pmStatus(incidentId))?.status).toBe("draft");
+    expect((await publishSuggestions(incidentId))[0].status).toBe("pending");
+    expect(slack.updated.some((u) => u.ts === sug.ts)).toBe(false);
+    const hint = hints.ephemeral.filter((e) => e.user === "U_pm_empty");
+    expect(hint).toHaveLength(1);
+    expect(hint[0].text).toContain("empty");
+
+    await store.saveDraft(incidentId, { ...blank, summary: "Bad deploy" });
+    expect(await applyPublishButton(env as any, sug.channel, sug.ts, true, "U_pm_empty"))
+      .toEqual({ result: "accepted", kind: "publish_postmortem" });
+    expect((await pmStatus(incidentId))?.status).toBe("published");
+  });
+
   it("a real Publish click through the interactivity endpoint publishes", async () => {
     const incidentId = await declareAndResolve("PM suggest click endpoint");
     const [sug] = await publishSuggestions(incidentId);

@@ -12,8 +12,8 @@ async function incident(id: string, status: string, isDrill = 0) {
     "INSERT INTO incidents (id, name, status, severity, routing_path, created_at, is_drill) VALUES (?, ?, ?, 'sev2', 'internal', ?, ?)",
   ).bind(id, `PIF ${id}`, status, "2026-09-01T00:00:00.000Z", isDrill).run();
 }
-async function postmortem(id: string, incidentId: string, status: string) {
-  await env.DB.prepare("INSERT INTO postmortems (id, incident_id, status) VALUES (?, ?, ?)").bind(id, incidentId, status).run();
+async function postmortem(id: string, incidentId: string, status: string, summary = "What happened") {
+  await env.DB.prepare("INSERT INTO postmortems (id, incident_id, status, summary) VALUES (?, ?, ?, ?)").bind(id, incidentId, status, summary).run();
 }
 async function item(id: string, pmId: string, done: number, jira: string | null) {
   await env.DB.prepare(
@@ -53,6 +53,14 @@ describe("post-incident flow (derived checklist)", () => {
     expect(stateOf(flow, "filed")).toBe("pending"); // no jira_key
     expect(stateOf(flow, "published")).toBe("pending");
     expect(flow.complete).toBe(false);
+  });
+
+  it("an empty draft doesn't count as drafted (#725)", async () => {
+    await incident("PIF-725", "resolved");
+    await postmortem("PIFPM-725", "PIF-725", "draft", " \u200B ");
+    const flow = await buildPostIncidentFlow(new D1Db(env.DB), "PIF-725", "resolved");
+    expect(stateOf(flow, "drafted")).toBe("pending");
+    expect(flow.items.find((i) => i.key === "drafted")!.detail).toContain("empty");
   });
 
   it("resolved + published + all items filed: complete", async () => {

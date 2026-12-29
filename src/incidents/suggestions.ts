@@ -15,7 +15,7 @@ import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
 import { D1Db } from "../status/d1";
 import { cancelResolveRequest, confirmResolve } from "./jointResolve";
-import { PostmortemStore } from "../postmortem/store";
+import { EMPTY_POSTMORTEM_MESSAGE, PostmortemStore, isEmptyPostmortem } from "../postmortem/store";
 
 // The emoji names Slack sends in reaction_added (no colons).
 export const ACCEPT_EMOJI = new Set(["white_check_mark", "heavy_check_mark", "+1"]);
@@ -99,7 +99,7 @@ async function findPending(
 export type ReactionOutcome =
   | { result: "accepted"; kind: SuggestionKind }
   | { result: "rejected"; kind: SuggestionKind }
-  | { result: "ignored"; reason: "not_a_suggestion" | "already_decided" | "unknown_emoji" | "self_reaction" | "buttons_only" };
+  | { result: "ignored"; reason: "not_a_suggestion" | "already_decided" | "unknown_emoji" | "self_reaction" | "buttons_only" | "empty_postmortem" };
 
 /**
  * Handle a reaction_added on a message. Only acts when (channel, ts) is a pending
@@ -197,6 +197,18 @@ async function decide(
   via: "reaction" | "button",
 ): Promise<ReactionOutcome> {
   const db = new D1Db(env.DB);
+  // An empty post-mortem isn't published (#725). Checked before the claim, so
+  // the prompt stays open and Publish works once someone has written it up.
+  if (accept && sug.kind === "publish_postmortem") {
+    const pm = await new PostmortemStore(db).get(sug.incident_id);
+    if (pm && pm.status !== "published" && isEmptyPostmortem(pm)) {
+      const base = (env.APP_BASE_URL ?? "").replace(/\/$/, "");
+      const link = base ? ` <${base}/incidents/${sug.incident_id}|Edit it on the web>.` : "";
+      const { postReactionHint } = await import("./jointResolve");
+      await postReactionHint(env, sug.channel, userId, `${EMPTY_POSTMORTEM_MESSAGE}${link}`);
+      return { result: "ignored", reason: "empty_postmortem" };
+    }
+  }
   // Atomically claim the decision: first accept/reject wins. The WHERE status =
   // 'pending' guard means a racing second decision updates zero rows.
   const decision = accept ? "accepted" : "rejected";
