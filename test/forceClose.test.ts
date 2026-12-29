@@ -19,6 +19,7 @@ import {
   parseForceCloseReason,
   reasonProblem,
 } from "../src/incidents/forceClose";
+import { requestResolve, confirmResolve, getResolutionRequest } from "../src/incidents/jointResolve";
 import { claimForceClose, swapSeverity } from "../src/incidents/store";
 import { setSeverity } from "../src/incidents/severity";
 import { configureSeverityScheme } from "../src/status/severityScheme";
@@ -197,6 +198,21 @@ describe("force close (#557)", () => {
     expect(await setSeverity(E, incidentId, "sev1", `web:${DECLARER}`)).toBe("resolved");
     expect((await row(incidentId))?.severity).toBe("sev3");
     expect(slack.posted.length).toBe(posts);
+  });
+
+  it("a resolve request can't land once the force close is claimed, and a stray one can't be confirmed (#720)", async () => {
+    const { incidentId, channelId } = await declare("force close then resolve request");
+    const claim = { at: new Date().toISOString(), by: `web:${CLOSER}`, reason: "accidental", note: null, severity: "sev3" as const, duplicateOf: null };
+    expect(await claimForceClose(E, incidentId, claim)).toBe(1);
+    const posts = slack.posted.length;
+    expect(await requestResolve(E, incidentId, channelId, `web:${DECLARER}`, "fixed")).toBeNull();
+    expect(await env.DB.prepare("SELECT 1 FROM incident_resolution_requests WHERE incident_id = ?").bind(incidentId).first()).toBeNull();
+    expect(slack.posted.length).toBe(posts);
+    // A request that got in before the claim and survives is refused on confirm.
+    await env.DB.prepare("INSERT INTO incident_resolution_requests (incident_id, requested_by, note) VALUES (?, ?, NULL)").bind(incidentId, `web:${DECLARER}`).run();
+    expect(await confirmResolve(E, incidentId, `web:${CLOSER}`)).toEqual({ ok: false, reason: "no_request" });
+    expect((await row(incidentId))?.status).not.toBe("resolved");
+    expect(await getResolutionRequest(E, incidentId)).toBeNull();
   });
 
   it("the claim refuses when the severity was raised after it was checked (#630)", async () => {
