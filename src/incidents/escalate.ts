@@ -181,6 +181,7 @@ export async function escalateToUser(env: Env, slack: SlackClient, a: EscalateAr
 /**
  * If `userId` was recently escalated into this incident and has not been marked
  * acknowledged yet, mark it and say so in the channel. Returns true when it did.
+ * Does nothing once the incident is resolved (#737).
  */
 export async function acknowledgeEscalation(
   env: Env,
@@ -213,6 +214,10 @@ export async function acknowledgeEscalation(
     if (r.action === "incident.escalate.ack" && r.actor === `slack:${userId}`) pending = false;
   }
   if (!pending) return false;
+  // Nobody is waiting once the incident is resolved, and its timeline must not
+  // gain an answer that didn't happen during it (#737).
+  const inc = await db.get<{ status: string }>("SELECT status FROM incidents WHERE id = ?", [incidentId]);
+  if (inc?.status === "resolved") return false;
   await auditSlack(env, userId, "incident.escalate.ack", { type: "incident", id: incidentId });
   await slack.postMessage(channelId, `:white_check_mark: <@${userId}> acknowledged the escalation and is here.`).catch(() => {});
   // Timeline and card too (#637).
