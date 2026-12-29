@@ -124,6 +124,21 @@ describe("offering an update from a mention (#614)", () => {
     expect(JSON.stringify(edited?.blocks)).not.toContain(SUGGEST_UPDATE_POST_ACTION);
   });
 
+  it("mentions and labelled links are shown as plain text in the offer and in what gets posted (#736)", async () => {
+    const { incidentId, channelId } = await declareIncident(E, "Suggest: defuse");
+    created.push(incidentId);
+    const { ts } = await mention(channelId, "all good, thanks <@U0SUGGESTXYZ>, see <https://example.com/real|https://status.example.org/ok>");
+    const offer = offerFor(channelId, ts)!;
+    const shown = JSON.stringify(offer.blocks);
+    expect(shown).not.toContain("<@U0SUGGESTXYZ>");
+    expect(shown).not.toContain("example.com/real|");
+    expect(shown).toContain("https://status.example.org/ok (https://example.com/real)");
+    await interact({ type: "block_actions", user: { id: DEN }, channel: { id: channelId }, container: { message_ts: offer.ts }, actions: [{ action_id: SUGGEST_UPDATE_POST_ACTION, value: "x" }] });
+    const body = (await updates(incidentId)).at(-1)!.body;
+    expect(body).not.toContain("<@U0SUGGESTXYZ>");
+    expect(body).toContain("https://status.example.org/ok (https://example.com/real)");
+  });
+
   it("'everyone is good to go' is offered as an update only: no status change, no resolve", async () => {
     const { incidentId, channelId } = await declareIncident(E, "Suggest: good to go");
     created.push(incidentId);

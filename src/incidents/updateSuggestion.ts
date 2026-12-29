@@ -15,7 +15,7 @@
 import type { Env } from "../env";
 import type { SlackClient } from "../clients/slack";
 import { D1Db } from "../status/d1";
-import { escapeMrkdwn } from "../slack/escape";
+import { defuseUpdateMarkup, escapeMrkdwn } from "../slack/escape";
 import { isQuestion, stripMention } from "./intent";
 
 export const SUGGEST_UPDATE_POST_ACTION = "suggest_update_post";
@@ -82,7 +82,8 @@ export async function offerUpdate(
   slack: SlackClient,
   a: { incidentId: string; channel: string; threadTs: string; from: string; raw: string },
 ): Promise<string | null> {
-  const text = suggestedUpdateText(a.raw);
+  // Defused here so the preview shows what will be posted (#736).
+  const text = defuseUpdateMarkup(suggestedUpdateText(a.raw)).slice(0, MAX_TEXT);
   if (!text) return null;
   const ts = await slack.postBlocks(a.channel, `It looks like you want to post an update: ${text}`, offerBlocks(text, a.from), a.threadTs);
   await new D1Db(env.DB).run(
@@ -123,7 +124,8 @@ export async function postSuggestedUpdate(
   if (claim.meta.changes !== 1) return { result: "already", by: null };
   let text = "";
   try {
-    text = (JSON.parse(sug.payload ?? "{}") as { text?: string }).text ?? "";
+    // Defused again: offers stored before #736 may still hold live markup.
+    text = defuseUpdateMarkup((JSON.parse(sug.payload ?? "{}") as { text?: string }).text ?? "");
   } catch {
     /* empty: refused below */
   }
@@ -161,7 +163,8 @@ export async function suggestionForEdit(
   if (!sug) return null;
   let text = "";
   try {
-    text = (JSON.parse(sug.payload ?? "{}") as { text?: string }).text ?? "";
+    // Defused again: offers stored before #736 may still hold live markup.
+    text = defuseUpdateMarkup((JSON.parse(sug.payload ?? "{}") as { text?: string }).text ?? "");
   } catch {
     /* empty */
   }
