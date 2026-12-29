@@ -107,6 +107,24 @@ describe("MCP live-response tools", () => {
     expect(names.some((n) => /resolve|close/.test(n))).toBe(false);
   });
 
+  it("set_status monitoring reads a check-back time like Slack; an unreadable one is refused (#719)", async () => {
+    const id = await raise();
+    const before = (await env.DB.prepare("SELECT status FROM incidents WHERE id = ?").bind(id).first<{ status: string }>())!.status;
+    const bad = await call("set_status", { incident_id: id, status: "monitoring", note: "until banana: x" });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain("couldn't read");
+    expect(await env.DB.prepare("SELECT status, monitoring_until FROM incidents WHERE id = ?").bind(id).first()).toEqual({ status: before, monitoring_until: null });
+
+    const ok = await call("set_status", { incident_id: id, status: "monitoring", note: "until 24h: fix deployed" });
+    expect(ok.isError).toBe(false);
+    expect(JSON.parse(ok.content[0].text)).toMatchObject({ status: "monitoring", check_back_in: "24 h" });
+    const row = await env.DB.prepare("SELECT monitoring_until FROM incidents WHERE id = ?").bind(id).first<{ monitoring_until: string | null }>();
+    expect(Date.parse(row!.monitoring_until!)).toBeGreaterThan(Date.now() + 23 * 3600_000);
+    const upd = await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND status = 'monitoring' ORDER BY rowid DESC").bind(id).first<{ body: string }>();
+    expect(upd!.body).toContain("fix deployed");
+    expect(upd!.body).not.toContain("until 24h");
+  });
+
   it("post_update preserves status, appends an attributed update, defuses broadcasts, and audits the token identity", async () => {
     const id = await raise();
     expect((await call("set_status", { incident_id: id, status: "identified" })).isError).toBe(false);
