@@ -1,5 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 import { sevCode } from "../status/severityScheme";
+import type { IncidentSeverity } from "../status/types";
 import { DRILLS_ONLY_REFUSAL, DrillsOnlyError } from "../incidents/drillsOnly";
 import type { Env } from "../env";
 import { auditSlack } from "../audit/log";
@@ -14,6 +15,7 @@ import { cancelResolveRequest } from "../incidents/jointResolve";
 import { publishHomeView } from "../stakeholders/service";
 import {
   buildIntentClassifier,
+  type Intent,
   applyIntent,
   explicitUpdateBody,
   isCancelResolveCommand,
@@ -22,6 +24,8 @@ import {
   isOtherIncidentsQuestion,
   invalidSeverityLevel,
   invalidSeverityReply,
+  relativeSeverityStep,
+  stepSeverity,
   stripMention,
 } from "../incidents/intent";
 import { leftOutNotice, noneDoneNotice, statusNote } from "../incidents/otherCommands";
@@ -441,9 +445,26 @@ async function routeEvent(
     // it could read the words ("support only for now") as a response change and
     // drop the update, and it must never trim or reword it (#208, #697).
     const typedBody = explicitUpdateBody(event.text ?? "");
-    let intent: Awaited<ReturnType<ReturnType<typeof buildIntentClassifier>["classify"]>> = typedBody
+    // "bump it up one level" / "lower the severity": relative to the current
+    // severity, which the model isn't told, so it is worked out here (#723).
+    const step = typedBody ? null : relativeSeverityStep(event.text ?? "");
+    let stepped: Intent | null = null;
+    if (step) {
+      const cur = (await db.all<{ severity: string | null }>(`SELECT severity FROM incidents WHERE id = ?`, [row.incident_id]))[0]?.severity;
+      const { isIncidentResolved } = await import("../incidents/openGuard");
+      if (cur && !(await isIncidentResolved(env, row.incident_id))) {
+        const next = stepSeverity(cur as IncidentSeverity, step);
+        if (!next) {
+          const end = step > 0 ? "already the highest" : "already the lowest";
+          await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> The severity is ${end} it can go (${sevCode(cur)}). Nothing changed.`);
+          return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "severity-at-limit" };
+        }
+        stepped = { action: "severity", severity: next };
+      }
+    }
+    let intent: Intent = typedBody
       ? { action: "update", text: typedBody }
-      : await buildIntentClassifier(env).classify(event.text ?? "");
+      : stepped ?? (await buildIntentClassifier(env).classify(event.text ?? ""));
     // "set status to identified and update: found it": the status change posts
     // its note as the update, so both are done, with the text as typed (#543).
     if (intent.action === "status") {
