@@ -57,6 +57,17 @@ export function stripMention(text: string): string {
 }
 
 /**
+ * "cancel the resolve", "don't resolve" (#722): asks to drop a pending resolve
+ * request. The classifier has no such action, so the router handles it directly.
+ */
+export function isCancelResolveCommand(raw: string): boolean {
+  const text = stripMention(raw).trim().toLowerCase();
+  if (!text || text.endsWith("?")) return false;
+  if (/\b(cancel|withdraw|abort|stop) (the |that |this |my |our )?(resolve|resolution|resolving)\b/.test(text)) return true;
+  return /^(please )?(don'?t|do not) resolve\b/.test(text);
+}
+
+/**
  * Is this mention a question to the bot rather than an instruction? "what is
  * the current status and who is leading?" is a question, even when a classifier
  * labels it `summarize`: the asker wants an answer addressed to them, not an

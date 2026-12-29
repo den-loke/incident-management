@@ -10,11 +10,13 @@ import {
 } from "../incidents/commands";
 import { INCIDENT_NAME_MAX, isBareDrillTag, titleTooLongText } from "../incidents/drills";
 import { visibleText } from "../incidents/visibleText";
+import { cancelResolveRequest } from "../incidents/jointResolve";
 import { publishHomeView } from "../stakeholders/service";
 import {
   buildIntentClassifier,
   applyIntent,
   explicitUpdateBody,
+  isCancelResolveCommand,
   isEmptyUpdateInstruction,
   isQuestion,
   isOtherIncidentsQuestion,
@@ -410,6 +412,20 @@ async function routeEvent(
         .postMessage(event.channel, `<@${event.user ?? "there"}> ${list}`, answerThreadTs(event))
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-open-incidents" };
+    }
+    // "cancel the resolve" / "don't resolve": drops a pending resolve request,
+    // as the Cancel button does. Otherwise it would be offered back as an update
+    // while the request stays pending (#722).
+    if (!typedUpdate && isCancelResolveCommand(event.text ?? "")) {
+      const cancelled = await cancelResolveRequest(env, row.incident_id, { by: event.user ?? "someone" });
+      await buildRouterSlack(env)
+        .postMessage(
+          event.channel,
+          `<@${event.user ?? "there"}> ${cancelled ? "Resolve request cancelled." : "There is no resolve request waiting, so nothing was cancelled."}`,
+          answerThreadTs(event),
+        )
+        .catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "cancel-resolve" };
     }
     if (isEmptyUpdateInstruction(event.text ?? "")) {
       await buildRouterSlack(env)
