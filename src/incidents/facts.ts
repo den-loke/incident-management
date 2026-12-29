@@ -91,6 +91,39 @@ function zonedDate(now: Date, tz: string): [number, number, number] {
   return [+p.year, +p.month, +p.day];
 }
 
+// Zone abbreviations people type after a time. Most name more than one zone
+// (CST, IST) or shift with the season (AEST in summer), so only the team's own
+// is read; the rest are refused rather than guessed (#721). The short ones and
+// EST must be in capitals: "est." and "et" are also ordinary words.
+const ZONE_ANY_CASE = /^(?:AE[SD]T|AC[SD]T|AW[SD]T|NZ[SD]T|EDT|[CMP][SD]T|AK[SD]T|HST|IST|BST|WES?T|CES?T|EES?T|MSK|SAST|PKT|JST|KST|SGT|HKT)$/i;
+const ZONE_CAPITALS = /^(?:EST|ET|CT|MT|PT)$/;
+const isZoneAbbreviation = (s: string) => ZONE_ANY_CASE.test(s) || ZONE_CAPITALS.test(s);
+
+/** Minutes east of UTC for "UTC", "GMT", "Z", "UTC+11", "GMT-3:30"; null when it isn't one. */
+function utcOffsetMinutes(zone: string): number | null {
+  const m = /^(?:(?:UTC|GMT)(?:([+-])(\d{1,2})(?::?(\d{2}))?)?|Z)$/i.exec(zone);
+  if (!m) return null;
+  const [h, mi] = [Number(m[2] ?? 0), Number(m[3] ?? 0)];
+  if (h > 14 || mi > 59) return null;
+  return (m[1] === "-" ? -1 : 1) * (h * 60 + mi);
+}
+
+/** True when `abbr` is what the team's zone is called at that instant (AEDT in a Melbourne summer). */
+function isTeamZoneName(abbr: string, iso: string, tz: string): boolean {
+  // Each locale only knows its own region's abbreviations.
+  return ["en-AU", "en-US", "en-GB", "en-NZ", "en-CA", "en-IN"].some((locale) =>
+    new Intl.DateTimeFormat(locale, { timeZone: tz, timeZoneName: "short" })
+      .formatToParts(new Date(iso))
+      .some((p) => p.type === "timeZoneName" && p.value.toUpperCase() === abbr.toUpperCase()),
+  );
+}
+
+/** The first word after a time reads as a zone or offset, so the time can't be taken as the team's. */
+function startsWithZone(rest: string): boolean {
+  const word = (rest.split(/\s/)[0] ?? "").replace(/^\(/, "").replace(/[):,\-–—]+$/, "");
+  return /^(?:UTC|GMT)(?:[+-]\d.*)?$/i.test(word) || word === "Z" || isZoneAbbreviation(word) || /^[+-]\d{1,2}:\d{2}$/.test(word);
+}
+
 /**
  * When a fact happened, from what a person typed. Accepts:
  * - "now";
@@ -98,8 +131,10 @@ function zonedDate(now: Date, tz: string): [number, number, number] {
  * - "YYYY-MM-DD HH:MM" in the team's zone;
  * - a clock time in the team's zone ("03:00", "3:05pm", "3am"): the most
  *   recent such time at or before now, so "03:00" typed at 06:00 is today
- *   and typed at 01:00 is yesterday.
- * Null when it can't be read.
+ *   and typed at 01:00 is yesterday;
+ * - either of the last two followed by UTC, GMT, an offset from them ("UTC+11")
+ *   or the team zone's own abbreviation (#721).
+ * Null when it can't be read, including any other zone.
  */
 export function parseFactTime(input: string, now: Date, tz: string): string | null {
   const s = input.trim();
@@ -107,6 +142,20 @@ export function parseFactTime(input: string, now: Date, tz: string): string | nu
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
     const t = parseTimeStrict(s);
     return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  }
+  const zoned = s.match(/^(.*(?:\d|[ap]m))\s*(?:\(([a-z][a-z0-9:+-]*)\)|((?:UTC|GMT|Z)(?:[+-][\d:]+)?|[a-z]{2,4}))$/i);
+  const zone = zoned?.[2] ?? zoned?.[3];
+  if (zoned && zone && !/^[ap]m$/i.test(zone)) {
+    const offset = utcOffsetMinutes(zone);
+    if (offset !== null) {
+      // Read it on a UTC clock moved by the offset, then move back.
+      const ms = offset * 60 * 1000;
+      const at = parseFactTime(zoned[1], new Date(now.getTime() + ms), "UTC");
+      return at && new Date(Date.parse(at) - ms).toISOString();
+    }
+    if (!isZoneAbbreviation(zone)) return null;
+    const at = parseFactTime(zoned[1], now, tz);
+    return at && isTeamZoneName(zone, at, tz) ? at : null;
   }
   const dated = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/);
   if (dated) {
@@ -138,14 +187,23 @@ export function parseFactTime(input: string, now: Date, tz: string): string | nu
 /**
  * Split "<when> <fact>" typed in Slack, e.g. "03:00 servers started crashing",
  * "3am: servers…", "2026-12-23 03:00 servers…". The longest leading time that
- * parses wins; a trailing ":" "," or "-" after the time is dropped.
+ * parses wins; a trailing ":" "," or "-" after the time is dropped. Null when a
+ * zone that can't be used follows the time: saving it in the team's zone would
+ * put the fact hours off (#721).
  */
 export function splitWhenAndFact(text: string, now: Date, tz: string): { occurredAt: string; body: string } | null {
   const words = text.trim().split(/\s+/);
-  for (let n = Math.min(2, words.length - 1); n >= 1; n--) {
-    const when = words.slice(0, n).join(" ").replace(/[:,\-–—]$/, "");
+  for (let n = Math.min(3, words.length - 1); n >= 1; n--) {
+    const typed = words.slice(0, n).join(" ");
+    const when = typed.replace(/[:,\-–—]$/, "");
     const at = parseFactTime(when, now, tz);
-    if (at) return { occurredAt: at, body: words.slice(n).join(" ").replace(/^[-:–—]\s*/, "") };
+    if (!at) continue;
+    const rest = words.slice(n).join(" ");
+    // "09:15: UTC clock drifted" and "now UTC …" have no zone after the time.
+    if (when === typed && !/^now$/i.test(when) && startsWithZone(rest)) return null;
+    // "09:15 UTC +11": an offset split from its UTC.
+    if (/(?:UTC|GMT)$/i.test(when) && /^[+-]\d{1,2}(?::?\d{2})?(?:\s|$)/.test(rest)) return null;
+    return { occurredAt: at, body: rest.replace(/^[-:–—]\s*/, "") };
   }
   return null;
 }

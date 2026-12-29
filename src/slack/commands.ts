@@ -485,7 +485,7 @@ async function tellNotSaved(env: Env, payload: SlashPayload, text: string): Prom
 /** `/incident update <text>` — post an update to THIS channel's incident. */
 const FACT_USAGE =
   "Usage: `/incident fact <when> <what happened>`. <when> is a time in " +
-  "{TZ}: `03:00`, `3am`, `2026-12-23 03:00`, or `now`. For example: " +
+  "{TZ}: `03:00`, `3am`, `2026-12-23 03:00`, or `now`. Add UTC for a UTC time: `03:00 UTC`. For example: " +
   "`/incident fact 03:00 checkout-api errors started climbing`.";
 
 /**
@@ -517,7 +517,7 @@ async function handleFact(payload: SlashPayload, arg: string, env: Env): Promise
 async function handleStarted(payload: SlashPayload, arg: string, env: Env): Promise<Response> {
   const tz = env.ONCALL_TZ || "UTC";
   const usage =
-    `Usage: \`/incident started <when>\`, where <when> is a time in ${tz}: \`03:00\`, \`3am\`, \`2026-12-23 03:00\` or \`now\`. ` +
+    `Usage: \`/incident started <when>\`, where <when> is a time in ${tz}: \`03:00\`, \`3am\`, \`2026-12-23 03:00\` or \`now\`. Add UTC for a UTC time: \`03:00 UTC\`. ` +
     "`/incident started clear` removes it.";
   const incidentId = await incidentForChannel(env, payload.channel_id);
   if (!incidentId) return ephemeral(NOT_INCIDENT_CHANNEL);
