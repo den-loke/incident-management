@@ -33,6 +33,20 @@ interface PriorItem {
   source: string | null;
 }
 
+/** Why an empty post-mortem isn't published; the web and Slack both say this (#725). */
+export const EMPTY_POSTMORTEM_MESSAGE =
+  "This post-mortem is empty, so it wasn't published. Publishing is final: write at least a summary first.";
+
+/**
+ * True when none of the four sections has anything a reader can see (#725).
+ * Action items don't count: a list of follow-ups doesn't say what happened.
+ */
+export function isEmptyPostmortem(
+  pm: Pick<Postmortem, "summary" | "impact" | "root_cause" | "contributing_factors">,
+): boolean {
+  return ![pm.summary, pm.impact, pm.root_cause, pm.contributing_factors].some((t) => visibleText(t));
+}
+
 /**
  * Post-mortem persistence over the Db port (unit-testable against FakeDb, real
  * D1 in the Worker). One post-mortem per incident. See ROADMAP.md.

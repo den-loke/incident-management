@@ -8,7 +8,7 @@
 // No new table, no builder, no writes.
 
 import type { Db } from "../status/sink";
-import { PostmortemStore } from "../postmortem/store";
+import { PostmortemStore, isEmptyPostmortem } from "../postmortem/store";
 import type { IncidentStatus } from "../status/types";
 
 export type ChecklistState = "done" | "pending" | "blocked";
@@ -50,7 +50,9 @@ export async function buildPostIncidentFlow(
   const trackerConfigured = opts.trackerConfigured ?? true;
 
   const resolved = incidentStatus === "resolved";
-  const drafted = pm !== null;
+  // A draft with nothing written isn't drafted yet, and can't be published (#725).
+  const empty = pm !== null && pm.status !== "published" && isEmptyPostmortem(pm);
+  const drafted = pm !== null && !empty;
   const captured = items.length > 0;
   const anyItems = captured;
   const allFiled = anyItems && items.every((i) => i.jira_key !== null && i.jira_key !== "");
@@ -84,7 +86,7 @@ export async function buildPostIncidentFlow(
       key: "drafted",
       label: "Post-mortem drafted",
       state: done(drafted),
-      detail: drafted ? "Drafted; editable in the web UI. Resolving keeps what is already written." : "Drafts on resolve.",
+      detail: drafted ? "Drafted; editable in the web UI. Resolving keeps what is already written." : empty ? "The draft is empty. Write at least a summary before publishing." : "Drafts on resolve.",
     },
     {
       key: "action_items",

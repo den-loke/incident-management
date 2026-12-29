@@ -362,6 +362,28 @@ describe("post-mortem API", () => {
     expect(audits?.n).toBe(1);
   });
 
+  it("won't publish an empty post-mortem; it can still be saved, then filled in and published (#725)", async () => {
+    const c = await cookie();
+    const id = await declareAndResolve(c);
+    // Zero-width characters and action items alone don't count as written.
+    const empty = { summary: "", impact: " \n ", root_cause: "\u200B", contributing_factors: "", action_items: ["Add an alert"] };
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, empty)).status).toBe(200);
+
+    const refused = await req("POST", `/api/incidents/${id}/postmortem/publish`, c);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "empty_postmortem", message: expect.stringContaining("empty") });
+    const draft = (await (await req("GET", `/api/incidents/${id}/postmortem`, c)).json()) as PostmortemWithItems;
+    expect(draft).toMatchObject({ status: "draft", published_at: null });
+    const audits = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'postmortem.publish' AND target_id = ?",
+    ).bind(id).first<{ n: number }>();
+    expect(audits?.n).toBe(0);
+
+    // Any one section is enough.
+    expect((await req("PUT", `/api/incidents/${id}/postmortem`, c, { root_cause: "Bad config push" })).status).toBe(200);
+    expect((await req("POST", `/api/incidents/${id}/postmortem/publish`, c)).status).toBe(200);
+  });
+
   it("won't publish while the incident is open, or with no post-mortem (#195)", async () => {
     const c = await cookie();
     const d = (await (await req("POST", "/api/incidents", c, { name: "Still burning" })).json()) as {

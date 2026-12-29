@@ -3,7 +3,7 @@
 import { recordAudit } from "../../audit/log";
 import type { IncidentStatus } from "../../status/types";
 import { D1Db } from "../../status/d1";
-import { PostmortemStore } from "../../postmortem/store";
+import { EMPTY_POSTMORTEM_MESSAGE, PostmortemStore, isEmptyPostmortem } from "../../postmortem/store";
 import { generatePostmortemDraft } from "../../postmortem/service";
 import { buildPostIncidentFlow } from "../../postmortem/postIncidentFlow";
 import { buildIssueTracker } from "../../clients/jira";
@@ -144,6 +144,11 @@ export const postmortemRoutes: Route[] = [
     // nothing: no new published time, audit entry or action-item export (#308).
     if (row.pm_status === "published") return json({ ok: true, already_published: true });
     const store = new PostmortemStore(db);
+    // Publishing is final, so an empty draft is refused, not locked in (#725).
+    const draft = await store.get(incidentId);
+    if (draft && isEmptyPostmortem(draft)) {
+      return json({ error: "empty_postmortem", message: EMPTY_POSTMORTEM_MESSAGE }, 409);
+    }
     await store.publish(incidentId);
     await recordAudit(env, {
       actor: `web:${session.user_id}`,
