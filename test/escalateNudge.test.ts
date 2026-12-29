@@ -6,7 +6,7 @@ import { declareIncident } from "./declareHelper";
 import { __resetIncidentClientOverrides, __setIncidentClientOverrides } from "../src/incident";
 import { __setRolesSlackClient } from "../src/roles/service";
 import { __setDashboardSlackClient } from "../src/incidents/dashboard";
-import { escalateToUser, sweepEscalationNudges } from "../src/incidents/escalate";
+import { acknowledgeEscalation, escalateToUser, sweepEscalationNudges } from "../src/incidents/escalate";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
 
@@ -184,6 +184,24 @@ describe("unanswered escalations (#279)", () => {
     await routeSlackEvent(mention("<@U_BOT> escalate to <@U_CAROL> need eyes"), env as any);
     expect(slack.posted.some((p) => p.text.includes("is already here"))).toBe(false);
     expect((await sweepEscalationNudges(env as any, slack, new Date(Date.now() + 6 * MIN))).nudged).toBe(2);
+  });
+
+  it("joining or speaking after the resolve is not an acknowledgement (#737)", async () => {
+    // Old enough that the catch-up is not in its quiet period.
+    await env.DB.prepare("UPDATE incidents SET created_at = ? WHERE id = ?").bind(new Date(Date.now() - 10 * MIN).toISOString(), incidentId).run();
+    await routeSlackEvent(mention("<@U_BOT> escalate to <@U_ALICE> need eyes"), env as any);
+    await env.DB.prepare("UPDATE incidents SET status = 'resolved' WHERE id = ?").bind(incidentId).run();
+    const timeline = async () =>
+      (await env.DB.prepare("SELECT body FROM incident_updates WHERE incident_id = ? AND body LIKE '%answered the escalation%'").bind(incidentId).all()).results;
+    expect((await join("U_ALICE")).intent).toBe("catch-up");
+    await say("U_ALICE", "sorry, only just saw this");
+    expect(await acknowledgeEscalation(env as any, slack, incidentId, channelId, "U_ALICE")).toBe(false);
+    expect(slack.posted.filter((p) => p.text.includes("acknowledged the escalation"))).toEqual([]);
+    expect(await timeline()).toEqual([]);
+    const acks = await env.DB.prepare("SELECT 1 FROM audit_log WHERE target_id = ? AND action = 'incident.escalate.ack'").bind(incidentId).all();
+    expect(acks.results).toEqual([]);
+    // The private catch-up on joining stays.
+    expect(slack.ephemeral.some((e) => e.user === "U_ALICE" && e.text.includes("has been resolved"))).toBe(true);
   });
 
   it("stops watching once the incident is resolved", async () => {
