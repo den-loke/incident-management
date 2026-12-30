@@ -865,6 +865,7 @@ export function IncidentDetailPage({
               incidentId={incident.id}
               severity={incident.severity}
               routingPath={incident.routing_path}
+              status={incident.status}
               drill={!!incident.is_drill}
               pending={pending}
               onDone={onChange}

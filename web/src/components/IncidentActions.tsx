@@ -28,6 +28,8 @@ import {
 
 const OPEN_STATUSES: IncidentStatus[] = ["investigating", "identified", "monitoring"];
 
+import { startingStatus } from "@/lib/format";
+
 function ErrorLine({ msg }: { msg: string | null }) {
   if (!msg) return null;
   return <p className="mb-3 text-sm text-muted-foreground">Error: {msg}</p>;
@@ -262,6 +264,7 @@ export function IncidentActions({
   incidentId,
   severity,
   routingPath,
+  status: currentStatus,
   drill,
   pending,
   onDone,
@@ -270,6 +273,8 @@ export function IncidentActions({
 }: {
   incidentId: string;
   severity: string;
+  /** The incident's current status: the Post update list starts on it (#754). */
+  status?: string;
   routingPath?: string;
   /** Set when the banner is not shown elsewhere (cards in lists): render it here. */
   names?: Record<string, string>;
@@ -284,7 +289,7 @@ export function IncidentActions({
   const [mode, setMode] = useState<null | "update" | "resolve" | "force">(null);
   const [reason, setReason] = useState("accidental");
   const [body, setBody] = useState("");
-  const [status, setStatus] = useState<IncidentStatus>("monitoring");
+  const [status, setStatus] = useState<IncidentStatus>(startingStatus(currentStatus));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A saved update that didn't reach Slack (#452): shown after the dialog closes.
@@ -392,7 +397,10 @@ export function IncidentActions({
               : "flex items-center gap-2"
           }
         >
-          <Button variant="outline" size="sm" className={pinOnPhone ? "max-sm:flex-1" : undefined} onClick={() => setMode("update")}>
+          <Button variant="outline" size="sm" className={pinOnPhone ? "max-sm:flex-1" : undefined} onClick={() => {
+              setStatus(startingStatus(currentStatus));
+              setMode("update");
+            }}>
             Post update
           </Button>
           {pending ? null : (
