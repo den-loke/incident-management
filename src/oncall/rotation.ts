@@ -147,6 +147,31 @@ async function activeResponders(db: D1Db): Promise<Responder[]> {
 }
 
 /**
+ * The active responder after whoever holds the latest base shift starting before
+ * `beforeIso`, in rotation order (#746). Continuing from the holder, not from the
+ * week number, keeps the next week going to the next person after a roster change.
+ * The holder may be paused or removed: the next active person after their place in
+ * the order is used. Null when there is no earlier base shift.
+ */
+async function successorOfPrevious(db: D1Db, active: Responder[], beforeIso: string): Promise<Responder | null> {
+  const prev = await db.get<{ responder: string; sort_order: number | null }>(
+    `SELECT s.responder AS responder, r.sort_order AS sort_order
+       FROM oncall_shifts s LEFT JOIN oncall_responders r ON r.id = s.responder
+      WHERE s.is_override = 0 AND s.starts_at < ?
+      ORDER BY s.starts_at DESC LIMIT 1`,
+    [beforeIso],
+  );
+  if (!prev) return null;
+  const i = active.findIndex((r) => r.id === prev.responder);
+  if (i >= 0) return active[(i + 1) % active.length];
+  if (prev.sort_order == null) return null;
+  const after = active.find(
+    (r) => r.sort_order > prev.sort_order! || (r.sort_order === prev.sort_order && r.id > prev.responder),
+  );
+  return after ?? active[0];
+}
+
+/**
  * Ensure base (non-override) shifts exist from the current changeover forward
  * `weeksAhead` windows. Idempotent: only inserts a window that does not already
  * have a base shift starting at that instant. Safe to re-run (cron discipline).
@@ -182,8 +207,9 @@ export async function generateShifts(
     );
     if (existing) continue;
 
-    const idx = (windowIndexAtStart + w) % responders.length;
-    const responder = responders[((idx % responders.length) + responders.length) % responders.length];
+    const responder =
+      (await successorOfPrevious(db, responders, new Date(s.getTime() - 3 * 3600_000).toISOString())) ??
+      responders[(((windowIndexAtStart + w) % responders.length) + responders.length) % responders.length];
     await db.run(
       "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 0)",
       [uid("shift"), responder.id, startsAt, e.toISOString()],

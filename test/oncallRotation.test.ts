@@ -101,6 +101,45 @@ describe("on-call rotation", () => {
     expect(r.inserted).toBe(0);
   });
 
+  async function baseHolders() {
+    const q = await env.DB.prepare(
+      `SELECT responder FROM oncall_shifts WHERE is_override = 0 AND responder IN (?,?,?) ORDER BY starts_at`,
+    )
+      .bind(...ALL)
+      .all<{ responder: string }>();
+    return q.results.map((r) => r.responder);
+  }
+
+  it("after a roster change the next week goes to the next active person (#746)", async () => {
+    const t0 = new Date("2030-03-05T00:00:00Z");
+    await generateShifts(env as any, 1, t0);
+    const first = (await baseHolders())[0];
+    // Pause someone who is not on call, drop the future shifts as roster.ts does, regenerate.
+    const paused = ALL.find((id) => id !== first && id !== ALL[ALL.indexOf(first) + 1 > 2 ? 0 : ALL.indexOf(first) + 1])!;
+    await env.DB.prepare("UPDATE oncall_responders SET active = 0 WHERE id = ?").bind(paused).run();
+    await env.DB.prepare("DELETE FROM oncall_shifts WHERE is_override = 0 AND responder IN (?,?,?) AND starts_at > ?")
+      .bind(...ALL, t0.toISOString())
+      .run();
+    await generateShifts(env as any, 6, t0);
+    const holders = await baseHolders();
+    expect(holders.length).toBe(6);
+    expect(holders).not.toContain(paused);
+    for (let i = 1; i < holders.length; i++) expect(holders[i]).not.toBe(holders[i - 1]);
+    // Re-running adds nothing.
+    expect((await generateShifts(env as any, 6, t0)).inserted).toBe(0);
+  });
+
+  it("continues from a holder who is no longer active (#746)", async () => {
+    const t0 = new Date("2030-06-05T00:00:00Z");
+    await generateShifts(env as any, 1, t0);
+    const holder = (await baseHolders())[0];
+    await env.DB.prepare("UPDATE oncall_responders SET active = 0 WHERE id = ?").bind(holder).run();
+    await generateShifts(env as any, 3, t0);
+    const holders = await baseHolders();
+    expect(holders.slice(1)).not.toContain(holder);
+    expect(holders[1]).not.toBe(holders[2]);
+  });
+
   it("whoIsOnCall returns the responder covering an instant", async () => {
     await generateShifts(env as any, 4);
     const oc = await whoIsOnCall(env as any, new Date());
