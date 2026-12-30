@@ -32,13 +32,17 @@ export async function parseComponentIds(env: Env, v: unknown, strict = false): P
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new Error("components must be a list of component ids");
   const want = new Set(v as string[]);
-  const all = await new D1Db(env.DB).all<{ id: string }>(
-    "SELECT id FROM components WHERE archived_at IS NULL ORDER BY position, name",
+  const all = await new D1Db(env.DB).all<{ id: string; name: string }>(
+    "SELECT id, name FROM components WHERE archived_at IS NULL ORDER BY position, name",
   );
   const known = new Set(all.map((c) => c.id));
   if (strict) {
     const bad = [...want].filter((id) => !known.has(id));
-    if (bad.length) throw new Error(`unknown component: ${bad.join(", ")}`);
+    if (bad.length) {
+      // Name what can be picked (#740), like set_regions does, so an agent need not guess ids.
+      const allowed = all.map((c) => `${c.id} = ${c.name}`).join(", ") || "none";
+      throw new Error(`unknown component: ${bad.join(", ")}. Use component ids: ${allowed}`);
+    }
   }
   return all.map((c) => c.id).filter((id) => want.has(id));
 }

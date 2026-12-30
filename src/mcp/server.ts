@@ -556,7 +556,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: "set_components",
     description:
-      "Set which status-page components an open incident affects (by component id, as listed in the status payload). While it is open those components show as degraded on the Status page. An empty list clears them.",
+      "Set which status-page components an open incident affects (by component id; an unknown id is refused with the list of valid ids). While it is open those components show as degraded on the Status page. An empty list clears them.",
     inputSchema: {
       type: "object",
       properties: {

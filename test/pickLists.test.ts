@@ -226,6 +226,9 @@ describe("editable regions and components (#465)", () => {
 
     // Not pickable any more, by web declare or by agents.
     await expect(parseComponentIds(e, ["cmp_gift_cards"], true)).rejects.toThrow("unknown component");
+    // The refusal names what can be picked (#740): ids with names, archived left out.
+    await expect(parseComponentIds(e, ["Payments"], true)).rejects.toThrow(/cmp_ordering = Ordering \(app\)/);
+    await expect(parseComponentIds(e, ["Payments"], true)).rejects.not.toThrow(/cmp_gift_cards = /);
     expect(await parseComponentIds(e, ["cmp_gift_cards", "cmp_ordering"])).toEqual(["cmp_ordering"]);
     // Still listed (flagged) in the status payload, so old incidents name it.
     const status = (await (await call("GET", "/api/status", c)).json()) as {
