@@ -61,12 +61,14 @@ function IncidentRoute({ data, onChange }: { data: StatusResponse; onChange: () 
       cancelled = true;
     };
   }, [id, inList, data]);
-  if (inList) return <IncidentDetailPage id={id} data={data} onChange={onChange} />;
+  // Keyed by incident, so moving to another incident starts a fresh page: an editor
+  // left open on one never carries its values onto the next (#755).
+  if (inList) return <IncidentDetailPage key={id} id={id} data={data} onChange={onChange} />;
   if (extra === null || extra.id !== id) {
     return <p className="text-sm text-muted-foreground">Loading incident…</p>;
   }
   return (
-    <IncidentDetailPage id={id} data={extra.data === "missing" ? data : extra.data} onChange={onChange} />
+    <IncidentDetailPage key={id} id={id} data={extra.data === "missing" ? data : extra.data} onChange={onChange} />
   );
 }
 
