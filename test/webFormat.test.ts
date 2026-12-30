@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmt, fmtDate, isOverdue } from "../web/src/lib/format";
+import { fmt, fmtDate, isOverdue, startingStatus } from "../web/src/lib/format";
 
 describe("web date formatting (#217)", () => {
   it("omits the year for this year and adds it otherwise", () => {
@@ -20,5 +20,17 @@ describe("action item overdue (#283)", () => {
     expect(isOverdue({ done: false, due_at: "2026-12-05T12:00:00.000Z" }, now)).toBe(false);
     expect(isOverdue({ done: true, due_at: "2026-12-01T12:00:00.000Z" }, now)).toBe(false);
     expect(isOverdue({ done: false, due_at: null }, now)).toBe(false);
+  });
+});
+
+describe("Post update starting status (#754)", () => {
+  it("starts on the incident's own status", () => {
+    expect(startingStatus("investigating")).toBe("investigating");
+    expect(startingStatus("identified")).toBe("identified");
+    expect(startingStatus("monitoring")).toBe("monitoring");
+  });
+  it("falls back to investigating when unknown", () => {
+    expect(startingStatus(undefined)).toBe("investigating");
+    expect(startingStatus("resolved")).toBe("investigating");
   });
 });

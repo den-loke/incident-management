@@ -75,3 +75,8 @@ export function realIdentifiedAt(incident: {
   }
   return identified_at;
 }
+
+/** Where the Post update status list starts (#754): the incident's own status, so a plain update leaves it alone. */
+export function startingStatus(current?: string | null): "investigating" | "identified" | "monitoring" {
+  return current === "identified" || current === "monitoring" ? current : "investigating";
+}
