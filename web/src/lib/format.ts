@@ -25,6 +25,20 @@ export function fmtDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : datePart(d);
 }
 
+/**
+ * A follow-up's due date is a calendar day (#694): the UTC date part, never
+ * converted to the viewer's zone. "15 Jan" / "15 Jan 2027" (year when not the
+ * current year). Unparseable input is returned as-is.
+ */
+export function fmtDueDay(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  const month = MONTHS[Number(m[2]) - 1];
+  if (!month) return iso;
+  const year = Number(m[1]) === new Date().getFullYear() ? "" : ` ${m[1]}`;
+  return `${Number(m[3])} ${month}${year}`;
+}
+
 /** Seconds as "45s", "12m", "1h 33m", "2d 3h": the one duration style on the Insights page. */
 export function fmtSeconds(seconds: number | null): string {
   if (seconds == null) return "—";

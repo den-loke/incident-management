@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import { PersonPicker } from "@/components/PersonPicker";
 import * as api from "@/lib/api";
-import { fmtDate, isOverdue } from "@/lib/format";
+import { fmtDueDay, isOverdue } from "@/lib/format";
 
 export interface OwnedItem {
   id: string;
@@ -64,7 +64,7 @@ export function ActionItemMeta({ item, onSaved }: { item: OwnedItem; onSaved: ()
       <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>{ownerName ? `Owner ${ownerName}` : "No owner"}</span>
         <span>·</span>
-        <span>{item.due_at ? `Due ${fmtDate(item.due_at)}` : "No due date"}</span>
+        <span>{item.due_at ? `Due ${fmtDueDay(item.due_at)}` : "No due date"}</span>
         {overdue ? <Badge>Overdue</Badge> : null}
         {!item.done ? (
           <button type="button" className="underline underline-offset-2 hover:text-foreground hover:no-underline" onClick={() => setEditing((v) => !v)}>
