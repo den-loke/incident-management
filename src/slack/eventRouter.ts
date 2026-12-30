@@ -28,7 +28,7 @@ import {
   stepSeverity,
   stripMention,
 } from "../incidents/intent";
-import { leftOutNotice, noneDoneNotice, statusNote } from "../incidents/otherCommands";
+import { asksForSeveralIncidents, leftOutNotice, noneDoneNotice, statusNote } from "../incidents/otherCommands";
 import { answerMention } from "../incidents/answerer";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
@@ -456,7 +456,8 @@ async function routeEvent(
         const next = stepSeverity(cur as IncidentSeverity, step);
         if (!next) {
           const end = step > 0 ? "already the highest" : "already the lowest";
-          await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> The severity is ${end} it can go (${sevCode(cur)}). Nothing changed.`);
+          const others = await othersLeftAloneNotice(db, event.text ?? "", row.incident_id);
+          await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> The severity is ${end} it can go (${sevCode(cur)}). Nothing changed.${others ? ` ${others}` : ""}`);
           return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "severity-at-limit" };
         }
         stepped = { action: "severity", severity: next };
@@ -551,8 +552,16 @@ async function routeEvent(
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: `${intent.action}-missing` };
     }
     // On a resolved incident everything was refused, and the reply said so.
-    if (leftOut && outcome.applied !== "refused_resolved") {
-      await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> ${leftOut}`);
+    // "set both incidents to sev2" changed this one only; say so (#751). Not
+    // when it was refused (nothing was done), nor for an update: its text is a
+    // record of what happened, not a request.
+    const others =
+      outcome.applied === "update" || outcome.applied.startsWith("refused")
+        ? undefined
+        : await othersLeftAloneNotice(db, event.text ?? "", row.incident_id);
+    const notices = [others, outcome.applied === "refused_resolved" ? undefined : leftOut].filter(Boolean);
+    if (notices.length) {
+      await postRecordedAnswer(env, row.incident_id, event, `<@${event.user ?? "there"}> ${notices.join(" ")}`);
     }
     const MENTION_ACTION: Record<string, string> = {
       update: "incident.update.post",
@@ -682,6 +691,31 @@ export function wrongChannelText(
     `For ${other.incidentId}, use <#${other.channel}>. ` +
     `If you meant ${ownIncidentId}, send it again without the other id, or as ${updateForm} to post an update that mentions ${other.incidentId}.`
   );
+}
+
+/**
+ * What to add when a command asked for "both" or "all" incidents (#751): it only
+ * covered this channel's incident, and where the other open ones are. Undefined
+ * when it asked for no more than this one, or no other incident is open. Open
+ * drills count only from a drill's own channel, as in `openIncidentsAnswer`.
+ */
+export async function othersLeftAloneNotice(db: D1Db, text: string, ownIncidentId: string): Promise<string | undefined> {
+  if (!asksForSeveralIncidents(stripMention(text))) return undefined;
+  const rows = await db.all<{ id: string; channel: string }>(
+    `SELECT i.id AS id, MAX(c.channel) AS channel
+       FROM incidents i
+       JOIN incident_channels c ON c.incident_id = i.id
+      WHERE i.status != 'resolved' AND i.id != ?
+        AND (COALESCE(i.is_drill, 0) = 0 OR (SELECT is_drill FROM incidents WHERE id = ?) = 1)
+      GROUP BY i.id
+      ORDER BY i.created_at DESC`,
+    [ownIncidentId, ownIncidentId],
+  );
+  if (rows.length === 0) return undefined;
+  const SHOWN = 5;
+  const list = rows.slice(0, SHOWN).map((r) => `${r.id} in <#${r.channel}>`).join(", ");
+  const more = rows.length > SHOWN ? `, and ${rows.length - SHOWN} more` : "";
+  return `That only covered ${ownIncidentId}, this channel's incident. Other open incidents were left alone; send it in their own channels too if they need it: ${list}${more}.`;
 }
 
 /**
