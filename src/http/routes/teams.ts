@@ -5,8 +5,8 @@ import { D1Db } from "../../status/d1";
 import { resolveTeams, setTeamMember, isTeamKey } from "../../teams/service";
 import { StakeholderStore } from "../../stakeholders/store";
 import { resolveNames } from "../../slack/directory";
-import { Body, refuse, pathParam } from "../validate";
-import { json } from "../respond";
+import { Body, pathParam } from "../validate";
+import { json, phoneOf } from "../respond";
 import { authed, type Route } from "../router";
 
 export const teamRoutes: Route[] = [
@@ -37,7 +37,7 @@ export const teamRoutes: Route[] = [
   // as with the app-managed response teams.
   // POST /api/drill-teams/:key/members {user_id, phone?} · DELETE /api/drill-teams/:key/members/:user_id
   authed(["POST", "DELETE"], /^\/api\/drill-teams\/([^/]+)\/members(?:\/([^/]+))?$/, async ({ request, env, session, params }) => {
-    const { isDrillTeamKey, isPhone, addDrillTeamMember, removeDrillTeamMember } = await import("../../teams/drill");
+    const { isDrillTeamKey, addDrillTeamMember, removeDrillTeamMember } = await import("../../teams/drill");
     const key = pathParam(params[1]);
     if (!isDrillTeamKey(key)) return json({ error: "unknown_team" }, 404);
     const b = request.method === "POST" ? await Body.from(request) : null;
@@ -48,12 +48,7 @@ export const teamRoutes: Route[] = [
     let changed: boolean;
     if (request.method === "POST") {
       // Absent: keep the member's phone. null or "": clear it. Otherwise E.164.
-      let phone = b!.nullableString("phone", "phone_invalid");
-      if (phone === "") phone = null;
-      if (phone) {
-        phone = phone.replace(/[\s()-]/g, "");
-        if (!isPhone(phone)) refuse("phone_invalid", { message: "Use the international format, for example +61412345678." });
-      }
+      const phone = phoneOf(b!, "phone_invalid");
       changed = (await addDrillTeamMember(env, key, userId, phone)) !== "noop";
     } else {
       changed = await removeDrillTeamMember(env, key, userId);

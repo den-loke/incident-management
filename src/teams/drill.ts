@@ -36,11 +36,6 @@ export function isDrillTeamKey(v: unknown): v is DrillTeamKey {
   return v === "engineering" || v === "support" || v === "stakeholders";
 }
 
-/** E.164, as the on-call roster stores it. */
-export function isPhone(v: string): boolean {
-  return /^\+[1-9]\d{6,14}$/.test(v);
-}
-
 interface Row {
   team_key: DrillTeamKey;
   slack_user_id: string;

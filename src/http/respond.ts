@@ -5,6 +5,7 @@ import type { Env } from "../env";
 import { parseComponentIds } from "../incidents/incidentComponents";
 import { INCIDENT_STATUSES, type IncidentStatus } from "../status/types";
 import { D1Db } from "../status/d1";
+import { cleanPhone, isPhone } from "../oncall/phone";
 import { type Body, refuse } from "./validate";
 
 export function json(body: unknown, status = 200): Response {
@@ -43,6 +44,20 @@ export const WEB_NAME_MAX = 200;
 export const WEB_TEXT_MAX = 10000;
 /** Longest responder phone accepted (E.164 is at most 16 characters). */
 export const PHONE_MAX = 32;
+
+/**
+ * A body's `phone`, cleaned to E.164 (#747). Absent: undefined (keep what is
+ * stored). null or blank: null (clear it). Anything that isn't an
+ * international number is refused with `code` and a message saying so.
+ */
+export function phoneOf(b: Body, code: string, opts: { max?: number } = {}): string | null | undefined {
+  const raw = b.nullableString("phone", code, opts);
+  if (raw === undefined || raw === null) return raw;
+  const phone = cleanPhone(raw);
+  if (!phone) return null;
+  if (!isPhone(phone)) refuse(code, { message: "Use the international format, for example +61412345678." });
+  return phone;
+}
 
 export function isIncidentStatus(v: unknown): v is IncidentStatus {
   return (

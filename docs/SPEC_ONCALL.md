@@ -38,7 +38,7 @@ eligible only if `active = 1`.
 ```
 id          TEXT PRIMARY KEY          -- Slack user id (U...)
 name        TEXT NOT NULL
-phone       TEXT                      -- E.164 (+61...) for Twilio SMS/voice; NULL = Slack-only
+phone       TEXT                      -- E.164 (+61...) for Twilio SMS/voice; NULL = Slack-only; checked on save
 active      INTEGER NOT NULL DEFAULT 1
 sort_order  INTEGER NOT NULL DEFAULT 0  -- rotation order
 ```
@@ -177,7 +177,7 @@ interface Notifier { page(target: Responder, alert: Alert, level: number): Promi
 `oncall_ack` logic:
 - **SMS ack**: responder replies `Y`/`ACK` → Twilio inbound webhook `POST /api/twilio/sms`
   (signature-validated with `ONCALL_TWILIO_AUTH_TOKEN` via Twilio's `X-Twilio-Signature`).
-  Match the sender's `phone` → open alert → ack.
+  Match the sender's `phone` (ignoring spaces in older stored numbers) → open alert → ack.
 - **Voice ack**: TwiML "press 1 to acknowledge" → `POST /api/twilio/voice`; a `Digits=1`
   gather acks. Correlate by `provider_sid`.
 Both set `acked_at/acked_by` and stop the ladder, identical to the Slack button — ack
