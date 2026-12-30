@@ -121,6 +121,26 @@ describe("web body validation", () => {
     expect((await call("PATCH", `/api/oncall/responders/${RESP}`, { phone: null })).status).toBe(200); // null still clears
   });
 
+  it("responders: a phone is saved without spaces, and one that isn't international is refused (#747)", async () => {
+    const stored = async () =>
+      (await new D1Db(env.DB).get<{ phone: string | null }>("SELECT phone FROM oncall_responders WHERE id = ?", [RESP]))?.phone;
+    const refused = { status: 400, body: { error: "invalid_phone", message: expect.stringContaining("international format") } };
+    for (const phone of ["0412345678", "call me", "+0412345678"]) {
+      expect(await call("POST", "/api/oncall/responders", { id: RESP, name: "Val", phone })).toMatchObject(refused);
+    }
+    expect(await stored()).toBeUndefined(); // nobody was added
+    expect((await call("POST", "/api/oncall/responders", { id: RESP, name: "Val", phone: "+61 412 345 678" })).status).toBe(201);
+    expect(await stored()).toBe("+61412345678");
+    expect(await call("PATCH", `/api/oncall/responders/${RESP}`, { phone: "0412345678" })).toMatchObject(refused);
+    expect(await stored()).toBe("+61412345678");
+    expect((await call("PATCH", `/api/oncall/responders/${RESP}`, { phone: "\u202a+1 (415) 555\u20110100\u202c" })).status).toBe(200);
+    expect(await stored()).toBe("+14155550100");
+    expect((await call("PATCH", `/api/oncall/responders/${RESP}`, { name: "Val 2" })).status).toBe(200); // not sent: kept
+    expect(await stored()).toBe("+14155550100");
+    expect((await call("PATCH", `/api/oncall/responders/${RESP}`, { phone: "" })).status).toBe(200);
+    expect(await stored()).toBeNull();
+  });
+
   it("responders: a reorder list with a non-id item is refused, not shifted", async () => {
     expect(await call("POST", "/api/oncall/responders/reorder", { ids: [RESP, 7] })).toMatchObject({ status: 400, body: { error: "invalid_ids" } });
     expect(await call("POST", "/api/oncall/responders/reorder", {})).toMatchObject({ status: 400, body: { error: "invalid_ids" } });

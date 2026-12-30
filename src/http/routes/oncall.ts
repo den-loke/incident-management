@@ -12,7 +12,7 @@ import { addResponder, updateResponder, removeResponder, reorderResponders, sync
 import { buildOncallSection } from "../../oncall/webApi";
 import { resolveNames } from "../../slack/directory";
 import { Body, isString, refuse, pathParam } from "../validate";
-import { collectUserIds, json, PHONE_MAX, WEB_NAME_MAX } from "../respond";
+import { collectUserIds, json, PHONE_MAX, phoneOf, WEB_NAME_MAX } from "../respond";
 import { authed, type Route } from "../router";
 
 // Same bound as a maintenance window: a typo in the year must not pin one
@@ -111,7 +111,7 @@ export const oncallRoutes: Route[] = [
     // A wrong-typed name or phone is refused; it used to be dropped (a phone of
     // the wrong type silently became "no phone").
     const name = b.string("name", "invalid_name", { max: WEB_NAME_MAX });
-    const phone = b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }) ?? null;
+    const phone = phoneOf(b, "invalid_phone", { max: PHONE_MAX }) ?? null;
     try {
       const r = await addResponder(env, { id, name, phone });
       await recordAudit(env, {
@@ -148,7 +148,7 @@ export const oncallRoutes: Route[] = [
       const b = await Body.from(request);
       const edit = {
         name: b.string("name", "invalid_name", { max: WEB_NAME_MAX }),
-        phone: b.nullableString("phone", "invalid_phone", { max: PHONE_MAX }),
+        phone: phoneOf(b, "invalid_phone", { max: PHONE_MAX }),
         active: b.boolean("active", "invalid_active"),
       };
       let r;

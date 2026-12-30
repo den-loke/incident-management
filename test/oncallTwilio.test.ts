@@ -223,6 +223,23 @@ describe("Twilio inbound ack webhooks", () => {
     expect((await sweepEscalations(env as any)).escalated).toBe(0);
   });
 
+  it("SMS reply Y acks when the stored number still has spaces (#747)", async () => {
+    await env.DB.prepare("UPDATE oncall_responders SET phone = '+61 400 000 001' WHERE id = ?").bind(RESP[0]).run();
+    const alert = await newAlert();
+    await escalateNew(env as any, alert);
+    const url = "https://x/api/twilio/sms";
+    const params = { From: PHONE_A, Body: "Y" };
+    const res = await SELF.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "X-Twilio-Signature": await sign(url, params) },
+      body: new URLSearchParams(params).toString(),
+    });
+    expect(res.status).toBe(200);
+    const a = await env.DB.prepare("SELECT status FROM oncall_alerts WHERE id = ?")
+      .bind(alert.id).first<{ status: string }>();
+    expect(a?.status).toBe("ack");
+  });
+
   it("SMS with a bad signature is rejected 403 and does not ack", async () => {
     const alert = await newAlert();
     await escalateNew(env as any, alert);

@@ -23,6 +23,7 @@ import {
   releasePromotion,
   resolveEndedDrillPages,
 } from "./alertStore";
+import { cleanPhone } from "./phone";
 import { whoIsOnCall, nextResponder, type Responder } from "./rotation";
 import { pageAlert, notifyPromotion, recordAlertMessage, refreshAlertMessages } from "./notifier";
 
@@ -473,10 +474,12 @@ export async function ackAlertByPhone(
   fromPhone: string,
 ): Promise<AckOutcome> {
   const db = new D1Db(env.DB);
-  const responder = await db.get<{ id: string }>(
-    "SELECT id FROM oncall_responders WHERE phone = ? LIMIT 1",
-    [fromPhone],
+  // Numbers saved before the rotation checked them may still hold spaces, so
+  // compare them cleaned (#747). An exact match wins.
+  const withPhone = await db.all<{ id: string; phone: string }>(
+    "SELECT id, phone FROM oncall_responders WHERE phone IS NOT NULL AND phone != ''",
   );
+  const responder = withPhone.find((r) => r.phone === fromPhone) ?? withPhone.find((r) => cleanPhone(r.phone) === fromPhone);
   if (!responder) return { result: "ignored", reason: "no_open_escalation" };
   // Newest firing alert whose ladder targeted this responder.
   const esc = await db.get<{ alert_id: string }>(
