@@ -176,3 +176,34 @@ export function noneDoneNotice(text: string): string | undefined {
   const kinds = new Set(typedCommands(text).map((c) => c.kind));
   return kinds.size > 1 ? leftOutNotice(text, "none") : undefined;
 }
+
+/** "both incidents", "all of the open incidents", "every incident". */
+const SEVERAL = String.raw`(?:(?:both|all)(?:\s+of)?(?:\s+(?:the|these|those|our|two|three|other|open|active|ongoing|current|live)){0,3}\s+incidents|(?:every|each)(?:\s+(?:open|active|ongoing|current|live))?\s+incident)\b`;
+/** The same clause starts as CLAUSE, except after a colon: that text is a note, not a command. */
+const NOT_NOTE = CLAUSE.replace("[,;:.!?]", "[,;.!?]");
+const CLAUSE_END = String.raw`\s*(?:$|[,;.!?\n]|(?:and|then|also|plus|please|pls|now)\b)`;
+
+const SEVERAL_COMMANDS: string[] = [
+  // "set both incidents to sev2", "raise the severity of all incidents", "resolve every incident"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|resolve|close|escalate)\s+(?:(?:the\s+)?(?:severity|sev|status|response|route)\s+(?:of|for|on|in)\s+)?${SEVERAL}`,
+  // "set both to sev2", "mark both as identified", "resolve both"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark)\s+both\s+(?:to|as)\b`,
+  String.raw`${NOT_NOTE}(?:resolve|close)\s+both${CLAUSE_END}`,
+  // "set severity to sev2 on both incidents", "page @A for all incidents"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|request|escalate|page|pull\s+in)\s[^,;:.!?\n]{1,120}?\s(?:on|for|in|across)\s+${SEVERAL}${CLAUSE_END}`,
+  // "both incidents are now monitoring", only as the whole start of the message
+  String.raw`^${SEVERAL}\s+(?:are|is|should\s+be)\s+(?:now\s+)?(?:${STATUS}|resolved\b|${LEVEL}|support[\s-]only\b)`,
+];
+
+/**
+ * Does a command ask for more than one incident without naming them (#751)?
+ * A command only ever changes its own channel's incident, so the asker must be
+ * told the others were left alone. Text after "update:" is the responder's own
+ * record and never counts, nor does "both" about something else ("both regions
+ * are down"). Expects the bot mention already stripped.
+ */
+export function asksForSeveralIncidents(text: string): boolean {
+  if (text.length > MAX_LENGTH) return false;
+  const command = text.split(/\bupdate\s*:/i)[0].trim();
+  return SEVERAL_COMMANDS.some((p) => new RegExp(p, "i").test(command));
+}

@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, mentionEscalateTargets, OpenAiIntentClassifier, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { isOnlyCommand, leftOutNotice, noneDoneNotice, statusNote } from "../src/incidents/otherCommands";
+import { asksForSeveralIncidents, isOnlyCommand, leftOutNotice, noneDoneNotice, statusNote } from "../src/incidents/otherCommands";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "./declareHelper";
 import {
@@ -939,6 +939,90 @@ describe("conversational control — router dispatch", () => {
       expect(await snapshot(a.incidentId), cmd).toEqual(before.a);
       expect(await snapshot(b.incidentId), cmd).toEqual(before.b);
     }
+  });
+
+  it("asksForSeveralIncidents: commands for both or all incidents, not talk about them (#751)", () => {
+    for (const yes of [
+      "set both incidents to sev2",
+      "mark both incidents as identified",
+      "resolve both incidents",
+      "please resolve all open incidents",
+      "can you set all of the incidents to sev1?",
+      "raise the severity of both incidents",
+      "set severity to sev2 on both incidents",
+      "escalate to <@UA> for both incidents",
+      "set both to sev2",
+      "mark both as monitoring",
+      "resolve both",
+      "close every incident",
+      "both incidents are now monitoring",
+      "set severity to sev2, and resolve both incidents",
+    ]) {
+      expect(asksForSeveralIncidents(yes), yes).toBe(true);
+    }
+    for (const no of [
+      "set severity to sev2",
+      "set severity to sev2, both regions are down",
+      "both regions are down",
+      "set status to identified: both incidents share a cause",
+      "set status to identified: resolve both incidents next",
+      "set status to identified and update: set both incidents to sev2 earlier",
+      "update: resolve both incidents",
+      "escalate to <@UA> because both incidents are getting worse",
+      "resolve both database errors",
+      "set the severity to sev2 for both regions",
+      "both incidents are caused by the same deploy",
+    ]) {
+      expect(asksForSeveralIncidents(no), no).toBe(false);
+    }
+    // Pasted output can't make the patterns slow.
+    const t = Date.now();
+    asksForSeveralIncidents("set " + "both of the ".repeat(240));
+    asksForSeveralIncidents("and ".repeat(740));
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  it("a command for BOTH incidents changes this one and says the other was left alone (#751)", async () => {
+    const a = await declareInChannel("CV both own");
+    const b = await declareInChannel("CV both other");
+    const before = await snapshot(b.incidentId);
+    for (const [cmd, intent] of [
+      ["set both incidents to sev2", "severity"],
+      ["mark both incidents as identified", "status"],
+      ["resolve both incidents", "resolve"],
+    ]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
+      expect(res, cmd).toMatchObject({ action: "mention-actioned", incidentId: a.incidentId, intent });
+      const notices = slack.posted.filter((p) => p.text.includes(`only covered ${a.incidentId}`));
+      expect(notices, cmd).toHaveLength(1);
+      expect(notices[0].channel).toBe(a.channelId);
+      expect(notices[0].text).toContain(`${b.incidentId} in <#${b.channelId}>`);
+      expect(await snapshot(b.incidentId), cmd).toEqual(before);
+    }
+    expect(await snapshot(a.incidentId)).toMatchObject({ severity: "sev2", status: "identified" });
+  });
+
+  it("no left-alone note for a command about this incident, or an update that mentions both (#751)", async () => {
+    const a = await declareInChannel("CV both none");
+    await declareInChannel("CV both none other");
+    slack.posted.length = 0;
+    for (const cmd of ["set severity to sev2", "update: resolve both incidents once the vendor replies"]) {
+      await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`), env as any);
+    }
+    expect(slack.posted.some((p) => p.text.includes("only covered"))).toBe(false);
+  });
+
+  it("no left-alone note when no other incident is open (#751)", async () => {
+    const a = await declareInChannel("CV both alone");
+    const db = new D1Db(env.DB);
+    const open = await db.all<{ id: string; status: string }>("SELECT id, status FROM incidents WHERE status != 'resolved' AND id != ?", [a.incidentId]);
+    for (const o of open) await db.run("UPDATE incidents SET status = 'resolved' WHERE id = ?", [o.id]);
+    slack.posted.length = 0;
+    await routeSlackEvent(mention(a.channelId, "<@U_BOT> set both incidents to sev2"), env as any);
+    for (const o of open) await db.run("UPDATE incidents SET status = ? WHERE id = ?", [o.status, o.id]);
+    expect((await snapshot(a.incidentId)).severity).toBe("sev2");
+    expect(slack.posted.some((p) => p.text.includes("only covered"))).toBe(false);
   });
 
   it("commands naming the channel's OWN incident, or an id that is no incident, still work (#323)", async () => {
