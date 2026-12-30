@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { D1Db } from "../src/status/d1";
 import { PostmortemStore } from "../src/postmortem/store";
 import type { PostmortemDraft } from "../src/postmortem/types";
@@ -266,6 +266,29 @@ describe("PostmortemStore", () => {
       }
       const r = await new PostmortemStore(new SaveBeforeWrite(env.DB)).trySaveDraft("inc_pm", draft({ summary: "Mine" }), first.updated_at);
       expect(r).toMatchObject({ saved: false, stale: true });
+      const now = await store.get("inc_pm");
+      expect(now?.impact).toBe("Someone else");
+      expect(now?.action_items.map((a) => a.description)).toEqual(["Only theirs"]);
+    });
+
+    it("a refused save leaves the other person's follow-ups alone even in the same millisecond (#750)", async () => {
+      const first = await store.saveDraft("inc_pm", draft({ action_items: ["Mine 1", "Mine 2"] }));
+      await tick();
+      class SaveBeforeWrite extends D1Db {
+        async batch(stmts: { sql: string; params?: unknown[] }[]) {
+          await store.trySaveDraft("inc_pm", draft({ impact: "Someone else", action_items: ["Only theirs"] }), first.updated_at);
+          return super.batch(stmts);
+        }
+      }
+      // Freeze the clock so both saves get the same millisecond.
+      const fixed = new Date().toISOString();
+      const toIso = vi.spyOn(Date.prototype, "toISOString").mockReturnValue(fixed);
+      try {
+        const r = await new PostmortemStore(new SaveBeforeWrite(env.DB)).trySaveDraft("inc_pm", draft({ summary: "Mine" }), first.updated_at);
+        expect(r).toMatchObject({ saved: false, stale: true });
+      } finally {
+        toIso.mockRestore();
+      }
       const now = await store.get("inc_pm");
       expect(now?.impact).toBe("Someone else");
       expect(now?.action_items.map((a) => a.description)).toEqual(["Only theirs"]);

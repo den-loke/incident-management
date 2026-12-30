@@ -107,7 +107,14 @@ export class PostmortemStore {
       return { saved: false, stale: true, pm: existing };
     }
 
-    const now = nowIso();
+    // A guarded save is told apart from another save by its stamp, so the stamp
+    // must be this save's alone: three random digits past the millisecond keep
+    // two saves in the same millisecond from sharing one (#750). Still an ISO
+    // time, and only ever compared for equality.
+    const guarded = !!existing && baseUpdatedAt !== undefined;
+    const now = guarded
+      ? nowIso().replace("Z", `${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}Z`)
+      : nowIso();
     // Remember each existing item's state so an edit doesn't wipe it. Read
     // outside the write below; a stale read can only cost a pairing, never
     // mix two saves' lists.
@@ -147,7 +154,7 @@ export class PostmortemStore {
     // With a base time, the upsert only writes if the stored draft still has it
     // (#711); the item statements then follow only if it did write (its
     // updated_at is now this save's `now`).
-    const guard = !!existing && baseUpdatedAt !== undefined;
+    const guard = guarded;
     const wrote = guard ? " AND p.updated_at = ?" : "";
     const wroteArg = guard ? [now] : [];
     const stmts: { sql: string; params: unknown[] }[] = [
