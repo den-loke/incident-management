@@ -1,32 +1,49 @@
 import { EmptyState } from "@/components/ui/page";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Select } from "@/components/ui/form";
 import * as api from "@/lib/api";
+import { startLoad } from "@/lib/load";
 import type { FollowUp } from "@/types";
 import { Link } from "@/lib/router";
 import { ActionItemMeta } from "@/components/ActionItemMeta";
 
 function FollowUps() {
-  const [items, setItems] = useState<FollowUp[]>([]);
+  // null until the first answer, and again after a failed load.
+  const [items, setItems] = useState<FollowUp[] | null>(null);
   const [onlyOpen, setOnlyOpen] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
+  // Bumped after a save, to load the list again for whatever is selected by then.
+  const [reloads, setReloads] = useState(0);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [toggleErr, setToggleErr] = useState<string | null>(null);
 
-  const load = useCallback((open: boolean) => {
-    api.fetchFollowUps(open).then(setItems).catch((e) => setErr(String((e as Error).message)));
-  }, []);
-  useEffect(() => load(onlyOpen), [load, onlyOpen]);
+  useEffect(() => {
+    setLoadErr(null);
+    setToggleErr(null);
+    return startLoad(
+      () => api.fetchFollowUps(onlyOpen),
+      setItems,
+      (message) => {
+        setItems(null);
+        setLoadErr(message);
+      },
+    );
+  }, [onlyOpen, reloads]);
+
+  function setDone(id: string, done: boolean) {
+    setItems((all) => all && all.map((x) => (x.id === id ? { ...x, done } : x)));
+  }
 
   async function toggle(f: FollowUp) {
     const done = !f.done;
-    setErr(null);
-    setItems((all) => all.map((x) => (x.id === f.id ? { ...x, done } : x)));
+    setToggleErr(null);
+    setDone(f.id, done);
     try {
       await api.toggleActionItem(f.id, done);
     } catch (e) {
-      setItems((all) => all.map((x) => (x.id === f.id ? { ...x, done: f.done } : x)));
-      setErr(String((e as Error).message));
+      setDone(f.id, f.done);
+      setToggleErr(String((e as Error).message));
     }
   }
 
@@ -44,10 +61,13 @@ function FollowUps() {
           <option value="all">All</option>
         </Select>
       </div>
+      {toggleErr && <p className="mb-2 text-sm text-muted-foreground" role="alert">Couldn’t save that change: {toggleErr}</p>}
       <Card>
         <CardContent className="p-0">
-          {err ? (
-            <p className="px-4 py-3 text-sm text-muted-foreground">Error: {err}</p>
+          {loadErr ? (
+            <p className="px-4 py-3 text-sm text-muted-foreground">Error: {loadErr}</p>
+          ) : !items ? (
+            <p className="px-4 py-3 text-sm text-muted-foreground">Loading…</p>
           ) : items.length === 0 ? (
             <EmptyState title={onlyOpen ? "Nothing outstanding" : "No action items yet"}>
               Action items are added in an incident’s post-mortem (open a resolved incident, then its Post-mortem section).
@@ -72,7 +92,7 @@ function FollowUps() {
                       </Link>
                       {f.jira_key ? ` · ${f.jira_key}` : ""}
                     </p>
-                    <ActionItemMeta item={f} onSaved={() => load(onlyOpen)} />
+                    <ActionItemMeta item={f} onSaved={() => setReloads((n) => n + 1)} />
                   </div>
                 </div>
               </div>

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import * as api from "@/lib/api";
+import { startLoad } from "@/lib/load";
 import type { Insights, InsightsBucket } from "@/types";
 import { SEVERITY_LABEL, ROUTING_PATH_LABEL, type IncidentSeverity, type RoutingPath } from "@/types";
 
@@ -40,14 +41,17 @@ export function InsightsSection({ period }: { period: string }) {
   const [data, setData] = useState<Insights | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const load = useCallback((p: string) => {
-    api
-      .fetchInsights(p)
-      .then(setData)
-      .catch((e) => setErr(String((e as Error).message)));
-  }, []);
-
-  useEffect(() => load(period), [load, period]);
+  useEffect(() => {
+    setErr(null);
+    return startLoad(
+      () => api.fetchInsights(period),
+      setData,
+      (message) => {
+        setData(null);
+        setErr(message);
+      },
+    );
+  }, [period]);
 
   if (err) {
     return (
