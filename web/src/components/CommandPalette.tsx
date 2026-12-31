@@ -13,6 +13,7 @@ import { navigate, useRoute } from "@/lib/router";
 import { NAV } from "@/components/AppShell";
 import { SEVERITY_LABEL, INCIDENT_LABEL, type StatusResponse } from "@/types";
 import { askQuestion, type AskResponse } from "@/lib/api";
+import { orderPaletteRows } from "@/lib/paletteOrder";
 
 type CommandGroup = "Ask" | "Navigation" | "Incidents" | "Actions";
 
@@ -186,9 +187,9 @@ export function CommandPalette({
     if (q.length >= 3) {
       const askCmd: Command = { id: "ask", group: "Ask", title: `Ask: ${q}`, hint: "answers from incident data", run: () => runAsk(q) };
       // A question (or no other match) puts Ask first; otherwise it trails.
-      return q.includes(" ") || q.endsWith("?") || hits.length === 0 ? [askCmd, ...hits] : [...hits, askCmd];
+      return orderPaletteRows(q.includes(" ") || q.endsWith("?") || hits.length === 0 ? [askCmd, ...hits] : [...hits, askCmd], q);
     }
-    return hits;
+    return orderPaletteRows(hits, q);
   }, [commands, query, runAsk, path]);
 
   // Reset transient state each time the palette opens.
@@ -238,9 +239,8 @@ export function CommandPalette({
   if (!open) return null;
 
   // Render in grouped order while keeping a single flat index for navigation.
-  const order: CommandGroup[] = filtered[0]?.group === "Ask"
-    ? ["Ask", "Actions", "Incidents", "Navigation"]
-    : ["Actions", "Incidents", "Navigation", "Ask"];
+  // `filtered` is already in drawn order (#758), so the flat index below matches it.
+  const order: CommandGroup[] = [...new Set(filtered.map((c) => c.group))];
   let flat = -1;
 
   return (
@@ -261,6 +261,7 @@ export function CommandPalette({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setActive(0);
             setAsk(null);
           }}
           onKeyDown={onKeyDown}
