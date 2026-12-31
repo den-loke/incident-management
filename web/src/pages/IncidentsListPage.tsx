@@ -112,13 +112,19 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [showArchived, setShowArchived] = useState(false);
   const [archived, setArchived] = useState<Incident[] | null>(null);
+  const [archivedErr, setArchivedErr] = useState<string | null>(null);
+  const [archivedTry, setArchivedTry] = useState(0);
   const [archiveNote, setArchiveNote] = useState<string | null>(null);
   useEffect(() => {
     if (!showArchived) return;
     let live = true;
-    api.fetchArchivedIncidents().then((rows) => { if (live) setArchived(rows); }).catch(() => { if (live) setArchived([]); });
+    setArchivedErr(null);
+    api
+      .fetchArchivedIncidents()
+      .then((rows) => { if (live) setArchived(rows); })
+      .catch((e) => { if (live) setArchivedErr(String((e as Error).message ?? e)); });
     return () => { live = false; };
-  }, [showArchived, hidden]);
+  }, [showArchived, hidden, archivedTry]);
   const toggle = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -200,7 +206,14 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
           <Group title="Resolved" items={resolved} names={data.user_names} selected={selected} onToggle={toggle} />
           <Group title="Drills (E2E and practice)" items={drills} names={data.user_names} selected={selected} onToggle={toggle} />
           {showArchived ? (
-            archived && archived.length ? (
+            archivedErr ? (
+              <p className="text-sm text-bad" role="alert">
+                Couldn’t load archived incidents: {archivedErr}{" "}
+                <button type="button" className="underline" onClick={() => setArchivedTry((n) => n + 1)}>
+                  Try again
+                </button>
+              </p>
+            ) : archived && archived.length ? (
               <Group title="Archived" items={archived} names={data.user_names} />
             ) : (
               <p className="text-sm text-muted-foreground">{archived ? "Nothing archived." : "Loading archived…"}</p>

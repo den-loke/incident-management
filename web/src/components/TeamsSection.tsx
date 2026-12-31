@@ -237,6 +237,7 @@ export function TeamsSection() {
         setDrillTeams(r.drill_teams ?? []);
         setDrillNext(r.drill_next_page ?? null);
         setNames(r.user_names ?? {});
+        setErr(null);
       })
       .catch((e) => setErr(String((e as Error).message)))
       .finally(() => setLoaded(true));
@@ -244,13 +245,31 @@ export function TeamsSection() {
 
   useEffect(load, [load]);
 
-  if (err) return null; // teams are supplementary; don't blow up the page
   if (!loaded) return null;
+  // First load failed: say so and offer a retry instead of a blank page.
+  if (err && teams.length === 0 && drillTeams.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
+        <span className="text-bad">Couldn’t load teams: {err}</span>
+        <Button variant="outline" size="sm" onClick={load}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
 
   const anyApp = teams.some((t) => t.source === "app");
 
   return (
     <>
+      {err && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 text-sm" role="alert">
+          <span className="text-bad">Couldn’t refresh teams (showing the last list): {err}</span>
+          <Button variant="outline" size="sm" onClick={load}>
+            Try again
+          </Button>
+        </div>
+      )}
       {anyApp && (
         <Hint className="mb-8">
           Teams are normally Slack user groups, but Slack’s free plan turns user groups off. Until a group is linked,

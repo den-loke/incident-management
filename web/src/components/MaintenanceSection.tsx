@@ -131,13 +131,17 @@ export function MaintenanceSection({
   onChange: () => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [cancelErr, setCancelErr] = useState<string | null>(null);
   const visible = windows.filter((w) => w.status === "scheduled" || w.status === "active");
 
   async function cancel(id: string) {
     setBusyId(id);
+    setCancelErr(null);
     try {
       await api.cancelMaintenance(id);
       onChange();
+    } catch (e) {
+      setCancelErr(String((e as Error).message ?? e));
     } finally {
       setBusyId(null);
     }
@@ -155,6 +159,11 @@ export function MaintenanceSection({
         </div>
         <ScheduleDialog onDone={onChange} components={components} />
       </div>
+      {cancelErr && (
+        <p className="mb-3 text-sm text-bad" role="alert">
+          Couldn’t cancel: {cancelErr}. The window is unchanged.
+        </p>
+      )}
       <Card>
         <CardContent className="p-0">
           {visible.length === 0 ? (
