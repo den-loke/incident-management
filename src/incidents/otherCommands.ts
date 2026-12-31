@@ -207,3 +207,25 @@ export function asksForSeveralIncidents(text: string): boolean {
   const command = text.split(/\bupdate\s*:/i)[0].trim();
   return SEVERAL_COMMANDS.some((p) => new RegExp(p, "i").test(command));
 }
+
+/** "the other incident", "the other one": a different incident that is not named by id. */
+const OTHER = String.raw`(?:the\s+)?other\s+(?:(?:open|active|ongoing|current|live)\s+)?(?:incident|one)\b`;
+
+const OTHER_COMMANDS: string[] = [
+  // "set the other incident to sev2", "mark the other one as identified", "resolve the other incident"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|resolve|close|escalate|request\s+(?:a\s+)?resolve\s+(?:for|on|of))\s+(?:(?:the\s+)?(?:severity|sev|status|response|route)\s+(?:of|for|on|in)\s+)?${OTHER}`,
+  // "set severity to sev2 on the other incident", "page @A for the other one"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|request|escalate|page|pull\s+in)\s[^,;:.!?\n]{1,120}?\s(?:on|for|in|across)\s+${OTHER}${CLAUSE_END}`,
+];
+
+/**
+ * Does a command act on "the other incident" without naming it (#768)? A
+ * command only ever applies to its own channel's incident, so doing it here
+ * would change the wrong one. Text after "update:" is the responder's own
+ * record and never counts. Expects the bot mention already stripped.
+ */
+export function asksForTheOtherIncident(text: string): boolean {
+  if (text.length > MAX_LENGTH) return false;
+  const command = text.split(/\bupdate\s*:/i)[0].trim();
+  return OTHER_COMMANDS.some((p) => new RegExp(p, "i").test(command));
+}

@@ -28,7 +28,7 @@ import {
   stepSeverity,
   stripMention,
 } from "../incidents/intent";
-import { asksForSeveralIncidents, leftOutNotice, noneDoneNotice, statusNote } from "../incidents/otherCommands";
+import { asksForSeveralIncidents, asksForTheOtherIncident, leftOutNotice, noneDoneNotice, statusNote } from "../incidents/otherCommands";
 import { answerMention } from "../incidents/answerer";
 import type { SlackClient } from "../clients/slack";
 import { escapeMrkdwn, unescapeSlackAmp, unescapeSlackText } from "./escape";
@@ -539,6 +539,13 @@ async function routeEvent(
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-incident-command" };
     }
+    // "the other incident" names no id, so it cannot be told apart from this one:
+    // change nothing and say where the other open incidents are (#768).
+    if (asksForTheOtherIncident(stripMention(commandPart))) {
+      const reply = await otherIncidentRefusal(db, row.incident_id);
+      await buildRouterSlack(env).postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event)).catch(() => {});
+      return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-incident-command" };
+    }
     const outcome = await applyIntent(env, row.incident_id, event.channel, event.user ?? "unknown", intent, event.text ?? "");
     // Other commands in the same message are not carried out; say which (#543).
     const leftOut = leftOutNotice(stripMention(event.text ?? ""), intent.action, outcome.applied === "status" ? intent.text : "");
@@ -701,6 +708,13 @@ export function wrongChannelText(
  */
 export async function othersLeftAloneNotice(db: D1Db, text: string, ownIncidentId: string): Promise<string | undefined> {
   if (!asksForSeveralIncidents(stripMention(text))) return undefined;
+  const list = await otherOpenIncidentsList(db, ownIncidentId);
+  if (!list) return undefined;
+  return `That only covered ${ownIncidentId}, this channel's incident. Other open incidents were left alone; send it in their own channels too if they need it: ${list}.`;
+}
+
+/** The other open incidents with their channels ("INC-2 in #chan, ..."), or undefined when none is open. */
+async function otherOpenIncidentsList(db: D1Db, ownIncidentId: string): Promise<string | undefined> {
   const rows = await db.all<{ id: string; channel: string }>(
     `SELECT i.id AS id, MAX(c.channel) AS channel
        FROM incidents i
@@ -714,8 +728,15 @@ export async function othersLeftAloneNotice(db: D1Db, text: string, ownIncidentI
   if (rows.length === 0) return undefined;
   const SHOWN = 5;
   const list = rows.slice(0, SHOWN).map((r) => `${r.id} in <#${r.channel}>`).join(", ");
-  const more = rows.length > SHOWN ? `, and ${rows.length - SHOWN} more` : "";
-  return `That only covered ${ownIncidentId}, this channel's incident. Other open incidents were left alone; send it in their own channels too if they need it: ${list}${more}.`;
+  return rows.length > SHOWN ? `${list}, and ${rows.length - SHOWN} more` : list;
+}
+
+/** Reply to a command about "the other incident" (#768): nothing was changed. */
+export async function otherIncidentRefusal(db: D1Db, ownIncidentId: string): Promise<string> {
+  const list = await otherOpenIncidentsList(db, ownIncidentId);
+  return list
+    ? `This channel is for ${ownIncidentId}, and "the other incident" could be any of the others, so I didn't change anything. Send it in the channel of the incident you mean: ${list}. If you meant ${ownIncidentId}, say so by id.`
+    : `This channel is for ${ownIncidentId} and no other incident is open, so I didn't change anything. If you meant ${ownIncidentId}, say so by id.`;
 }
 
 /**
