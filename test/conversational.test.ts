@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeSlackEvent, __setRouterSlackClient } from "../src/slack/eventRouter";
 import { ruleClassify, stripMention, isQuestion, isOtherIncidentsQuestion, explicitUpdateBody, mentionEscalateTargets, OpenAiIntentClassifier, __setIntentClassifier, FakeIntentClassifier } from "../src/incidents/intent";
-import { asksForSeveralIncidents, isOnlyCommand, leftOutNotice, noneDoneNotice, statusNote } from "../src/incidents/otherCommands";
+import { asksForSeveralIncidents, asksForTheOtherIncident, isOnlyCommand, leftOutNotice, noneDoneNotice, statusNote } from "../src/incidents/otherCommands";
 import { __setIncidentAnswerer, FakeIncidentAnswerer, renderContext } from "../src/incidents/answerer";
 import { declareIncident } from "./declareHelper";
 import {
@@ -980,6 +980,47 @@ describe("conversational control — router dispatch", () => {
     asksForSeveralIncidents("set " + "both of the ".repeat(240));
     asksForSeveralIncidents("and ".repeat(740));
     expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  it("asksForTheOtherIncident: commands about the other incident, not talk about it (#768)", () => {
+    for (const yes of [
+      "mark the other incident as identified",
+      "set the other incident to sev2",
+      "resolve the other incident",
+      "please set the other one to sev1",
+      "raise the severity of the other incident",
+      "set severity to sev2 on the other incident",
+      "set severity to sev2, and resolve the other one",
+    ]) {
+      expect(asksForTheOtherIncident(yes), yes).toBe(true);
+    }
+    for (const no of [
+      "set severity to sev2",
+      "the other incident is also affected",
+      "set status to identified: the other incident has the same cause",
+      "update: resolve the other incident",
+      "resolve the other database",
+      "escalate to <@UA> because the other incident got worse",
+    ]) {
+      expect(asksForTheOtherIncident(no), no).toBe(false);
+    }
+  });
+
+  it("a command about 'the other incident' changes nothing and points to the other channels (#768)", async () => {
+    const a = await declareInChannel("CV other own");
+    const b = await declareInChannel("CV other target");
+    const beforeA = await snapshot(a.incidentId);
+    const beforeB = await snapshot(b.incidentId);
+    for (const cmd of ["set the other incident to sev2", "mark the other incident as identified", "resolve the other incident"]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
+      expect(res, cmd).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-incident-command" });
+      const notices = slack.posted.filter((p) => p.text.includes("the other incident"));
+      expect(notices, cmd).toHaveLength(1);
+      expect(notices[0].text).toContain(`${b.incidentId} in <#${b.channelId}>`);
+      expect(await snapshot(a.incidentId), cmd).toEqual(beforeA);
+      expect(await snapshot(b.incidentId), cmd).toEqual(beforeB);
+    }
   });
 
   it("a command for BOTH incidents changes this one and says the other was left alone (#751)", async () => {
