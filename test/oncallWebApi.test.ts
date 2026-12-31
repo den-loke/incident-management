@@ -96,6 +96,46 @@ describe("on-call web section (slice 6)", () => {
     expect(mine!.trail.length).toBeGreaterThan(0); // escalation row(s) recorded
   });
 
+  it("an override inside a week: the card's current shift is the override and Next is who takes over at its end (#764)", async () => {
+    // RESP[1] holds a normal week that started yesterday; RESP[0]'s override (seeded) covers now.
+    await env.DB.prepare(
+      "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 0)",
+    ).bind(
+      "shift_wa_base", RESP[1],
+      new Date(Date.now() - 24 * 3600_000).toISOString(),
+      new Date(Date.now() + 6 * 24 * 3600_000).toISOString(),
+    ).run();
+    const section = await buildOncallSection(env as any);
+    expect(section.now?.id).toBe(RESP[0]);
+    expect(section.current_shift?.id).toBe("shift_wa_test");
+    expect(section.current_shift?.is_override).toBe(1);
+    expect(section.next?.id).toBe(RESP[1]);
+    expect(section.next_at).toBe(section.current_shift!.ends_at);
+  });
+
+  it("no override: the current shift is the one covering now, not the first upcoming one (#764)", async () => {
+    await env.DB.prepare("DELETE FROM oncall_shifts WHERE id = 'shift_wa_test'").run();
+    const handOverAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+    await env.DB.prepare(
+      "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 0)",
+    ).bind(
+      "shift_wa_base", RESP[0],
+      new Date(Date.now() - 3600_000).toISOString(),
+      handOverAt,
+    ).run();
+    await env.DB.prepare(
+      "INSERT INTO oncall_shifts (id, responder, starts_at, ends_at, is_override) VALUES (?, ?, ?, ?, 0)",
+    ).bind(
+      "shift_wa_next", RESP[1],
+      handOverAt,
+      new Date(Date.now() + 9 * 3600_000).toISOString(),
+    ).run();
+    const section = await buildOncallSection(env as any);
+    expect(section.current_shift?.id).toBe("shift_wa_base");
+    expect(section.next?.id).toBe(RESP[1]);
+    expect(section.next_at).toBe(section.current_shift!.ends_at);
+  });
+
   it("POST ack sets the alert to ack via the session route", async () => {
     const out = await ingestAlert(env as any, { title: "WA_ack", dedup_key: KEY });
     if (out.result !== "created") throw new Error("expected created");
