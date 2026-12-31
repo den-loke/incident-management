@@ -92,15 +92,40 @@ function quotedNote(note: string | null | undefined, mark = ""): string {
     .join("");
 }
 
+export interface RoleHolders {
+  engineering_lead?: string | null;
+  customer_support_lead?: string | null;
+}
+
+/**
+ * Who the card suggests as the confirmer (#760). The requester can't confirm
+ * their own request, so never point at the role they hold; with no role
+ * information the old wording is kept.
+ */
+export function confirmerHint(requestedBy: string, roles?: RoleHolders): string {
+  const eng = roles?.engineering_lead ?? null;
+  const cs = roles?.customer_support_lead ?? null;
+  if (!roles) return "A different person (ideally the Customer Support Lead) should confirm.";
+  if (cs === requestedBy) {
+    return eng && eng !== requestedBy
+      ? `A different person (ideally the Engineering Lead, ${mentionOf(eng)}) should confirm.`
+      : "A different person should confirm.";
+  }
+  if (eng === requestedBy) {
+    return cs ? `A different person (ideally the Customer Support Lead, ${mentionOf(cs)}) should confirm.` : "A different person should confirm.";
+  }
+  return "A different person (ideally the Customer Support Lead) should confirm.";
+}
+
 /** Build the Slack confirm-resolve button panel. */
-export function confirmResolveBlocks(requestedBy: string, note?: string | null): unknown[] {
+export function confirmResolveBlocks(requestedBy: string, note?: string | null, roles?: RoleHolders): unknown[] {
   const detail = quotedNote(note);
   return [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Resolve requested* by ${mentionOf(requestedBy)}.${detail}\nA different person (ideally the Customer Support Lead) should confirm.`,
+        text: `*Resolve requested* by ${mentionOf(requestedBy)}.${detail}\n${confirmerHint(requestedBy, roles)}`,
       },
     },
     {
@@ -233,11 +258,22 @@ async function claimMissingCard(env: Env, req: ResolutionRequest): Promise<boole
  */
 async function postConfirmCard(env: Env, channelId: string, req: ResolutionRequest): Promise<boolean> {
   let ts: string;
+  const roles: RoleHolders = {};
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT role, slack_user_id FROM incident_roles WHERE incident_id = ? AND role IN ('engineering_lead','customer_support_lead')",
+    )
+      .bind(req.incident_id)
+      .all<{ role: "engineering_lead" | "customer_support_lead"; slack_user_id: string }>();
+    for (const r of results ?? []) roles[r.role] = r.slack_user_id;
+  } catch {
+    /* hint only: fall back to the generic wording */
+  }
   try {
     ts = await buildSlack(env).postBlocks(
       channelId,
       `Resolve requested by ${mentionOf(req.requested_by)}. A different person should confirm: click Confirm resolve, or Cancel.`,
-      confirmResolveBlocks(req.requested_by, req.note),
+      confirmResolveBlocks(req.requested_by, req.note, roles),
     );
   } catch (e) {
     console.error(`[resolve] ${req.incident_id}: the confirm card couldn't be posted: ${e instanceof Error ? e.message : String(e)}`);
