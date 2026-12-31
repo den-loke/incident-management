@@ -454,6 +454,10 @@ export interface OncallEscalationEvent {
 export interface OncallSection {
   now: OncallResponder | null;
   next: OncallResponder | null;
+  /** The shift that puts `now` on call; its end is when the card says "until" (#764). */
+  current_shift?: OncallRotationShift | null;
+  /** When `next` takes over; null when `next` is only the paging backup. */
+  next_at?: string | null;
   responders: OncallResponder[];
   upcoming: OncallRotationShift[];
   open_alerts: OncallOpenAlert[];

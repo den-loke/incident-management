@@ -40,6 +40,10 @@ export interface RotationShiftView {
 export interface OncallSection {
   now: Responder | null;
   next: Responder | null;
+  /** The shift that puts `now` on call (overrides win, then the latest start), so the card shows its real end (#764). */
+  current_shift: RotationShiftView | null;
+  /** When `next` takes over: the end of the current shift, or of the run of shifts held by `now`. Null when `next` is only the paging backup. */
+  next_at: string | null;
   responders: Responder[];
   upcoming: RotationShiftView[];
   open_alerts: OpenAlertView[];
@@ -76,6 +80,38 @@ async function listUpcomingShifts(env: Env, limit = 8): Promise<RotationShiftVie
   );
 }
 
+/** The shift covering `at` for `responderId`, picked by the same rule as whoIsOnCall. */
+async function shiftCovering(env: Env, responderId: string, at: Date): Promise<RotationShiftView | null> {
+  const iso = at.toISOString();
+  return new D1Db(env.DB).get<RotationShiftView>(
+    `SELECT s.id, s.responder, r.name AS responder_name, s.starts_at, s.ends_at, s.is_override
+       FROM oncall_shifts s
+       JOIN oncall_responders r ON r.id = s.responder
+      WHERE s.starts_at <= ? AND s.ends_at > ? AND r.active = 1 AND s.responder = ?
+      ORDER BY s.is_override DESC, s.starts_at DESC
+      LIMIT 1`,
+    [iso, iso, responderId],
+  );
+}
+
+/**
+ * Who is on call right after the current shift ends, and when. Follows
+ * back-to-back shifts held by the same person (a week followed by a week) up
+ * to a few steps. Returns null when nobody different is scheduled.
+ */
+async function handOver(env: Env, now: Responder, first: RotationShiftView): Promise<{ who: Responder; at: string } | null> {
+  let end = first.ends_at;
+  for (let i = 0; i < 8; i++) {
+    const who = await whoIsOnCall(env, new Date(end));
+    if (!who) return null;
+    if (who.id !== now.id) return { who, at: end };
+    const shift = await shiftCovering(env, who.id, new Date(end));
+    if (!shift || shift.ends_at <= end) return null;
+    end = shift.ends_at;
+  }
+  return null;
+}
+
 /** Escalation trails for several alerts in one query (one round trip per alert was slow, #258). */
 async function trailsFor(db: D1Db, alertIds: string[]): Promise<Map<string, EscalationTrailRow[]>> {
   const out = new Map<string, EscalationTrailRow[]>();
@@ -105,13 +141,18 @@ export async function buildOncallSection(env: Env): Promise<OncallSection> {
     listOpenAlerts(env),
     listEscalationEvents(env),
   ]);
-  const [next, trails] = await Promise.all([
+  const [backup, trails, current_shift] = await Promise.all([
     now ? nextResponder(env, now.id) : Promise.resolve(null),
     trailsFor(db, alerts.map((a) => a.id)),
+    now ? shiftCovering(env, now.id, new Date()) : Promise.resolve(null),
   ]);
+  // "Next" is who is scheduled when the current shift ends; the paging backup is only the fallback (#764).
+  const over = now && current_shift ? await handOver(env, now, current_shift) : null;
+  const next = over ? over.who : backup;
+  const next_at = over ? over.at : null;
   const open_alerts: OpenAlertView[] = alerts.map((a) => ({ ...a, trail: trails.get(a.id) ?? [] }));
   const path = buildEscalationPath(env);
-  return { now, next, responders, upcoming, open_alerts, path, escalation_events, rotation: rotationInfo(env) };
+  return { now, next, current_shift, next_at, responders, upcoming, open_alerts, path, escalation_events, rotation: rotationInfo(env) };
 }
 
 export type { Responder, Shift };

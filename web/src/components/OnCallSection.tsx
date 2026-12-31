@@ -446,7 +446,8 @@ export function OnCallSection() {
 
   const names = section.user_names;
   const nameOf = (r: { id: string; name: string }) => names?.[r.id] ?? r.name;
-  const current = section.upcoming[0];
+  // Server-chosen current shift (overrides win); older payloads fall back to the first upcoming one.
+  const current = section.current_shift ?? section.upcoming[0];
 
   return (
     <>
@@ -479,7 +480,9 @@ export function OnCallSection() {
             <div>
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Next</p>
               <p className="mt-1 text-lg font-semibold">{section.next ? nameOf(section.next) : "—"}</p>
-              {section.next && current ? (
+              {section.next && section.next_at ? (
+                <p className="text-sm text-muted-foreground">from {fmtW(section.next_at)}</p>
+              ) : section.next && section.next_at === undefined && current ? (
                 <p className="text-sm text-muted-foreground">from {fmtW(current.ends_at)}</p>
               ) : !section.next && section.now ? (
                 <p className="text-sm text-muted-foreground">Only one person is on the rotation.</p>
