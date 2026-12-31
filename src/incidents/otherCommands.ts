@@ -179,6 +179,10 @@ export function noneDoneNotice(text: string): string | undefined {
 
 /** "both incidents", "all of the open incidents", "every incident". */
 const SEVERAL = String.raw`(?:(?:both|all)(?:\s+of)?(?:\s+(?:the|these|those|our|two|three|other|open|active|ongoing|current|live)){0,3}\s+incidents|(?:every|each)(?:\s+(?:open|active|ongoing|current|live))?\s+incident)\b`;
+/** The incidents without the word: "both", "both of them", "all of these", "them both" (#769). */
+const BOTH = String.raw`(?:(?:both|all)\s+of\s+(?:them|these|those)|them\s+(?:both|all)|both)`;
+/** What a command sets them to. Needed after BOTH, so "make both of these components bigger" is not one. */
+const NEW_VALUE = String.raw`(?:(?:to|as)\b|(?:an?\s+)?${LEVEL}|${STATUS}|(?:resolved|closed)\b|support[\s-]only\b|full\s+response\b)`;
 /** The same clause starts as CLAUSE, except after a colon: that text is a note, not a command. */
 const NOT_NOTE = CLAUSE.replace("[,;:.!?]", "[,;.!?]");
 const CLAUSE_END = String.raw`\s*(?:$|[,;.!?\n]|(?:and|then|also|plus|please|pls|now)\b)`;
@@ -186,11 +190,12 @@ const CLAUSE_END = String.raw`\s*(?:$|[,;.!?\n]|(?:and|then|also|plus|please|pls
 const SEVERAL_COMMANDS: string[] = [
   // "set both incidents to sev2", "raise the severity of all incidents", "resolve every incident"
   String.raw`${NOT_NOTE}(?:${CHANGE}|mark|resolve|close|escalate)\s+(?:(?:the\s+)?(?:severity|sev|status|response|route)\s+(?:of|for|on|in)\s+)?${SEVERAL}`,
-  // "set both to sev2", "mark both as identified", "resolve both"
-  String.raw`${NOT_NOTE}(?:${CHANGE}|mark)\s+both\s+(?:to|as)\b`,
-  String.raw`${NOT_NOTE}(?:resolve|close)\s+both${CLAUSE_END}`,
-  // "set severity to sev2 on both incidents", "page @A for all incidents"
-  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|request|escalate|page|pull\s+in)\s[^,;:.!?\n]{1,120}?\s(?:on|for|in|across)\s+${SEVERAL}${CLAUSE_END}`,
+  // "set both to sev2", "make both of them sev2", "mark them both as identified", "raise the severity of both to sev1"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|escalate)\s+(?:(?:the\s+)?(?:severity|sev|status|response|route)\s+(?:of|for|on|in)\s+)?${BOTH}\s+${NEW_VALUE}`,
+  // "resolve both", "close all of them", "raise the severity of both of them"
+  String.raw`${NOT_NOTE}(?:resolve|close|escalate|${CHANGE}\s+(?:the\s+)?(?:severity|sev)\s+(?:of|for|on|in))\s+${BOTH}${CLAUSE_END}`,
+  // "set severity to sev2 on both incidents", "page @A for both of them"
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|request|escalate|page|pull\s+in)\s[^,;:.!?\n]{1,120}?\s(?:on|for|in|across)\s+(?:${SEVERAL}|${BOTH})${CLAUSE_END}`,
   // "both incidents are now monitoring", only as the whole start of the message
   String.raw`^${SEVERAL}\s+(?:are|is|should\s+be)\s+(?:now\s+)?(?:${STATUS}|resolved\b|${LEVEL}|support[\s-]only\b)`,
 ];
