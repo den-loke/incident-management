@@ -90,3 +90,22 @@ describe("unescapeSlackAmp (#361)", () => {
     expect(unescapeSlackAmp("<@U123> &amp; <#C1|ops>")).toBe("<@U123> & <#C1|ops>");
   });
 });
+
+// #760: the card must not point the requester at their own role.
+import { confirmerHint } from "../src/incidents/jointResolve";
+describe("confirmerHint", () => {
+  it("suggests the Engineering Lead when the Customer Support Lead requested", () => {
+    const t = confirmerHint("UCS", { customer_support_lead: "UCS", engineering_lead: "UENG" });
+    expect(t).toContain("Engineering Lead");
+    expect(t).not.toContain("Customer Support Lead");
+  });
+  it("says just a different person when the requester is the only lead", () => {
+    expect(confirmerHint("UCS", { customer_support_lead: "UCS" })).toBe("A different person should confirm.");
+  });
+  it("suggests the Customer Support Lead when Engineering requested", () => {
+    expect(confirmerHint("UENG", { engineering_lead: "UENG", customer_support_lead: "UCS" })).toContain("Customer Support Lead");
+  });
+  it("keeps the old wording without role info", () => {
+    expect(confirmerHint("U1")).toContain("ideally the Customer Support Lead");
+  });
+});
