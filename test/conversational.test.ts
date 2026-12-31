@@ -957,6 +957,22 @@ describe("conversational control — router dispatch", () => {
       "close every incident",
       "both incidents are now monitoring",
       "set severity to sev2, and resolve both incidents",
+      // Without the word "incidents" (#769).
+      "make both of them sev2",
+      "make both sev2",
+      "make them both a sev2",
+      "set both of these to sev2",
+      "set all of them to monitoring",
+      "mark both of them as identified",
+      "mark them both resolved",
+      "make both of them support only",
+      "resolve both of them",
+      "close all of them",
+      "raise the severity of both of them",
+      "raise the severity of both to sev1",
+      "escalate both of them to <@UA>",
+      "set severity to sev2 on both of them",
+      "page <@UA> for both of them",
     ]) {
       expect(asksForSeveralIncidents(yes), yes).toBe(true);
     }
@@ -972,12 +988,21 @@ describe("conversational control — router dispatch", () => {
       "resolve both database errors",
       "set the severity to sev2 for both regions",
       "both incidents are caused by the same deploy",
+      "update: make both of them sev2",
+      "set status to identified: make both of them sev2 next",
+      "set severity to sev2, both of them are down",
+      "resolve both of these database errors",
+      "make both of these components bigger",
+      "set severity to sev2 for both of these regions",
+      "both of them are down",
     ]) {
       expect(asksForSeveralIncidents(no), no).toBe(false);
     }
     // Pasted output can't make the patterns slow.
     const t = Date.now();
     asksForSeveralIncidents("set " + "both of the ".repeat(240));
+    asksForSeveralIncidents("set them " + "both of them ".repeat(230));
+    asksForSeveralIncidents("make both of them" + " ".repeat(2900) + "x");
     asksForSeveralIncidents("and ".repeat(740));
     expect(Date.now() - t).toBeLessThan(1000);
   });
@@ -990,6 +1015,9 @@ describe("conversational control — router dispatch", () => {
       ["set both incidents to sev2", "severity"],
       ["mark both incidents as identified", "status"],
       ["resolve both incidents", "resolve"],
+      // Already at SEV2: nothing changes here, and the note is still sent (#769).
+      ["make both of them sev2", "severity"],
+      ["mark both of them as monitoring", "status"],
     ]) {
       slack.posted.length = 0;
       const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
@@ -1000,7 +1028,7 @@ describe("conversational control — router dispatch", () => {
       expect(notices[0].text).toContain(`${b.incidentId} in <#${b.channelId}>`);
       expect(await snapshot(b.incidentId), cmd).toEqual(before);
     }
-    expect(await snapshot(a.incidentId)).toMatchObject({ severity: "sev2", status: "identified" });
+    expect(await snapshot(a.incidentId)).toMatchObject({ severity: "sev2", status: "monitoring" });
   });
 
   it("no left-alone note for a command about this incident, or an update that mentions both (#751)", async () => {
