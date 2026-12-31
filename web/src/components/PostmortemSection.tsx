@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Textarea } from "@/components/ui/form";
@@ -6,6 +6,7 @@ import { Separator } from "@/components/ui/separator";
 import * as api from "@/lib/api";
 import { ActionItemMeta } from "@/components/ActionItemMeta";
 import type { Postmortem } from "@/lib/api";
+import { savedDifferences } from "@/lib/postmortemConflict";
 import type { IncidentUpdate } from "@/types";
 import { fmt } from "@/components/incidentUi";
 import { SlackText } from "@/components/SlackText";
@@ -116,6 +117,8 @@ export function PostmortemSection({
 
   const published = pm.status === "published";
   const editing = edit !== null;
+  // After a refused save, what the other person stored, shown beside each box it differs from (#772).
+  const theirs = changed && edit ? savedDifferences(pm, edit) : null;
 
   return (
     <div className="space-y-4">
@@ -139,6 +142,11 @@ export function PostmortemSection({
             />
           ) : (
             <p className="text-sm whitespace-pre-wrap">{(pm[f.key] as string) || "—"}</p>
+          )}
+          {theirs && f.key !== "action_items" && theirs.text[f.key] !== undefined && (
+            <SavedVersion>
+              <p className="whitespace-pre-wrap">{theirs.text[f.key] || "(empty)"}</p>
+            </SavedVersion>
           )}
           {f.key === "summary" && timeline && timeline.length > 0 ? (
             <details className="mt-1 rounded-md bg-muted/40 px-3 py-2">
@@ -206,14 +214,28 @@ export function PostmortemSection({
             ))}
           </ul>
         )}
+        {theirs?.actionItems && (
+          <SavedVersion>
+            {theirs.actionItems.length === 0 ? (
+              <p>(none)</p>
+            ) : (
+              <ul className="list-disc space-y-1 pl-4">
+                {theirs.actionItems.map((d, i) => (
+                  <li key={i}>{d}</li>
+                ))}
+              </ul>
+            )}
+          </SavedVersion>
+        )}
       </div>
 
       {err && <p className="text-sm text-muted-foreground">Error: {err}</p>}
 
       {!published && changed && editing && (
         <p role="alert" className="text-sm text-destructive">
-          Someone else saved this post-mortem while you were editing. Your text is kept below and nothing was
-          saved. Their version is shown above; saving again replaces it with yours.
+          Someone else saved this post-mortem while you were editing. Nothing of yours was saved, and your text is
+          still in the boxes above. Where the saved version differs, it is shown under your text; saving again
+          replaces it with yours.
         </p>
       )}
       {!published && (
@@ -232,13 +254,18 @@ export function PostmortemSection({
                       setChanged(false);
                     } catch (e) {
                       if (!(e instanceof api.PostmortemChangedError)) throw e;
-                      // Keep what was typed; show the newer copy underneath and say so.
-                      setChanged(true);
-                      const latest = await api.getPostmortem(incidentId);
-                      if (latest) {
-                        setPm(latest);
-                        setEditBase(latest.updated_at);
+                      // Keep what was typed and show the newer copy beside it. The next save may only
+                      // replace that copy once it is on screen, so if it can't be read, editBase stays
+                      // as it was and saving again is refused again (#772).
+                      const latest = await api.getPostmortem(incidentId).catch(() => null);
+                      if (!latest) {
+                        throw new Error(
+                          "someone else saved this post-mortem while you were editing, and their version couldn't be loaded. Nothing was saved; press Save to try again.",
+                        );
                       }
+                      setPm(latest);
+                      setEditBase(latest.updated_at);
+                      setChanged(true);
                     }
                   })
                 }
@@ -290,6 +317,16 @@ export function PostmortemSection({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The stored text for one part of the post-mortem, read-only, under the box it differs from. */
+function SavedVersion({ children }: { children: ReactNode }) {
+  return (
+    <div className="rounded-md bg-muted/40 px-3 py-2 text-sm">
+      <div className="mb-1 text-xs font-medium text-muted-foreground">Saved version</div>
+      {children}
     </div>
   );
 }
