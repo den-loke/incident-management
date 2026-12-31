@@ -30,6 +30,9 @@ export function PostmortemSection({
 }) {
   const [pm, setPm] = useState<Postmortem | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // A failed load is not "there is none": it must not offer Generate draft, which rewrites a stored post-mortem (#773).
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<api.PostmortemEdit | null>(null);
@@ -38,12 +41,23 @@ export function PostmortemSection({
   const [changed, setChanged] = useState(false);
 
   useEffect(() => {
+    let current = true;
+    setLoaded(false);
+    setLoadFailed(false);
+    setErr(null);
     api
       .getPostmortem(incidentId)
-      .then(setPm)
-      .catch((e) => setErr(String((e as Error).message)))
-      .finally(() => setLoaded(true));
-  }, [incidentId]);
+      .then((p) => current && setPm(p))
+      .catch((e) => {
+        if (!current) return;
+        setLoadFailed(true);
+        setErr(String((e as Error).message));
+      })
+      .finally(() => current && setLoaded(true));
+    return () => {
+      current = false;
+    };
+  }, [incidentId, loadTry]);
 
   function beginEdit(from: Postmortem) {
     setChanged(false);
@@ -70,6 +84,19 @@ export function PostmortemSection({
   }
 
   if (!loaded) return <p className="text-sm text-muted-foreground">Loading post-mortem…</p>;
+
+  if (!pm && loadFailed) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-muted-foreground">
+          Couldn't load the post-mortem{err ? ` (${err})` : ""}. It may exist, so Generate draft isn't offered.
+        </p>
+        <Button size="sm" variant="outline" onClick={() => setLoadTry((n) => n + 1)}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
 
   if (!pm) {
     return (
