@@ -14,6 +14,7 @@ import type { Incident, StatusResponse } from "@/types";
 import { responseLabel, SEVERITY_TIERS } from "@/types";
 import { uname } from "@/lib/utils";
 import { agoLabel } from "@/lib/live";
+import { archivable, archiveQuestion, selectedToArchive, shownIncidents } from "@/lib/incidentList";
 
 function leadOf(inc: Incident): string | undefined {
   const by = new Map(inc.roles.map((r) => [r.role, r.slack_user_id]));
@@ -52,11 +53,6 @@ function Row({ inc, names }: { inc: Incident; names?: Record<string, string> }) 
       }
     />
   );
-}
-
-/** Closed and a drill or force closed: can be archived (#624). */
-function archivable(i: Incident): boolean {
-  return i.status === "resolved" && !i.archived_at && (!!i.is_drill || !!i.force_closed_at);
 }
 
 function Group({
@@ -110,8 +106,6 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
   const [severity, setSeverity] = useState("");
   const [route, setRoute] = useState("");
   const [mine, setMine] = useState(false);
-  const me = data.viewer.user_id;
-  const isMine = (i: Incident) => i.declared_by?.replace(/^(web|slack|claude):/, "") === me || i.roles.some((r) => r.slack_user_id === me);
   const filtering = Boolean(severity || route || mine);
   // Archiving (#624): pick closed drills and force-closed incidents, or show the archived ones.
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -132,27 +126,25 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
       else next.add(id);
       return next;
     });
+  const shown = shownIncidents(data.incidents, { severity, route, mine }, data.viewer.user_id, hidden);
+  const toArchive = selectedToArchive(selected, [...shown.resolved, ...shown.drills]);
   const archiveSelected = async () => {
-    const ids = [...selected];
-    if (!window.confirm(`Archive ${ids.length} incident${ids.length === 1 ? "" : "s"}? Their Slack channels are archived for everyone and they leave the lists. Nothing is deleted.`)) return;
+    const ids = toArchive;
+    if (!window.confirm(archiveQuestion(ids))) return;
     try {
       const { results } = await api.archiveIncidents(ids);
       const done = results.filter((r) => r.ok).map((r) => r.incidentId);
       const failed = results.filter((r) => !r.ok);
       setHidden((prev) => new Set([...prev, ...done]));
-      setSelected(new Set());
+      setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
       setArchiveNote(failed.length ? failed.map((f) => f.message ?? f.incidentId).join(" ") : `Archived ${done.length}.`);
     } catch (e) {
       setArchiveNote(e instanceof Error ? e.message : "Couldn't archive.");
     }
   };
-  const real = data.incidents.filter(
-    (i) => !hidden.has(i.id) && !i.is_drill && (!severity || i.severity === severity) && (!route || i.routing_path === route) && (!mine || isMine(i)),
-  );
-  const drills = data.incidents.filter((i) => i.is_drill && !hidden.has(i.id));
   // Worst first, then longest open; the resolved list keeps the API's newest-first order.
-  const active = sortBySeverity(real.filter((i) => i.status !== "resolved"));
-  const resolved = real.filter((i) => i.status === "resolved");
+  const active = sortBySeverity(shown.active);
+  const { resolved, drills } = shown;
   return (
     <div className="space-y-10">
       <PageHeader
@@ -161,9 +153,9 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
         description="Everything declared so far. Open one to post updates, change severity, resolve it or write the post-mortem."
         actions={
           <>
-            {selected.size > 0 ? (
+            {toArchive.length > 0 ? (
               <Button size="sm" variant="ghost" onClick={() => void archiveSelected()}>
-                Archive selected ({selected.size})
+                Archive selected ({toArchive.length})
               </Button>
             ) : null}
             <label className="flex h-8 items-center gap-1.5 text-sm">
@@ -206,7 +198,7 @@ export function IncidentsListPage({ data }: { data: StatusResponse }) {
           <Group title="Active" items={active} names={data.user_names} />
           {archiveNote ? <p className="text-sm text-muted-foreground">{archiveNote}</p> : null}
           <Group title="Resolved" items={resolved} names={data.user_names} selected={selected} onToggle={toggle} />
-          {!filtering ? <Group title="Drills (E2E and practice)" items={drills} names={data.user_names} selected={selected} onToggle={toggle} /> : null}
+          <Group title="Drills (E2E and practice)" items={drills} names={data.user_names} selected={selected} onToggle={toggle} />
           {showArchived ? (
             archived && archived.length ? (
               <Group title="Archived" items={archived} names={data.user_names} />
