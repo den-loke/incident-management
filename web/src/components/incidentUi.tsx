@@ -3,8 +3,7 @@ import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { IncidentBadge } from "@/components/StatusBadge";
 import { IncidentActions } from "@/components/IncidentActions";
-import { PostmortemSection } from "@/components/PostmortemSection";
-import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
+import { PostIncidentSection } from "@/components/PostIncidentSection";
 import type { Component, Incident, IncidentSeverity } from "@/types";
 import { fmt, realIdentifiedAt } from "@/lib/format";
 import {
@@ -214,8 +213,7 @@ export function IncidentCard({
               <div className="my-4">
                 <Separator />
               </div>
-              <PostIncidentFlowSection incidentId={incident.id} />
-              <PostmortemSection incidentId={incident.id} />
+              <PostIncidentSection incidentId={incident.id} />
             </>
           )}
         </CardContent>

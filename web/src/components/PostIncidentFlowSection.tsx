@@ -2,24 +2,32 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import * as api from "@/lib/api";
 import type { PostIncidentFlow } from "@/lib/api";
+import { useLive } from "@/lib/live";
+import { startLoad } from "@/lib/load";
 
 function mark(state: api.ChecklistState): string {
   return state === "done" ? "✓" : state === "blocked" ? "✕" : "○";
 }
 
-export function PostIncidentFlowSection({ incidentId }: { incidentId: string }) {
+export function PostIncidentFlowSection({
+  incidentId,
+  refreshKey,
+}: {
+  incidentId: string;
+  /** Changes when something on the page may have moved a step on. */
+  refreshKey: number;
+}) {
+  const { tick } = useLive();
   const [flow, setFlow] = useState<PostIncidentFlow | null>(null);
-  const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
-    api
-      .getPostIncidentFlow(incidentId)
-      .then(setFlow)
-      .catch(() => setFlow(null))
-      .finally(() => setLoaded(true));
-  }, [incidentId]);
+  useEffect(() => setFlow(null), [incidentId]);
+  // A failed reload keeps the checklist that is showing; the next refresh tries again.
+  useEffect(
+    () => startLoad(() => api.getPostIncidentFlow(incidentId), setFlow, () => {}),
+    [incidentId, refreshKey, tick],
+  );
 
-  if (!loaded || !flow) return null;
+  if (!flow) return null;
 
   return (
     <div className="mb-3">

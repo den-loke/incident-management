@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input, Textarea } from "@/components/ui/form";
@@ -6,6 +6,8 @@ import { Separator } from "@/components/ui/separator";
 import * as api from "@/lib/api";
 import { ActionItemMeta } from "@/components/ActionItemMeta";
 import type { Postmortem } from "@/lib/api";
+import { useLive } from "@/lib/live";
+import { startLoad } from "@/lib/load";
 import { savedDifferences } from "@/lib/postmortemConflict";
 import type { IncidentUpdate } from "@/types";
 import { fmt } from "@/components/incidentUi";
@@ -24,10 +26,13 @@ const FIELDS: { key: keyof api.PostmortemEdit; label: string; help: string }[] =
 export function PostmortemSection({
   incidentId,
   timeline,
+  onAction,
 }: {
   incidentId: string;
   /** Incident updates, embedded read-only beneath the Summary section. */
   timeline?: IncidentUpdate[];
+  /** Called after each action here (generate, save, publish, action items), even a failed one: part of it may have been stored. */
+  onAction?: () => void;
 }) {
   const [pm, setPm] = useState<Postmortem | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -60,6 +65,25 @@ export function PostmortemSection({
     };
   }, [incidentId, loadTry]);
 
+  // Follow the page's own refresh, so this and the checklist above don't disagree when someone else
+  // publishes (#777). Never under an open edit or a running action.
+  const { tick } = useLive();
+  const seenTick = useRef(tick);
+  const idle = loaded && !busy && edit === null;
+  useEffect(() => {
+    if (!idle || seenTick.current === tick) return;
+    seenTick.current = tick;
+    return startLoad(
+      () => api.getPostmortem(incidentId),
+      (p) => {
+        setPm(p);
+        if (loadFailed) setErr(null);
+        setLoadFailed(false);
+      },
+      () => {},
+    );
+  }, [incidentId, tick, idle, loadFailed]);
+
   function beginEdit(from: Postmortem) {
     setChanged(false);
     setEditBase(from.updated_at);
@@ -81,6 +105,7 @@ export function PostmortemSection({
       setErr(String((e as Error).message));
     } finally {
       setBusy(false);
+      onAction?.();
     }
   }
 
