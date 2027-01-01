@@ -289,7 +289,10 @@ export function IncidentActions({
   const [mode, setMode] = useState<null | "update" | "resolve" | "force">(null);
   const [reason, setReason] = useState("accidental");
   const [body, setBody] = useState("");
-  const [status, setStatus] = useState<IncidentStatus>(startingStatus(currentStatus));
+  // Only a status the person picked in the list is sent (#776). Left alone, the
+  // list shows the incident's current status and the update carries none, so a
+  // status change made by someone else while the dialog was open is not undone.
+  const [pickedStatus, setPickedStatus] = useState<IncidentStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A saved update that didn't reach Slack (#452): shown after the dialog closes.
@@ -334,7 +337,7 @@ export function IncidentActions({
     setNotice(null);
     try {
       let warning: string | undefined;
-      if (mode === "update") warning = await api.postUpdate(incidentId, body.trim(), status);
+      if (mode === "update") warning = await api.postUpdate(incidentId, body.trim(), pickedStatus ?? undefined);
       else if (mode === "force") await api.forceClose(incidentId, reason, body.trim() || undefined);
       else warning = await api.requestResolve(incidentId, body.trim() || undefined);
       if (warning) setNotice(warning);
@@ -398,7 +401,7 @@ export function IncidentActions({
           }
         >
           <Button variant="outline" size="sm" className={pinOnPhone ? "max-sm:flex-1" : undefined} onClick={() => {
-              setStatus(startingStatus(currentStatus));
+              setPickedStatus(null);
               setMode("update");
             }}>
             Post update
@@ -428,7 +431,7 @@ export function IncidentActions({
       >
         <ErrorLine msg={err} />
         <div className="space-y-3">
-          <Select value={status} onChange={(e) => setStatus(e.target.value as IncidentStatus)}>
+          <Select value={pickedStatus ?? startingStatus(currentStatus)} onChange={(e) => setPickedStatus(e.target.value as IncidentStatus)}>
             {OPEN_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {INCIDENT_LABEL[s]}

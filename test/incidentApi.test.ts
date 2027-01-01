@@ -123,6 +123,19 @@ describe("incident management API", () => {
     expect(upd!.body).not.toContain("until 24h");
   });
 
+  it("a plain update (no status) leaves the status and the check-back time alone (#776)", async () => {
+    const cookie = await authedCookie();
+    const { incidentId } = (await (await post("/api/incidents", cookie, { name: "Plain note" })).json()) as { incidentId: string };
+    const row = () => env.DB.prepare("SELECT status, monitoring_until FROM incidents WHERE id = ?").bind(incidentId).first<{ status: string; monitoring_until: string | null }>();
+    expect((await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "until 2h: fix is out, watching", status: "monitoring" })).status).toBe(200);
+    const before = await row();
+    expect(before!.status).toBe("monitoring");
+    expect(before!.monitoring_until).not.toBeNull();
+
+    expect((await post(`/api/incidents/${incidentId}/updates`, cookie, { body: "Still watching the graphs" })).status).toBe(200);
+    expect(await row()).toEqual(before);
+  });
+
   it("names the signed-in person on web updates, like the Slack paths (#311)", async () => {
     const cookie = await authedCookie();
     const { incidentId } = (await (
