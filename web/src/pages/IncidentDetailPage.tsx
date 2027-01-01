@@ -9,9 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { IncidentBadge, SeverityBadge } from "@/components/StatusBadge";
 import { IncidentActions, PendingResolveBanner } from "@/components/IncidentActions";
-import { PostmortemSection } from "@/components/PostmortemSection";
 import { PagingSection } from "@/components/PagingSection";
-import { PostIncidentFlowSection } from "@/components/PostIncidentFlowSection";
+import { PostIncidentSection } from "@/components/PostIncidentSection";
 import { Link } from "@/lib/router";
 import { RegionPicker, regionsLabel } from "@/components/Regions";
 import { activeRegions } from "@/types";
@@ -891,8 +890,7 @@ export function IncidentDetailPage({
               ) : incident.status === "resolved" ? (
                 <Card>
                   <CardContent className="pt-6">
-                    <PostIncidentFlowSection incidentId={incident.id} />
-                    <PostmortemSection incidentId={incident.id} timeline={incident.updates} />
+                    <PostIncidentSection incidentId={incident.id} timeline={incident.updates} />
                   </CardContent>
                 </Card>
               ) : null}
