@@ -4,10 +4,10 @@ import { fmtDueDay } from "../web/src/lib/format";
 // #743: the due label is the stored calendar day, whatever zone the viewer is in.
 describe("fmtDueDay", () => {
   it("reads the UTC date part without a time zone conversion", () => {
-    expect(fmtDueDay("2027-01-15T12:00:00.000Z")).toBe("15 Jan 2027");
-    expect(fmtDueDay("2027-01-15")).toBe("15 Jan 2027");
-    expect(fmtDueDay("2027-01-15T00:00:00.000Z")).toBe("15 Jan 2027");
-    expect(fmtDueDay("2027-01-15T23:59:59.000Z")).toBe("15 Jan 2027");
+    expect(fmtDueDay("2099-01-15T12:00:00.000Z")).toBe("15 Jan 2099");
+    expect(fmtDueDay("2099-01-15")).toBe("15 Jan 2099");
+    expect(fmtDueDay("2099-01-15T00:00:00.000Z")).toBe("15 Jan 2099");
+    expect(fmtDueDay("2099-01-15T23:59:59.000Z")).toBe("15 Jan 2099");
   });
 
   it("omits the year for the current year", () => {
