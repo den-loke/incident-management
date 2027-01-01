@@ -16,6 +16,7 @@ import { fmtDuration } from "@/components/incidentUi";
 import { ListRow } from "@/components/ui/list-row";
 import { uname } from "@/lib/utils";
 import { ackRefusalText, canAckAlert } from "@/lib/oncallAck";
+import { overrideBlocked, overrideChoices, overrideErrorText, overridePick } from "@/lib/oncallOverride";
 
 /** Schedules read better with the weekday. */
 const fmtW = (iso: string) => fmt(iso, { weekday: true });
@@ -101,13 +102,6 @@ function AlertRow({ alert, onChange, names }: { alert: OncallOpenAlert; onChange
   );
 }
 
-/** Plain words for the override form's refusals (#477). */
-const OVERRIDE_ERRORS: Record<string, string> = {
-  already_ended: "that window has already ended. Pick an end time in the future.",
-  window_too_long: "an override can last at most 90 days.",
-  end_before_start: "the end must be after the start.",
-};
-
 /** Cancel button on an override row in "Upcoming shifts". */
 function CancelOverrideButton({ id, who, started, onDone }: { id: string; who: string; started: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -154,8 +148,16 @@ function OverrideDialog({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const first = section.responders[0]?.id ?? "";
+  const choices = overrideChoices(section.responders);
+  const picked = overridePick(choices, responder);
+  const blocked = overrideBlocked(section.responders);
   const nameOf = (id: string, fallback: string) => section.user_names?.[id] ?? fallback;
+
+  function openForm() {
+    setResponder(choices[0]?.id ?? "");
+    setErr(null);
+    setOpen(true);
+  }
 
   async function submit() {
     setBusy(true);
@@ -163,7 +165,7 @@ function OverrideDialog({
     try {
       // datetime-local yields local wall-clock without a zone; convert to ISO.
       await api.setOncallOverride(
-        responder || first,
+        picked,
         new Date(startsAt).toISOString(),
         new Date(endsAt).toISOString(),
       );
@@ -173,22 +175,24 @@ function OverrideDialog({
       onDone();
     } catch (e) {
       const code = String((e as Error).message);
-      setErr(OVERRIDE_ERRORS[code] ?? code);
+      setErr(overrideErrorText(code));
+      // The list on screen is out of date: reload it so they can pick again.
+      if (code === "inactive_responder" || code === "unknown_responder") onDone();
     } finally {
       setBusy(false);
     }
   }
 
-  const valid = (responder || first) && startsAt && endsAt && new Date(endsAt) > new Date(startsAt);
+  const valid = picked && startsAt && endsAt && new Date(endsAt) > new Date(startsAt);
 
   return (
     <>
       <Button
         variant="outline"
         size="sm"
-        disabled={section.responders.length === 0}
-        title={section.responders.length === 0 ? "Add someone to the rotation first" : undefined}
-        onClick={() => setOpen(true)}
+        disabled={blocked !== undefined}
+        title={blocked}
+        onClick={openForm}
       >
         Set an override
       </Button>
@@ -202,16 +206,20 @@ function OverrideDialog({
             label="Who covers"
             hint={
               <>
-                Only people on the rotation are listed. To pick someone else, add them to the rotation first (you can
-                pause them so they only cover overrides).
+                Only active people on the rotation are listed. To pick someone else, add them to the rotation first, or
+                resume them if they are paused.
               </>
             }
           >
-            <Select value={responder || first} onChange={(e) => setResponder(e.target.value)}>
-              {section.responders.map((r) => (
+            <Select value={picked} onChange={(e) => setResponder(e.target.value)}>
+              {!picked && (
+                <option value="" disabled>
+                  Pick someone
+                </option>
+              )}
+              {choices.map((r) => (
                 <option key={r.id} value={r.id}>
                   {nameOf(r.id, r.name)}
-                  {r.active ? "" : " (paused)"}
                 </option>
               ))}
             </Select>
