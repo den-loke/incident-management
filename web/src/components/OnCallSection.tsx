@@ -423,23 +423,31 @@ export function OnCallSection() {
   const load = useCallback(() => {
     api
       .fetchOncall()
-      .then(setSection)
+      .then((r) => {
+        setSection(r);
+        setErr(null);
+      })
       .catch((e) => setErr(String((e as Error).message)));
     api
       .fetchTeams()
       .then((r) => setEngineering(r.teams.find((t) => t.key === "engineering")?.members ?? []))
-      .catch(() => setEngineering(null));
+      // A failed refresh keeps the last list; it is null only until one has loaded.
+      .catch(() => {});
   }, []);
 
   // Reload with the app-wide refresh (#212); state is kept so nothing remounts.
   const { tick } = useLive();
   useEffect(() => load(), [load, tick]);
 
-  if (err) {
+  // First load failed: say so and offer a retry instead of a blank page.
+  if (err && !section) {
     return (
-      <Card>
-        <CardContent className="p-5 text-sm text-muted-foreground">Couldn’t load on-call: {err}</CardContent>
-      </Card>
+      <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
+        <span className="text-bad">Couldn’t load on-call: {err}</span>
+        <Button variant="outline" size="sm" onClick={load}>
+          Try again
+        </Button>
+      </div>
     );
   }
   if (!section) return <p className="text-sm text-muted-foreground">Loading…</p>;
@@ -451,6 +459,15 @@ export function OnCallSection() {
 
   return (
     <>
+      {/* A failed refresh must not take away the Ack buttons (#781). */}
+      {err && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 text-sm" role="alert">
+          <span className="text-bad">Couldn’t refresh on-call (showing what last loaded): {err}</span>
+          <Button variant="outline" size="sm" onClick={load}>
+            Try again
+          </Button>
+        </div>
+      )}
       <Section
         title="On call now"
         description="Gets paged first when an alert fires. Customer Support is always on and isn’t part of this rotation."
