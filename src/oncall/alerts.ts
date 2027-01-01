@@ -6,6 +6,7 @@
 // recovery. Escalation (paging the on-call) is wired in slice 3 — ingestAlert
 // returns the outcome so the caller/sweep can act on a genuinely new firing.
 
+import { sevCode } from "../status/severityScheme";
 import type { Env } from "../env";
 import { auditSystem } from "../audit/log";
 import { D1Db } from "../status/d1";
@@ -167,6 +168,7 @@ export async function noteRefireInIncident(
   input: AlertInput,
   dedupKey: string,
   attached = false,
+  nowSeverity: string | null = null,
 ): Promise<boolean> {
   const inc = await db.get<{ channel: string | null }>(
     `SELECT c.channel AS channel FROM incidents i
@@ -180,7 +182,7 @@ export async function noteRefireInIncident(
     await notifyIncidentOfAlert(
       env,
       inc.channel,
-      `:repeat: ${alertRole(attached)} fired again: *${escapeMrkdwn(input.title)}*. Not paging on-call while this incident is open.`,
+      `:repeat: ${alertRole(attached)} fired again: *${escapeMrkdwn(input.title)}*${nowSeverity ? ` and is now ${sevCode(nowSeverity)}. This incident's severity has not been changed` : ""}. Not paging on-call while this incident is open.`,
     );
   }
   await auditSystem(env, input.source ?? "http", "alert.refire_linked", { type: "incident", id: incidentId }, { dedup_key: dedupKey });
@@ -198,10 +200,17 @@ async function foldInto(
   env: Env,
   db: D1Db,
   primary: AlertRow,
+  input?: AlertInput,
 ): Promise<{ outcome: IngestOutcome; refired: boolean }> {
   const now = new Date();
   const cutoff = new Date(now.getTime() - DUPLICATE_DELIVERY_MS).toISOString();
-  const refired = await recordRefire(env, primary.id, now.toISOString(), cutoff);
+  const refired = await recordRefire(
+    env,
+    primary.id,
+    now.toISOString(),
+    cutoff,
+    input ? { severity: input.severity, title: input.title, body: input.body } : undefined,
+  );
   const refreshed = await db.get<AlertRow>(
     "SELECT * FROM oncall_alerts WHERE id = ?",
     [primary.id],
@@ -298,7 +307,7 @@ export async function ingestAlert(
     }
     const open = await openByDedup(db, dedupKey);
     if (open.length > 0) {
-      const { outcome: folded, refired } = await foldInto(env, db, open[0]);
+      const { outcome: folded, refired } = await foldInto(env, db, open[0], input);
       const linkedAlert = open.find((a) => a.incident_id);
       const promoted = linkedAlert?.incident_id;
       // A duplicate delivery is not news: no incident note, no page edit (#187).
@@ -306,7 +315,9 @@ export async function ingestAlert(
       if (folded.result === "deduped") await refreshPage(env, db, folded.alert);
       // Still open but already promoted: the incident must hear about it (#183).
       if (promoted) {
-        const told = await noteRefireInIncident(env, db, promoted, input, dedupKey, !!linkedAlert?.attached_by);
+        const nowWorse =
+          folded.result === "deduped" && folded.alert.severity !== open[0].severity ? folded.alert.severity : null;
+        const told = await noteRefireInIncident(env, db, promoted, input, dedupKey, !!linkedAlert?.attached_by, nowWorse);
         if (told) return { result: "linked", incident_id: promoted };
       }
       return folded;
