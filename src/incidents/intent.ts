@@ -80,6 +80,18 @@ export function isQuestion(raw: string): boolean {
   return /^(what|what's|whats|who|who's|whos|when|where|why|how|which|is|are|has|have|was|were|do|does|did|any|anything)\b/.test(text);
 }
 
+/** "summarize INC-2", "give me a summary of ...", "recap ...": a request to read, not a command (#785). */
+export function isSummaryRequest(raw: string): boolean {
+  const text = stripMention(raw).trim().toLowerCase();
+  return /^(?:(?:please|pls|can you|could you)\s+)*(?:summari[sz]e|sum\s+up|recap|give\s+me\s+(?:an?\s+|the\s+)?(?:summary|recap)|(?:an?\s+|the\s+)?(?:summary|recap)\s+of)\b/.test(text);
+}
+
+/** A question about "the other incident" / "the other one", which names no id (#785). */
+export function asksAboutTheOtherIncident(raw: string): boolean {
+  const text = stripMention(raw).trim().toLowerCase();
+  return isQuestion(raw) && /\bthe\s+other\s+(?:(?:open|active|ongoing|current|live)\s+)?(?:incident|one)\b/.test(text);
+}
+
 /**
  * "bump it up one level", "raise the severity by one", "downgrade the severity
  * one notch", "lower the severity" (#723): a severity change relative to the
