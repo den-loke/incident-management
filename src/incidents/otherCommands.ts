@@ -220,7 +220,8 @@ const OTHER_COMMANDS: string[] = [
   // "set the other incident to sev2", "mark the other one as identified", "resolve the other incident"
   String.raw`${NOT_NOTE}(?:${CHANGE}|mark|resolve|close|escalate|request\s+(?:a\s+)?resolve\s+(?:for|on|of))\s+(?:(?:the\s+)?(?:severity|sev|status|response|route)\s+(?:of|for|on|in)\s+)?${OTHER}`,
   // "set severity to sev2 on the other incident", "page @A for the other one"
-  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|request|escalate|page|pull\s+in)\s[^,;:.!?\n]{1,120}?\s(?:on|for|in|across)\s+${OTHER}${CLAUSE_END}`,
+  String.raw`${NOT_NOTE}(?:${CHANGE}|mark|request|escalate|page|pull\s+in)\s[^,;:.!?\n]{1,120}?\s(?:on|for|in|across)\s+${OTHER}${CLAUSE_END}`,  // "cancel the resolve for the other incident", "don't resolve the other one yet" (#784)
+  String.raw`${NOT_NOTE}(?:(?:cancel|withdraw|abort|stop)\s+(?:the\s+|that\s+|this\s+)?(?:resolve|resolution|resolving)(?:\s+request)?\s+(?:for|on|of|to)|(?:don'?t|do\s+not)\s+resolve)\s+${OTHER}`,
 ];
 
 /**
