@@ -1016,6 +1016,9 @@ describe("conversational control — router dispatch", () => {
       "raise the severity of the other incident",
       "set severity to sev2 on the other incident",
       "set severity to sev2, and resolve the other one",
+      "cancel the resolve for the other incident",
+      "don't resolve the other one yet",
+      "lower the severity of the other incident",
     ]) {
       expect(asksForTheOtherIncident(yes), yes).toBe(true);
     }
@@ -1043,6 +1046,30 @@ describe("conversational control — router dispatch", () => {
       const notices = slack.posted.filter((p) => p.text.includes("the other incident"));
       expect(notices, cmd).toHaveLength(1);
       expect(notices[0].text).toContain(`${b.incidentId} in <#${b.channelId}>`);
+      expect(await snapshot(a.incidentId), cmd).toEqual(beforeA);
+      expect(await snapshot(b.incidentId), cmd).toEqual(beforeB);
+    }
+  });
+
+  it("cancel-resolve and severity-step commands naming another incident change nothing here (#784)", async () => {
+    const a = await declareInChannel("CV cancel own");
+    const b = await declareInChannel("CV cancel target");
+    const beforeA = await snapshot(a.incidentId);
+    const beforeB = await snapshot(b.incidentId);
+    for (const cmd of [
+      `don't resolve ${b.incidentId} yet, it's still failing`,
+      `cancel the resolve on ${b.incidentId}`,
+      "cancel the resolve for the other incident",
+      `lower the severity of ${b.incidentId}`,
+      "lower the severity of the other incident",
+    ]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
+      expect(res, cmd).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-incident-command" });
+      const reply = slack.posted.find((p) => p.channel === a.channelId);
+      expect(reply?.text, cmd).not.toContain("Resolve request cancelled");
+      expect(reply?.text, cmd).not.toContain("already the");
+      expect(reply?.text, cmd).toContain(b.channelId);
       expect(await snapshot(a.incidentId), cmd).toEqual(beforeA);
       expect(await snapshot(b.incidentId), cmd).toEqual(beforeB);
     }

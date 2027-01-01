@@ -417,6 +417,24 @@ async function routeEvent(
         .catch(() => {});
       return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-open-incidents" };
     }
+    // A command naming another incident (by id, or "the other incident") is
+    // refused before any reply that is about THIS incident: cancelling a resolve
+    // or "already the lowest" would otherwise act on / read as this channel's (#784).
+    if (!typedUpdate) {
+      const stepOrCancel = isCancelResolveCommand(event.text ?? "") || relativeSeverityStep(event.text ?? "") !== null;
+      if (stepOrCancel) {
+        const other = await otherIncidentNamed(db, event.text ?? "", row.incident_id);
+        const reply = other
+          ? wrongChannelText(row.incident_id, other)
+          : asksForTheOtherIncident(stripMention(event.text ?? ""))
+            ? await otherIncidentRefusal(db, row.incident_id)
+            : undefined;
+        if (reply) {
+          await buildRouterSlack(env).postMessage(event.channel, `<@${event.user ?? "there"}> ${reply}`, answerThreadTs(event)).catch(() => {});
+          return { action: "answered", incidentId: row.incident_id, channelId: event.channel, intent: "other-incident-command" };
+        }
+      }
+    }
     // "cancel the resolve" / "don't resolve": drops a pending resolve request,
     // as the Cancel button does. Otherwise it would be offered back as an update
     // while the request stays pending (#722).
