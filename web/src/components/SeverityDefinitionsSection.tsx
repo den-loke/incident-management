@@ -61,7 +61,12 @@ export function SeverityDefinitionsSection() {
     setError("");
     setSaved(false);
     try {
-      const definitions = view.tiers.map((t) => ({ severity: t.value, ...draft[t.value] }));
+      // Only the tiers this person edited, so a save never puts back the old
+      // text of a tier someone else changed meanwhile (#788).
+      const definitions = view.tiers
+        .filter((t) => draft[t.value] && (draft[t.value].short !== t.short || draft[t.value].full !== t.full))
+        .map((t) => ({ severity: t.value, ...draft[t.value] }));
+      if (definitions.length === 0) return;
       const r = await fetch("/api/severity-definitions", {
         method: "PUT",
         credentials: "same-origin",

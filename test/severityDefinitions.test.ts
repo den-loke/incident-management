@@ -170,4 +170,17 @@ describe("severity definitions (#383)", () => {
     await refreshSeverityDefinitions(env as any);
     expect(severityDefinition("sev1").short).toBe("Ordering down");
   });
+
+  it("two people saving different tiers keep both changes (#788)", async () => {
+    const put = (definitions: unknown) =>
+      cookie().then((c) =>
+        SELF.fetch(URL, { method: "PUT", headers: { Cookie: c, "content-type": "application/json" }, body: JSON.stringify({ definitions }) }),
+      );
+    expect((await put([{ severity: "sev1", short: "A's wording", full: "A full." }])).status).toBe(200);
+    // B saves only the tier they edited; the page no longer sends the others.
+    const res = await put([{ severity: "sev2", short: "B's wording", full: "B full." }]);
+    const body = (await res.json()) as any;
+    expect(body.tiers[0].short).toBe("A's wording");
+    expect(body.tiers[1].short).toBe("B's wording");
+  });
 });
