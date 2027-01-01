@@ -21,6 +21,8 @@ import {
   isCancelResolveCommand,
   isEmptyUpdateInstruction,
   isQuestion,
+  isSummaryRequest,
+  asksAboutTheOtherIncident,
   isOtherIncidentsQuestion,
   invalidSeverityLevel,
   invalidSeverityReply,
@@ -421,12 +423,16 @@ async function routeEvent(
     // refused before any reply that is about THIS incident: cancelling a resolve
     // or "already the lowest" would otherwise act on / read as this channel's (#784).
     if (!typedUpdate) {
-      const stepOrCancel = isCancelResolveCommand(event.text ?? "") || relativeSeverityStep(event.text ?? "") !== null;
+      const stepOrCancel =
+        isCancelResolveCommand(event.text ?? "") ||
+        relativeSeverityStep(event.text ?? "") !== null ||
+        isSummaryRequest(event.text ?? "") ||
+        asksAboutTheOtherIncident(event.text ?? "");
       if (stepOrCancel) {
         const other = await otherIncidentNamed(db, event.text ?? "", row.incident_id);
         const reply = other
           ? wrongChannelText(row.incident_id, other)
-          : asksForTheOtherIncident(stripMention(event.text ?? ""))
+          : asksForTheOtherIncident(stripMention(event.text ?? "")) || asksAboutTheOtherIncident(event.text ?? "")
             ? await otherIncidentRefusal(db, row.incident_id)
             : undefined;
         if (reply) {
@@ -833,7 +839,7 @@ async function answerAboutOtherIncident(
   ownIncidentId: string,
 ): Promise<RouteResult | undefined> {
   const text = event.text ?? "";
-  if (!isQuestion(text)) return undefined;
+  if (!isQuestion(text) && !isSummaryRequest(text)) return undefined;
   // The first known incident named that is not this channel's own, wherever it
   // comes in the question ("does INC-1 share a cause with INC-2?", #479).
   const other = await otherIncidentNamed(db, text, ownIncidentId);

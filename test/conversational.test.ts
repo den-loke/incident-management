@@ -1019,6 +1019,8 @@ describe("conversational control — router dispatch", () => {
       "cancel the resolve for the other incident",
       "don't resolve the other one yet",
       "lower the severity of the other incident",
+      "summarize the other incident",
+      "give me a summary of the other one",
     ]) {
       expect(asksForTheOtherIncident(yes), yes).toBe(true);
     }
@@ -1048,6 +1050,20 @@ describe("conversational control — router dispatch", () => {
       expect(notices[0].text).toContain(`${b.incidentId} in <#${b.channelId}>`);
       expect(await snapshot(a.incidentId), cmd).toEqual(beforeA);
       expect(await snapshot(b.incidentId), cmd).toEqual(beforeB);
+    }
+  });
+
+  it("a summary or question about 'the other incident' lists the other incidents, never this one's summary (#785)", async () => {
+    const a = await declareInChannel("CV sum own");
+    const b = await declareInChannel("CV sum target");
+    const beforeA = await snapshot(a.incidentId);
+    for (const cmd of ["summarize the other incident", "who is leading the other one?", "give me a summary of the other one"]) {
+      slack.posted.length = 0;
+      const res = await routeSlackEvent(mention(a.channelId, `<@U_BOT> ${cmd}`, "U_ENG"), env as any);
+      expect(res, cmd).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "other-incident-command" });
+      const reply = slack.posted.find((p) => p.channel === a.channelId);
+      expect(reply?.text, cmd).toContain(b.channelId);
+      expect(await snapshot(a.incidentId), cmd).toEqual(beforeA);
     }
   });
 
