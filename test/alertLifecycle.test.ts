@@ -284,6 +284,33 @@ describe("alert lifecycle", () => {
       expect(fake.posted.some((p) => p.channel === "C_LC_DUP_COPIES")).toBe(false);
     });
 
+    it("a re-fire at a higher severity raises the alert and the note says so (#780)", async () => {
+      const key = "test_lc_worse";
+      const alert = await seedPromoted(key, "inc_lc_worse", "C_LC_WORSE");
+      await env.DB.prepare("UPDATE oncall_alerts SET severity = 'sev3' WHERE id = ?").bind(alert.id).run();
+      await ingestAlert(env as any, { title: "LC_worse_new", body: "everywhere", severity: "sev1", dedup_key: key });
+      const row = await env.DB.prepare("SELECT title, body, severity FROM oncall_alerts WHERE id = ?")
+        .bind(alert.id)
+        .first<{ title: string; body: string | null; severity: string }>();
+      expect(row).toEqual({ title: "LC_worse_new", body: "everywhere", severity: "sev1" });
+      const note = fake.posted.find((p) => p.channel === "C_LC_WORSE" && p.text.includes("fired again"));
+      expect(note?.text).toContain("now SEV1");
+      const inc = await env.DB.prepare("SELECT status FROM incidents WHERE id = 'inc_lc_worse'").first<{ status: string }>();
+      expect(inc?.status).toBe("investigating");
+    });
+
+    it("a re-fire at a lower or missing severity leaves the alert alone (#780)", async () => {
+      const key = "test_lc_lower";
+      const alert = await seedPromoted(key, "inc_lc_lower", "C_LC_LOWER");
+      await env.DB.prepare("UPDATE oncall_alerts SET severity = 'sev2' WHERE id = ?").bind(alert.id).run();
+      await ingestAlert(env as any, { title: "LC_lower_new", severity: "sev4", dedup_key: key });
+      const row = await env.DB.prepare("SELECT title, severity, refire_count FROM oncall_alerts WHERE id = ?")
+        .bind(alert.id)
+        .first<{ title: string; severity: string; refire_count: number }>();
+      expect(row).toEqual({ title: "LC_promoted", severity: "sev2", refire_count: 1 });
+      expect(fake.posted.find((p) => p.channel === "C_LC_LOWER" && p.text.includes("fired again"))?.text).not.toContain("now SEV");
+    });
+
     it("a later re-fire is counted, not appended to the body", async () => {
       const key = "test_lc_dup_counted";
       const alert = await seedPromoted(key, "inc_lc_dup_counted", "C_LC_DUP_COUNTED");

@@ -75,12 +75,24 @@ export async function insertIncidentPage(env: Env, p: LinkedPage): Promise<void>
  * Count a genuine re-fire: only when the last firing is at least `cutoffIso`
  * old, so duplicate deliveries arriving together never count (#187).
  */
-export async function recordRefire(env: Env, alertId: string, nowIso: string, cutoffIso: string): Promise<boolean> {
+export async function recordRefire(
+  env: Env,
+  alertId: string,
+  nowIso: string,
+  cutoffIso: string,
+  worse?: { severity?: string; title: string; body?: string },
+): Promise<boolean> {
+  // A re-fire that reports a higher severity (sev1 < sev3) also takes the new
+  // title and body (#780). A lower or missing severity never changes the alert.
+  const sev = worse?.severity ?? null;
   const res = await env.DB.prepare(
-    `UPDATE oncall_alerts SET refire_count = refire_count + 1, last_fired_at = ?
-      WHERE id = ? AND COALESCE(last_fired_at, received_at) <= ?`,
+    `UPDATE oncall_alerts SET refire_count = refire_count + 1, last_fired_at = ?1,
+            title = CASE WHEN ?4 IS NOT NULL AND (severity IS NULL OR ?4 < severity) THEN ?5 ELSE title END,
+            body = CASE WHEN ?4 IS NOT NULL AND (severity IS NULL OR ?4 < severity) THEN COALESCE(?6, body) ELSE body END,
+            severity = CASE WHEN ?4 IS NOT NULL AND (severity IS NULL OR ?4 < severity) THEN ?4 ELSE severity END
+      WHERE id = ?2 AND COALESCE(last_fired_at, received_at) <= ?3`,
   )
-    .bind(nowIso, alertId, cutoffIso)
+    .bind(nowIso, alertId, cutoffIso, sev, worse?.title ?? "", worse?.body ?? null)
     .run();
   return changed(res);
 }
