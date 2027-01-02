@@ -864,8 +864,9 @@ async function answerAboutOtherIncident(
 /**
  * Reply to an @-mention outside any incident channel (#148). Never mutates an
  * incident from here: a command is pointed at the incident's own channel. A
- * question that names a known incident ("what's the status of INC-43?") is
- * answered from that incident's record, with a pointer to its channel.
+ * question or summary request that names a known incident ("what's the status
+ * of INC-43?", "summarize INC-43") is answered from that incident's record,
+ * with a pointer to its channel.
  */
 /**
  * Post the bot's threaded answer to an @mention and keep it in the incident's
@@ -891,7 +892,8 @@ async function replyOutsideIncident(env: Env, db: D1Db, event: SlackEvent): Prom
       )
     : null;
   let reply: string;
-  if (incidentId && target && isQuestion(text)) {
+  // A summary only reads, so it is answered like a question (#801).
+  if (incidentId && target && (isQuestion(text) || isSummaryRequest(text))) {
     // A second known incident named ("is INC-1 or INC-2 more severe?") is given
     // to the model too, so it can answer about both (#479).
     const second = await otherIncidentNamed(db, text, incidentId);
