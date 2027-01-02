@@ -259,6 +259,8 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
   const open = incident.status !== "resolved";
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<RegionId[]>(incident.regions ?? []);
+  // The list the editor opened on, so Save sends only this person's change (#792).
+  const [base, setBase] = useState<RegionId[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -266,7 +268,7 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
     setBusy(true);
     setErr(null);
     try {
-      await api.setIncidentRegions(incident.id, value);
+      await api.setIncidentRegions(incident.id, value, base);
       setEditing(false);
       onChange();
     } catch (e) {
@@ -289,7 +291,9 @@ function RegionsProp({ incident, onChange }: { incident: Incident; onChange: () 
               className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               onClick={() => {
                 // An archived region can't be picked again, so editing starts without it (#465).
-                setValue((incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id)));
+                const start = (incident.regions ?? []).filter((id) => activeRegions().some((r) => r.id === id));
+                setValue(start);
+                setBase(start);
                 setEditing(true);
               }}
             >
@@ -331,6 +335,7 @@ function ComponentsProp({
   const current = incident.components ?? [];
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<string[]>(current);
+  const [base, setBase] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -338,7 +343,7 @@ function ComponentsProp({
     setBusy(true);
     setErr(null);
     try {
-      await api.setIncidentComponents(incident.id, value);
+      await api.setIncidentComponents(incident.id, value, base);
       setEditing(false);
       onChange();
     } catch (e) {
@@ -359,7 +364,9 @@ function ComponentsProp({
               type="button"
               className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               onClick={() => {
-                setValue(pickableIds(current, all));
+                const start = pickableIds(current, all);
+                setValue(start);
+                setBase(start);
                 setEditing(true);
               }}
             >

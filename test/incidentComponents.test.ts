@@ -4,6 +4,7 @@ import { SESSION_COOKIE, signSession, makeSession } from "../src/auth/session";
 import { __setIncidentClientOverrides, __resetIncidentClientOverrides } from "../src/incident";
 import { FakeSlackClient } from "../src/clients/fakeSlack";
 import { FakeSummarizer } from "../src/clients/fakeOpenai";
+import { readRegions } from "../src/incidents/regions";
 import { overlayIncidents } from "../src/incidents/incidentComponents";
 
 const SECRET = "e2e-signing-secret";
@@ -69,6 +70,41 @@ describe("incident affected components (#231)", () => {
 
     await env.DB.prepare("UPDATE incidents SET status = 'resolved', resolved_at = ? WHERE id = ?").bind(new Date().toISOString(), incidentId).run();
     expect((await statusOf("cmp_ordering")).status).toBe("operational");
+  });
+
+  it("an edit sent with its starting list keeps another person's change (#792)", async () => {
+    const { incidentId } = (await (await call("POST", "/api/incidents", { name: "Two editors" })).json()) as { incidentId: string };
+    const comps = async () => {
+      const r = await env.DB.prepare("SELECT components FROM incidents WHERE id = ?").bind(incidentId).first<{ components: string }>();
+      return JSON.parse(r!.components) as string[];
+    };
+    // Person A opened the editor on [] ; person B then marks ordering.
+    expect((await call("PUT", `/api/incidents/${incidentId}/components`, { components: ["cmp_ordering"] })).status).toBe(200);
+    // A ticks payments only, sending the list A started from.
+    const res = await call("PUT", `/api/incidents/${incidentId}/components`, { components: ["cmp_payments"], base_components: [] });
+    expect(res.status).toBe(200);
+    expect((await comps()).sort()).toEqual(["cmp_ordering", "cmp_payments"]);
+    // A removing ordering (started from both) removes only that.
+    await call("PUT", `/api/incidents/${incidentId}/components`, { components: ["cmp_payments"], base_components: ["cmp_ordering", "cmp_payments"] });
+    expect(await comps()).toEqual(["cmp_payments"]);
+    // A malformed base is refused.
+    expect((await call("PUT", `/api/incidents/${incidentId}/components`, { components: [], base_components: "x" })).status).toBe(400);
+  });
+
+  it("regions edits keep another person's change, and clearing means all (#792)", async () => {
+    const { incidentId } = (await (await call("POST", "/api/incidents", { name: "Two region editors" })).json()) as { incidentId: string };
+    const regs = async () => {
+      const r = await env.DB.prepare("SELECT regions FROM incidents WHERE id = ?").bind(incidentId).first<{ regions: string }>();
+      return readRegions(r?.regions);
+    };
+    // Person A opened the editor while all regions were set; B then sets Australia.
+    await call("PUT", `/api/incidents/${incidentId}/regions`, { regions: ["au"] });
+    // A ticks Singapore only, sending the list A started from.
+    await call("PUT", `/api/incidents/${incidentId}/regions`, { regions: ["sg"], base_regions: [] });
+    expect(await regs()).toEqual(["au", "sg"]);
+    // Clearing back to "all" is still all.
+    await call("PUT", `/api/incidents/${incidentId}/regions`, { regions: [], base_regions: ["au", "sg"] });
+    expect(await regs()).toEqual([]);
   });
 
   it("changing the ticks mid-incident updates the page, and unknown ids are rejected", async () => {

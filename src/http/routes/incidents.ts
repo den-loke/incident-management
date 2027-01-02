@@ -2,8 +2,9 @@
 // Incidents for the web app: the status payload, one incident, and every write.
 // Writes reuse the SAME Incident DO command path as Slack (declareIncident /
 // postIncidentUpdate / resolve), so web and Slack never diverge.
-import { isRegionId, parseRegions, setIncidentRegions } from "../../incidents/regions";
-import { refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
+import { isRegionId, parseRegions, readRegions, setIncidentRegions } from "../../incidents/regions";
+import { mergeListChange, baseList } from "../../incidents/mergeList";
+import { readComponentIds, refreshCardQuietly, setIncidentComponents } from "../../incidents/incidentComponents";
 import { loadIncidentView, loadStatus } from "../../ui/statusPage";
 import { soakDurationLabel } from "../../incidents/soakFormat";
 import { agoText, declareIncident, noChannelWarning, postIncidentUpdateWithResult, slackPostWarning } from "../../incidents/commands";
@@ -13,6 +14,7 @@ import { isDrillsOnly } from "../../incidents/drillsOnly";
 import { requestResolve, confirmResolve } from "../../incidents/jointResolve";
 import { setSeverity } from "../../incidents/severity";
 import { createJiraForIncident, linkExistingJira } from "../../incidents/externalLinks";
+import { D1Db } from "../../status/d1";
 import { recordAudit } from "../../audit/log";
 import { isIncidentSeverity, isRoutingPath } from "../../status/types";
 import { resolveNames } from "../../slack/directory";
@@ -124,10 +126,21 @@ export const incidentRoutes: Route[] = [
 
   // PUT /api/incidents/:id/regions {regions: ["au", …]} — [] = all regions.
   authed("PUT", /^\/api\/incidents\/([^/]+)\/regions$/, async ({ request, env, session, params }) => {
-    const listed = (await Body.from(request)).list("regions", isRegionId, "invalid_regions");
+    const b = await Body.from(request);
+    const listed = b.list("regions", isRegionId, "invalid_regions");
     if (!listed) refuse("invalid_regions");
     const id = pathParam(params[1]);
-    const regions = parseRegions(listed);
+    let regions = parseRegions(listed);
+    // `base` is the list the editor started from: apply only what the person changed to the list as it is now (#792).
+    const base = baseList(b.raw.base_regions);
+    if (base === null) refuse("invalid_regions");
+    if (base) {
+      const row = await new D1Db(env.DB).get<{ regions: string | null }>("SELECT regions FROM incidents WHERE id = ?", [id]);
+      // Picking nothing means "all regions" whatever the others did; otherwise apply just the person's change.
+      if (row && regions.length) {
+        regions = parseRegions(mergeListChange(readRegions(row.regions), parseRegions(base), regions));
+      }
+    }
     // Open incidents only, like severity, route and components (#312); the setter refuses a resolved one.
     const outcome = await setIncidentRegions(env, id, regions, session.user_id);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
@@ -152,8 +165,19 @@ export const incidentRoutes: Route[] = [
     if (b.raw.components === undefined || b.raw.components === null) {
       refuse("invalid_components", { message: "components must be a list of component ids" });
     }
-    const components = await componentsOf(env, b);
+    let components = await componentsOf(env, b);
     const id = pathParam(params[1]);
+    // `base_components` is the list the editor started from: apply only the person's change to the current list (#792).
+    const base = baseList(b.raw.base_components);
+    if (base === null) refuse("invalid_components", { message: "base_components must be a list of component ids" });
+    if (base) {
+      const row = await new D1Db(env.DB).get<{ components: string | null }>("SELECT components FROM incidents WHERE id = ?", [id]);
+      if (row) {
+        const merged = mergeListChange(readComponentIds(row.components), base, components);
+        const known = new Set(merged);
+        components = (await componentsOf(env, new Body({ components: merged }))).filter((c) => known.has(c));
+      }
+    }
     const outcome = await setIncidentComponents(env, id, components);
     if (outcome === "not_found") return json({ error: "not_found" }, 404);
     if (outcome === "resolved") return json({ error: "resolved" }, 409);
