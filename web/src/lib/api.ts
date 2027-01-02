@@ -83,13 +83,20 @@ export function pageDrillOnCall(incidentId: string): Promise<void> {
 }
 
 /** Set which status-page components an open incident affects ([] = none marked). */
-export function setIncidentComponents(incidentId: string, components: string[]): Promise<void> {
-  return reqJson(`/api/incidents/${encodeURIComponent(incidentId)}/components`, "PUT", { components });
+export function setIncidentComponents(incidentId: string, components: string[], base?: string[]): Promise<void> {
+  // `base` is the list the editor started from, so only this person's change is applied (#792).
+  return reqJson(`/api/incidents/${encodeURIComponent(incidentId)}/components`, "PUT", {
+    components,
+    ...(base ? { base_components: base } : {}),
+  });
 }
 
 /** Set an incident's affected regions ([] = all regions). */
-export function setIncidentRegions(incidentId: string, regions: string[]): Promise<void> {
-  return reqJson(`/api/incidents/${encodeURIComponent(incidentId)}/regions`, "PUT", { regions });
+export function setIncidentRegions(incidentId: string, regions: string[], base?: string[]): Promise<void> {
+  return reqJson(`/api/incidents/${encodeURIComponent(incidentId)}/regions`, "PUT", {
+    regions,
+    ...(base ? { base_regions: base } : {}),
+  });
 }
 
 export function createIncidentJira(incidentId: string): Promise<void> {
