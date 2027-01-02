@@ -1053,6 +1053,41 @@ describe("conversational control — router dispatch", () => {
     }
   });
 
+  it("outside any incident channel, a summary request naming an incident is answered like a question (#801)", async () => {
+    const a = await declareInChannel("CV outside sum one");
+    const b = await declareInChannel("CV outside sum two");
+    const beforeA = await snapshot(a.incidentId);
+    const beforeB = await snapshot(b.incidentId);
+    const fake = new FakeIncidentAnswerer();
+    __setIncidentAnswerer(() => fake);
+    for (const [q, both] of [
+      [`summarize ${a.incidentId}`, false],
+      [`give me a summary of ${a.incidentId}`, false],
+      [`summarize ${a.incidentId} and ${b.incidentId}`, true],
+    ] as const) {
+      slack.posted.length = 0;
+      fake.calls.length = 0;
+      const res = await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> ${q}`, "U_SUP"), env as any);
+      expect(res, q).toMatchObject({ action: "answered", incidentId: a.incidentId, intent: "outside-incident" });
+      expect(fake.calls, q).toHaveLength(1);
+      expect(fake.calls[0].ctx.incidentId, q).toBe(a.incidentId);
+      expect(fake.calls[0].ctx.askedFrom?.incidentId, q).toBe(both ? b.incidentId : undefined);
+      const reply = slack.posted.find((p) => p.channel === "C_DECLARE");
+      expect(reply?.text, q).not.toContain("didn't change anything");
+      expect(reply?.text, q).toContain(`<#${a.channelId}>`);
+      if (both) expect(reply?.text, q).toContain(`<#${b.channelId}>`);
+      expect(slack.posted.some((p) => p.channel === a.channelId || p.channel === b.channelId), q).toBe(false);
+    }
+    // A real command is still refused, and nothing above changed either record.
+    slack.posted.length = 0;
+    fake.calls.length = 0;
+    await routeSlackEvent(mention("C_DECLARE", `<@U_BOT> set ${a.incidentId} to sev2`, "U_SUP"), env as any);
+    expect(fake.calls).toHaveLength(0);
+    expect(slack.posted.find((p) => p.channel === "C_DECLARE")?.text).toContain("didn't change anything");
+    expect(await snapshot(a.incidentId)).toEqual(beforeA);
+    expect(await snapshot(b.incidentId)).toEqual(beforeB);
+  });
+
   it("a summary or question about 'the other incident' lists the other incidents, never this one's summary (#785)", async () => {
     const a = await declareInChannel("CV sum own");
     const b = await declareInChannel("CV sum target");
