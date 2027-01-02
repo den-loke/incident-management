@@ -240,6 +240,32 @@ describe("Twilio inbound ack webhooks", () => {
     expect(a?.status).toBe("ack");
   });
 
+  it("SMS reply Y names the alert it acked and any still paging (#800)", async () => {
+    const a1 = await ingestAlert(env as any, { title: "Database <down>", dedup_key: "test_twilio_a1", severity: "sev1" });
+    const a2 = await ingestAlert(env as any, { title: "Kiosk printing down", dedup_key: "test_twilio_a2", severity: "sev1" });
+    if (a1.result !== "created" || a2.result !== "created") throw new Error("expected created");
+    await escalateNew(env as any, a1.alert);
+    await escalateNew(env as any, a2.alert);
+    await env.DB.prepare("UPDATE oncall_escalations SET fired_at = ? WHERE alert_id = ?")
+      .bind(new Date(Date.now() - 60_000).toISOString(), a1.alert.id).run();
+    const url = "https://x/api/twilio/sms";
+    const params = { From: PHONE_A, Body: "Y" };
+    const send = async () => {
+      const res = await SELF.fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", "X-Twilio-Signature": await sign(url, params) },
+        body: new URLSearchParams(params).toString(),
+      });
+      return res.text();
+    };
+    const first = await send();
+    expect(first).toContain("Acknowledged: Kiosk printing down.");
+    expect(first).toContain("1 more alert is still paging you: Database &lt;down&gt;.");
+    expect(first).not.toContain("Escalation stopped");
+    const second = await send();
+    expect(second).toContain("Acknowledged: Database &lt;down&gt;. Escalation stopped.");
+  });
+
   it("SMS with a bad signature is rejected 403 and does not ack", async () => {
     const alert = await newAlert();
     await escalateNew(env as any, alert);

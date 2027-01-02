@@ -14,9 +14,20 @@ import { ackAlertByPhone, ackAlertByProviderSid } from "./escalation";
 
 const ACK_WORDS = new Set(["y", "yes", "ack", "ok", "1"]);
 
+const xmlEscape = (t: string) =>
+  t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+
+/** Reply to a phone ack: names the alert, and says when others still page. */
+export function phoneAckReply(title: string | undefined, stillFiring: string[] = []): string {
+  const head = title ? `Acknowledged: ${title}.` : "Acknowledged.";
+  if (stillFiring.length === 0) return `${head} Escalation stopped.`;
+  const n = stillFiring.length;
+  return `${head} ${n} more alert${n === 1 ? " is" : "s are"} still paging you: ${stillFiring.slice(0, 3).join(", ")}${n > 3 ? ", and more" : ""}. Reply Y again to acknowledge ${n === 1 ? "it" : "the next"}.`;
+}
+
 function twimlMessage(text: string): Response {
   const body =
-    `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${text}</Message></Response>`;
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${xmlEscape(text)}</Message></Response>`;
   return new Response(body, { headers: { "content-type": "text/xml" } });
 }
 
@@ -55,7 +66,7 @@ export async function handleTwilioSms(request: Request, env: Env): Promise<Respo
   }
   const out = await ackAlertByPhone(env, from);
   return twimlMessage(
-    out.result === "acked" ? "Acknowledged. Escalation stopped." : "No open alert to acknowledge.",
+    out.result === "acked" ? phoneAckReply(out.title, out.stillFiring) : "No open alert to acknowledge.",
   );
 }
 

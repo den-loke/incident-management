@@ -359,7 +359,7 @@ async function waitForPromotion(env: Env, alertId: string): Promise<{ incidentId
 }
 
 export type AckOutcome =
-  | { result: "acked"; alertId: string }
+  | { result: "acked"; alertId: string; title?: string; stillFiring?: string[] }
   | { result: "ignored"; reason: "no_open_escalation" | "already_acked" | "alert_recovered" };
 
 /**
@@ -491,5 +491,18 @@ export async function ackAlertByPhone(
     [responder.id],
   );
   if (!esc) return { result: "ignored", reason: "no_open_escalation" };
-  return ackAlert(env, esc.alert_id, responder.id);
+  const out = await ackAlert(env, esc.alert_id, responder.id);
+  if (out.result !== "acked") return out;
+  // One Y acknowledges one alert, so say which one and name any still paging
+  // this person (#800).
+  const title = await db.get<{ title: string }>("SELECT title FROM oncall_alerts WHERE id = ?", [esc.alert_id]);
+  const others = await db.all<{ title: string }>(
+    `SELECT a.title AS title
+       FROM oncall_alerts a
+      WHERE a.status = 'firing' AND a.id != ?
+        AND EXISTS (SELECT 1 FROM oncall_escalations e WHERE e.alert_id = a.id AND e.target = ?)
+      ORDER BY (SELECT MAX(e.fired_at) FROM oncall_escalations e WHERE e.alert_id = a.id AND e.target = ?) DESC`,
+    [esc.alert_id, responder.id, responder.id],
+  );
+  return { ...out, title: title?.title ?? "", stillFiring: others.map((o) => o.title) };
 }
