@@ -20,18 +20,22 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 
 /** MCP agent tokens: list for everyone, create/revoke for Engineering. */
 export function McpAgentSettings() {
-  const [data, setData] = useState<ListResponse>({ agents: [], user_names: {}, can_manage: false });
+  const [data, setData] = useState<ListResponse | null>(null); // null until the first good load
+  const [loadError, setLoadError] = useState("");
   const [name, setName] = useState("");
   const [newToken, setNewToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   async function load() {
-    const response = await fetch("/api/mcp-agents");
-    if (!response.ok) throw new Error("Could not load agent tokens");
-    setData((await response.json()) as ListResponse);
+    setLoadError("");
+    try {
+      const response = await fetch("/api/mcp-agents");
+      if (!response.ok) throw new Error(`the server answered ${response.status}`);
+      setData((await response.json()) as ListResponse);
+    } catch (e) { setLoadError(String((e as Error).message ?? e)); }
   }
-  useEffect(() => { void load().catch((e) => setError(String(e.message ?? e))); }, []);
+  useEffect(() => { void load(); }, []);
 
   async function create(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setNewToken("");
@@ -50,13 +54,15 @@ export function McpAgentSettings() {
     try {
       const response = await fetch(`/api/mcp-agents/${encodeURIComponent(agent.id)}`, { method: "DELETE" });
       if (!response.ok) throw new Error("Could not revoke token");
+      // Gone from the list even if the reload below fails.
+      setData((d) => d && { ...d, agents: d.agents.filter((a) => a.id !== agent.id) });
       await load();
     } catch (e) { setError(String((e as Error).message ?? e)); }
   }
 
-  const who = (id: string) => data.user_names[id] ?? id;
+  const who = (id: string) => data?.user_names[id] ?? id;
   // Duplicate names stay allowed (#328): warn, but never block the mint.
-  const sameNamed = name.trim() ? data.agents.filter((a) => sameName(a.agent_name, name)) : [];
+  const sameNamed = data && name.trim() ? data.agents.filter((a) => sameName(a.agent_name, name)) : [];
 
   return (
     <section className="space-y-5">
@@ -74,7 +80,17 @@ export function McpAgentSettings() {
           </CardContent>
         </Card>
       )}
-      {data.can_manage ? (
+      {loadError && (
+        <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
+          <span className="text-bad">
+            {data ? "Couldn’t refresh agent tokens (showing the last list)" : "Couldn’t load agent tokens"}: {loadError}
+          </span>
+          <Button variant="outline" size="sm" onClick={() => void load()}>Try again</Button>
+        </div>
+      )}
+      {/* Nothing about the person's team or the tokens until a load has worked (#793). */}
+      {!data && !loadError && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {data && (data.can_manage ? (
         <form className="flex flex-wrap gap-2" onSubmit={create}>
           <label className="sr-only" htmlFor="agent-name">Agent name</label>
           <Input id="agent-name" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Agent name, e.g. Claude on my laptop" className="max-w-sm" />
@@ -91,8 +107,8 @@ export function McpAgentSettings() {
           You’re not in the Engineering team, so you can’t create tokens. Someone can add you on the{" "}
           <Link to="/teams" className="font-medium text-foreground underline underline-offset-4">Teams page</Link>.
         </p>
-      )}
-      <Card>
+      ))}
+      {data && <Card>
         <CardContent className="p-0">
           {data.agents.length === 0 ? (
             <EmptyState title="No agent tokens yet">
@@ -118,7 +134,7 @@ export function McpAgentSettings() {
             ))
           )}
         </CardContent>
-      </Card>
+      </Card>}
     </section>
   );
 }
