@@ -161,6 +161,24 @@ describe("on-call rotation", () => {
     expect(now!.id).toBe(other);
   });
 
+  it("the latest override wins when two start at the same time, in either order (#796)", async () => {
+    const at = new Date();
+    const from = new Date(at.getTime() - 3600_000).toISOString();
+    for (const [first, second, hours] of [
+      [R.a, R.b, [2, 2]],
+      [R.a, R.b, [2, 3]],
+      [R.a, R.b, [3, 2]],
+      [R.b, R.a, [2, 2]],
+    ] as const) {
+      await env.DB.prepare("DELETE FROM oncall_shifts WHERE is_override = 1 AND responder IN (?, ?)")
+        .bind(R.a, R.b)
+        .run();
+      await setOverride(env as any, first, from, new Date(at.getTime() + hours[0] * 3600_000).toISOString());
+      await setOverride(env as any, second, from, new Date(at.getTime() + hours[1] * 3600_000).toISOString());
+      expect((await whoIsOnCall(env as any, at))!.id).toBe(second);
+    }
+  });
+
   it("whoIsOnCall skips shifts and overrides held by an inactive responder (#205)", async () => {
     const at = new Date();
     const from = new Date(at.getTime() - 3600_000).toISOString();

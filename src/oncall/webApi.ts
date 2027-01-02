@@ -88,7 +88,7 @@ async function shiftCovering(env: Env, responderId: string, at: Date): Promise<R
        FROM oncall_shifts s
        JOIN oncall_responders r ON r.id = s.responder
       WHERE s.starts_at <= ? AND s.ends_at > ? AND r.active = 1 AND s.responder = ?
-      ORDER BY s.is_override DESC, s.starts_at DESC
+      ORDER BY s.is_override DESC, s.starts_at DESC, s.created_at DESC, s.rowid DESC
       LIMIT 1`,
     [iso, iso, responderId],
   );
