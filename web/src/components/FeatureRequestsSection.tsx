@@ -88,6 +88,7 @@ function VoteButton({ r, onVote }: { r: FeatureRequest; onVote: (r: FeatureReque
 export function FeatureRequestsSection() {
   const [data, setData] = useState<FeatureRequestList>({ requests: [], user_names: {}, can_triage: false, viewer: "" });
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [sort, setSort] = useState<Sort>("votes");
   const [filter, setFilter] = useState<Filter>("active");
@@ -101,11 +102,16 @@ export function FeatureRequestsSection() {
   const focusRef = useRef<HTMLDivElement | null>(null);
 
   async function load() {
-    setData(await listFeatureRequests());
-    setLoaded(true);
+    setLoadError("");
+    try {
+      setData(await listFeatureRequests());
+      setLoaded(true);
+    } catch (e) {
+      setLoadError(String((e as Error).message ?? e));
+    }
   }
   useEffect(() => {
-    void load().catch((e) => setError(String((e as Error).message ?? e)));
+    void load();
   }, []);
   useEffect(() => {
     if (loaded && focusRef.current) focusRef.current.scrollIntoView({ block: "center" });
@@ -134,6 +140,8 @@ export function FeatureRequestsSection() {
   }, [data.requests, filter, sort]);
 
   const similar = useMemo(() => similarRequests(title, data.requests), [title, data.requests]);
+  // No counts until a load has worked: a 0 would say there are none (#793).
+  const count = (key: string) => (loaded ? ` (${counts[key] ?? 0})` : "");
   const who = (id: string) => (id === data.viewer ? "you" : data.user_names[id] ?? id);
 
   function patchLocal(id: string, change: Partial<FeatureRequest>) {
@@ -256,11 +264,11 @@ export function FeatureRequestsSection() {
               {suggesting ? "Close" : "Suggest something"}
             </Button>
             <Select aria-label="Filter by status" value={filter} onChange={(e) => setFilter(e.target.value as Filter)} className="h-8 w-auto">
-              <option value="active">Active ({counts.active ?? 0})</option>
-              <option value="all">All ({counts.all ?? 0})</option>
+              <option value="active">Active{count("active")}</option>
+              <option value="all">All{count("all")}</option>
               {REQUEST_STATUSES.map((s) => (
                 <option key={s} value={s}>
-                  {REQUEST_STATUS_LABEL[s]} ({counts[s] ?? 0})
+                  {REQUEST_STATUS_LABEL[s]}{count(s)}
                 </option>
               ))}
             </Select>
@@ -283,7 +291,17 @@ export function FeatureRequestsSection() {
           </>
         }
       >
-        <Card>
+        {loadError && (
+          <div className="mb-4 flex flex-wrap items-center gap-3 text-sm" role="alert">
+            <span className="text-bad">
+              {loaded ? "Couldn’t refresh requests (showing the last list)" : "Couldn’t load requests"}: {loadError}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              Try again
+            </Button>
+          </div>
+        )}
+        {(loaded || !loadError) && <Card>
           <CardContent className="p-0">
             {!loaded ? (
               <p className="px-5 py-8 text-center text-sm text-muted-foreground">Loading…</p>
@@ -360,7 +378,7 @@ export function FeatureRequestsSection() {
               })
             )}
           </CardContent>
-        </Card>
+        </Card>}
         {!data.can_triage && loaded && (
           <p className="mt-3 text-xs text-muted-foreground">
             Only the Engineering team changes a request's status. You can edit or delete your own while it's still Open.
