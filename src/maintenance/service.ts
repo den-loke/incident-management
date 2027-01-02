@@ -109,16 +109,55 @@ export async function listMaintenance(env: Env, limit = 25): Promise<Maintenance
   return rows.map(hydrate);
 }
 
+/** Move a window from the status we read to `to`. False when someone else changed it first. */
+async function moveStatus(env: Env, id: string, from: MaintenanceStatus, to: MaintenanceStatus): Promise<boolean> {
+  const res = await env.DB.prepare("UPDATE maintenance_windows SET status = ? WHERE id = ? AND status = ?")
+    .bind(to, id, from)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Claim the status change, then update the components (#797). The claim comes
+ * first so a cancel and the sweep racing each other can't both act on the same
+ * status. If the component update throws, the claim is given back so the next
+ * sweep (or another click on Cancel) tries again.
+ */
+async function transition(
+  env: Env,
+  w: MaintenanceWindow,
+  to: MaintenanceStatus,
+  applyComponents: () => Promise<void>,
+): Promise<boolean> {
+  if (!(await moveStatus(env, w.id, w.status, to))) return false;
+  try {
+    await applyComponents();
+  } catch (err) {
+    await moveStatus(env, w.id, to, w.status);
+    throw err;
+  }
+  return true;
+}
+
+async function getWindow(env: Env, id: string): Promise<MaintenanceWindow | null> {
+  const row = await new D1Db(env.DB).get<MaintenanceRow>("SELECT * FROM maintenance_windows WHERE id = ?", [id]);
+  return row ? hydrate(row) : null;
+}
+
 /** Cancel a scheduled/active window and restore its components. */
 export async function cancelMaintenance(env: Env, id: string): Promise<boolean> {
-  const db = new D1Db(env.DB);
-  const row = await db.get<MaintenanceRow>("SELECT * FROM maintenance_windows WHERE id = ?", [id]);
-  if (!row || row.status === "completed" || row.status === "cancelled") return false;
-  if (row.status === "active") {
-    await restoreComponents(env, hydrate(row));
+  // A lost claim means the sweep moved the window after we read it: read it again
+  // and cancel from its new status. Status only moves forward, so this ends quickly.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const w = await getWindow(env, id);
+    if (!w || w.status === "completed" || w.status === "cancelled") return false;
+    const wasActive = w.status === "active";
+    const cancelled = await transition(env, w, "cancelled", async () => {
+      if (wasActive) await restoreComponents(env, w);
+    });
+    if (cancelled) return true;
   }
-  await db.run("UPDATE maintenance_windows SET status = 'cancelled' WHERE id = ?", [id]);
-  return true;
+  throw new Error(`maintenance window ${id} kept changing while it was being cancelled`);
 }
 
 async function setComponents(env: Env, ids: string[], status: "under_maintenance" | "operational"): Promise<void> {
@@ -164,8 +203,13 @@ export async function reconcileMaintenance(
   );
   for (const row of toActivate) {
     const w = hydrate(row);
-    await activateComponents(env, w);
-    await db.run("UPDATE maintenance_windows SET status = 'active' WHERE id = ?", [w.id]);
+    if (!(await transition(env, w, "active", () => activateComponents(env, w)))) continue;
+    // Cancelled while its components were being marked: the cancel may have
+    // restored them before the last one was marked, so restore them again (#797).
+    if ((await getWindow(env, w.id))?.status !== "active") {
+      await restoreComponents(env, w);
+      continue;
+    }
     await auditSystem(env, "maintenance", "maintenance.activate", { type: "maintenance", id: w.id });
     activated++;
   }
@@ -178,8 +222,7 @@ export async function reconcileMaintenance(
   for (const row of toComplete) {
     const w = hydrate(row);
     // If it activated components (or would have), restore them now.
-    await restoreComponents(env, w);
-    await db.run("UPDATE maintenance_windows SET status = 'completed' WHERE id = ?", [w.id]);
+    if (!(await transition(env, w, "completed", () => restoreComponents(env, w)))) continue;
     await auditSystem(env, "maintenance", "maintenance.complete", { type: "maintenance", id: w.id });
     completed++;
   }
